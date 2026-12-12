@@ -1,30 +1,42 @@
-// Главный цикл: камера, жители, частицы, Колосс за стеной, сборка кадра.
+// Главный цикл: мир, герой, жители, Колоссы, задания, разведка, день и ночь,
+// игра вдвоём, камера и сборка кадра.
 import { CFG, C } from './config.js';
 import { createPainter } from './painter.js';
-import { createWorld, WALL } from './world.js';
+import { createWorld, floorAt, climbTarget, RING } from './world.js';
 import * as D from './draw.js';
-import { createPlayer, updatePlayer } from './player.js';
+import { createPlayer, updatePlayer, startClimb, hurtPlayer, respawn } from './player.js';
+import { createColossi, updateColossi, hurtColossus, coreZ, bodyR, snapshot, applySnapshot, smoothColossi } from './colossus.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
+import { createQuests, QUESTS, loadSave, writeSave, clearSave } from './quests.js';
+import { createNet } from './net.js';
 import { createUI, loadSettings, qualityParams, seen, markSeen } from './ui.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const P = createPainter(ctx, C.outline);
+const save = loadSave();
 const world = createWorld(3);
-const player = createPlayer(world);
+const player = createPlayer(world, save && save.player);
+if (save && save.pos) { player.x = save.pos.x; player.y = save.pos.y; }
+const quests = createQuests(save && save.quests);
+if (save && save.chests) for (const c of world.chests) if (save.chests.includes(c.id)) c.opened = true;
+const colossi = createColossi(world);
+for (const c of colossi) c.anchor = { x: c.x, y: c.y, h: 100, kind: 'colossus', c };
 const audio = createAudio();
 const settings = loadSettings();
 let q = qualityParams(settings);
-let paused = false;
+let paused = false, ready = false;
+let clockT = save && save.clock != null ? save.clock : (CFG.day * 8) / 24;
 
-const ui = createUI(world, settings, (what) => {
-  if (what === 'pause') paused = true;
-  else if (what === 'resume') { paused = false; last = performance.now(); }
-  q = qualityParams(settings); audio.setVolume(settings.volume); resize();
-  if (ready) render(); // пока открыты настройки, кадр не обновляется сам
+const ui = createUI(world, settings, {
+  pause(on) { paused = on; if (!on) last = performance.now(); },
+  settings() { q = qualityParams(settings); audio.setVolume(settings.volume); resize(); if (ready) render(); },
+  reset() { clearSave(); saveOff = true; location.reload(); },
+  bought(u) { audio.chest(); ui.toast(`${u.title}: ${u.text}`); doSave(); },
+  net(cmd, arg) { if (cmd === 'host') net.host(); else if (cmd === 'join') net.join(arg); else { net.leave(); friend = null; ui.netState('idle'); } },
 });
-let ready = false;
+ui.loadExplored(save && save.explored);
 audio.setVolume(settings.volume);
 
 const hint = document.getElementById('hint');
@@ -33,72 +45,126 @@ const input = createInput({
   stick: document.getElementById('stick'),
   knob: document.getElementById('knob'),
   buttons: { attack: document.getElementById('bAttack'), hook: document.getElementById('bHook'), steam: document.getElementById('bSteam'), action: document.getElementById('bAction') },
-  onFirst() { audio.unlock(); if (!hint.classList.contains('hide')) { hint.classList.add('hide'); markSeen('hint'); } },
+  onFirst() { audio.unlock(); if (!hint.classList.contains('hide')) { hint.classList.add('hide'); markSeen('hint3'); } },
 });
-if (seen('hint')) hint.classList.add('hide');
-const actionBtn = document.getElementById('bAction');
-
-D.makePatterns(ctx);
+if (seen('hint3')) hint.classList.add('hide');
+D.makePatterns(ctx, world);
 
 // ---------- размер холста и камера ----------
-let cw = 0, ch = 0, zoom = 1;
+let cw = 0, ch = 0, baseZoom = 1, zoom = 1, zoomMul = 1;
 const cam = { x: player.x, y: player.y, shake: 0 };
 function resize() {
   cw = innerWidth; ch = innerHeight;
   canvas.width = Math.round(cw * q.scale); canvas.height = Math.round(ch * q.scale);
   canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
-  zoom = Math.min(cw, ch) / CFG.viewMin;
-  if (Math.max(cw, ch) / zoom > 900) zoom = Math.max(cw, ch) / 900; // на широких экранах не показываем полкарты
+  baseZoom = Math.min(cw, ch) / CFG.viewMin;
+  if (Math.max(cw, ch) / baseZoom > 900) baseZoom = Math.max(cw, ch) / 900;
+  D.setCacheScale(q.scale * baseZoom, 1.7 / baseZoom);
 }
 addEventListener('resize', resize);
 resize();
 
 // ---------- частицы и эффекты ----------
-const parts = [], slashes = [];
-let dummyHits = 0;
+const parts = [], pickups = [];
+let hitStop = 0, hurtFlash = 0;
+const rnd = (a, b) => a + Math.random() * (b - a);
+function addPart(o) { if (parts.length < q.maxParticles) parts.push({ g: 0, grow: 0, ...o, max: o.life }); }
 const fx = {
   sound(name, arg) { if (audio[name]) audio[name](arg); },
   puff(x, y, n, z) { if (!q.fx) return; for (let i = 0; i < n; i++) addPart({ x: x + rnd(-4, 4), y: y + rnd(-3, 3), z: z + rnd(0, 6), vx: rnd(-40, 40), vy: rnd(-25, 25), vz: rnd(10, 50), life: rnd(0.35, 0.7), r: rnd(3, 6), grow: 14, c: '#f4f1fa', g: -20 }); },
-  slash(p) { slashes.push({ p, t: CFG.attack.time, side: p.attackSide, a: Math.atan2(p.face.y, p.face.x) }); hitCheck(p); },
+  splash(x, y) { audio.splash(); if (q.fx) for (let i = 0; i < 12; i++) addPart({ x, y, z: 2, vx: rnd(-70, 70), vy: rnd(-40, 40), vz: rnd(80, 200), life: rnd(0.4, 0.7), r: rnd(1.5, 3), c: C.waterLight, g: 600 }); },
+  attack(p, a) { doAttack(p, a, true); },
   event(name, a) {
     if (name === 'noSteam') ui.flashSteam();
-    if (name === 'hook' && a) { reticleFlash = 0.25; }
+    if (name === 'hurt') { audio.hurt(); hurtFlash = 0.5; cam.shake = Math.max(cam.shake, 6); if (navigator.vibrate) try { navigator.vibrate(60); } catch (_) {} }
+    if (name === 'dead') { ui.showDeath(true, nearestSafe().name); }
+    if (name === 'heal') ui.toast('♥ Сердце восстановилось', 1.4);
+    if (name === 'climbed' && a && a.h >= 40) checkRoof();
   },
 };
-function rnd(a, b) { return a + Math.random() * (b - a); }
-function addPart(o) { if (parts.length < q.maxParticles) parts.push({ ...o, max: o.life }); }
+function sparks(x, y, color, n = 8) { if (!q.fx) return; for (let i = 0; i < n; i++) { const a = rnd(0, 6.28), s = rnd(120, 260); addPart({ x, y, z: 0, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.6, vz: 0, life: rnd(0.15, 0.3), r: 1.6, c: color, spark: true }); } }
 
-function hitCheck(p) {
-  const r = CFG.attack.range;
-  for (const d of world.dummies) {
-    const dx = d.x - p.x, dy = d.y - p.y, dist = Math.hypot(dx, dy);
-    if (dist < r + 10 && (dx * p.face.x + dy * p.face.y) / (dist || 1) > -0.2 && p.z < 40) {
-      d.wob = 1; d.hits++; dummyHits++;
-      audio.hit(); cam.shake = Math.max(cam.shake, 3);
-      if (q.fx) for (let i = 0; i < 10; i++) addPart({ x: d.x, y: d.y, z: 30, vx: rnd(-90, 90), vy: rnd(-60, 60), vz: rnd(40, 160), life: rnd(0.5, 0.9), r: rnd(1.5, 2.5), c: C.hay, g: 500, straw: true });
-      if (dummyHits % 10 === 0) ui.toast(`Манекены: ${dummyHits} ударов`);
-    }
+// ---------- удар: попадания ----------
+function inArc(p, a, tx, ty, r) {
+  const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy);
+  if (d > r) return false;
+  if (a.arc >= 6 || d < 14) return true;
+  let da = Math.atan2(dy, dx) - Math.atan2(p.face.y, p.face.x);
+  da = Math.atan2(Math.sin(da), Math.cos(da));
+  return Math.abs(da) < a.arc / 2 + 0.3;
+}
+function doAttack(p, a) {
+  let hit = false;
+  for (const d of world.dummies) if (p.z < 40 && inArc(p, a, d.x, d.y, a.r + 10)) {
+    d.wob = 1; d.hits++; quests.add('dummyHits'); hit = true;
+    if (q.fx) for (let i = 0; i < 8; i++) addPart({ x: d.x, y: d.y, z: 30, vx: rnd(-90, 90), vy: rnd(-60, 60), vz: rnd(40, 160), life: rnd(0.5, 0.9), r: rnd(1.5, 2.5), c: C.hay, g: 500, straw: true });
+    sparks(d.x, d.y - 30, '#fff8d0', 5);
   }
-  for (const n of world.npcs) {
-    if (Math.hypot(n.x - p.x, n.y - p.y) < r + 14 && p.z < 30) {
-      say(n, pickOne(['Эй! Убери железку!', 'Я гражданский! Гражданский я!', 'Мама!', 'Тренируйся на соломе, Стриж!']), 2.5);
-      n.flinch = 0.4;
-    }
+  const speed = Math.hypot(p.vx, p.vy);
+  for (const c of colossi) {
+    if (!c.alive || c.state === 'dying') continue;
+    const dist = Math.hypot(c.x - p.x, c.y - p.y), cz = coreZ(c);
+    let part = null;
+    if (Math.abs(p.z - cz) < 60 && dist < 64 + c.H * 0.12) part = 'core';
+    else if (p.z < 70 && inArc(p, a, c.x, c.y, a.r + bodyR(c))) part = 'leg';
+    if (!part) continue;
+    const dmg = part === 'core' ? a.dmg + (speed > 380 ? 1 : 0) : a.dmg;
+    hit = true; c.hitT = 0.15;
+    if (part === 'core') { audio.core(); sparks(c.x, c.y - cz, C.core, 14); ui.toast(dmg > a.dmg ? 'Удар на скорости по ядру!' : 'Попал в ядро!', 1.2); }
+    else { audio.hit(); sparks(c.x, c.y - 30, '#e6e2f0', 8); }
+    if (net.role === 'guest') net.send({ t: 'hitc', id: c.id, part, dmg });
+    else if (hurtColossus(c, part, dmg)) killColossus(c, true);
+    else if (c.state === 'stagger' && c.st < 0.05) ui.toast('Колосс рухнул на колено — бей в ядро!', 2);
   }
+  for (const n of world.npcs) if (p.z < 30 && Math.hypot(n.x - p.x, n.y - p.y) < a.r + 14) {
+    say(n, n.scarecrow ? '…' : pickOne(['Эй! Убери железку!', 'Я гражданский! Гражданский я!', 'Мама!', 'Тренируйся на соломе, Стриж!']), 2.5);
+    n.flinch = 0.4;
+  }
+  if (hit) { hitStop = 0.06; cam.shake = Math.max(cam.shake, 4); }
 }
 const pickOne = (a) => a[Math.floor(Math.random() * a.length)];
 
+function killColossus(c, mine) {
+  audio.crumble(); cam.shake = 10;
+  const n = c.big ? 6 : 4;
+  for (let i = 0; i < n; i++) pickups.push({ x: c.x + rnd(-30, 30), y: c.y + rnd(-20, 20), z: c.H * 0.6, vx: rnd(-90, 90), vy: rnd(-60, 60), vz: rnd(100, 220), t: 0 });
+  if (q.fx) for (let i = 0; i < 26; i++) addPart({ x: c.x + rnd(-30, 30), y: c.y + rnd(-10, 10), z: rnd(10, c.H), vx: rnd(-120, 120), vy: rnd(-60, 60), vz: rnd(0, 200), life: rnd(0.8, 1.5), r: rnd(3, 7), c: pickOne([C.colossus, C.colossusDark, C.colossusLight]), g: 700, rock: true });
+  if (Math.hypot(c.x - player.x, c.y - player.y) < 1000) { quests.add('kills'); ui.toast(mine ? 'Колосс повержен!' : 'Вы вместе свалили Колосса!', 2.6); }
+  if (net.role === 'host') net.send({ t: 'ev', e: [{ type: 'kill', id: c.id }] });
+}
+
+// реакции на действия Колоссов (свои и пришедшие от хозяина)
+let roarSeen = false;
+function colossusEvent(e) {
+  const d = Math.hypot(e.x - player.x, e.y - player.y);
+  if (e.type === 'stomp') {
+    if (d < 900) { audio.stomp(); cam.shake = Math.max(cam.shake, Math.max(2, 14 - d / 60)); }
+    if (q.fx && d < 900) for (let i = 0; i < 18; i++) { const a = (i / 18) * 6.28; addPart({ x: e.x + Math.cos(a) * e.r * 0.6, y: e.y + Math.sin(a) * e.r * 0.33, z: 2, vx: Math.cos(a) * 160, vy: Math.sin(a) * 90, vz: rnd(20, 60), life: 0.6, r: rnd(4, 8), grow: 14, c: '#d8cbb0', g: 0 }); }
+    const k = (player.x - e.x) / e.r, m = (player.y - e.y) / (e.r * 0.75);
+    if (k * k + m * m < 1 && player.z < 40) hurtPlayer(player, 1, e.x, e.y, fx);
+  } else if (e.type === 'swipe') {
+    let da = Math.atan2(player.y - e.y, player.x - e.x) - e.a; da = Math.atan2(Math.sin(da), Math.cos(da));
+    if (d < e.r && Math.abs(da) < 1.3 && player.z < e.h) hurtPlayer(player, 1, e.x, e.y, fx);
+    if (d < 700) audio.slash();
+  } else if (e.type === 'roar') {
+    if (d < 800) { audio.roar(); if (!roarSeen) { roarSeen = true; ui.toast('Колосс тебя заметил! Беги, лезь повыше — или руби ноги.', 3.2); } }
+  } else if (e.type === 'kill') {
+    const c = colossi.find((q2) => q2.id === e.id);
+    if (c) { c.state = 'dying'; c.st = 0; killColossus(c, false); }
+  }
+}
+
 // ---------- жители ----------
-function say(n, text, sec = 4) { n.bubble = { text, t: sec, max: sec }; }
+function say(n, text, sec = 4, name = false) { n.bubble = { text, t: sec, max: sec, name: name ? n.name : '' }; }
 function updateNPC(n, dt) {
-  if (n.bubble && (n.bubble.t -= dt) <= 0) n.bubble = null;
+  if (n.bubble && (n.bubble.t -= dt) <= 0) { n.bubble = null; if (n.queue && n.queue.length) say(n, n.queue.shift(), 4.2, true); }
   if (n.flinch > 0) n.flinch -= dt;
   const pd = Math.hypot(player.x - n.x, player.y - n.y);
+  if (n.scarecrow) { n.flip = player.x < n.x; if (!n.bubble && pd < 110 && Math.random() < dt * (night() ? 0.3 : 0.05)) { say(n, n.lines[n.li++ % n.lines.length], 3); if (night()) audio.whisper(); } return; }
   const talking = n.bubble && pd < 120 && !n.ambient;
   let moving = false;
-  if (talking || n.flinch > 0) {
-    face(n, player.x - n.x, player.y - n.y);
-  } else if (n.patrol) {
+  if (talking || n.flinch > 0) face(n, player.x - n.x, player.y - n.y);
+  else if (n.patrol) {
     if (n.wait > 0) n.wait -= dt;
     else {
       const [tx, ty] = n.patrol[n.ti], dx = tx - n.x, dy = ty - n.y, d = Math.hypot(dx, dy);
@@ -107,141 +173,264 @@ function updateNPC(n, dt) {
     }
   } else if (pd < 90) face(n, player.x - n.x, player.y - n.y);
   n.walkT = moving ? n.walkT + dt * 6 : 0;
-  // сами заговаривают, если герой рядом
-  if (!n.bubble && pd < 130 && Math.random() < dt * 0.06) { say(n, n.lines[n.li % n.lines.length], 4); n.li++; n.ambient = true; }
+  if (!n.bubble && pd < 130 && player.z < 40 && Math.random() < dt * 0.05) { say(n, n.lines[n.li % n.lines.length], 4); n.li++; n.ambient = true; }
   if (!n.bubble) n.ambient = false;
 }
-function face(n, dx, dy) {
-  if (Math.abs(dx) > Math.abs(dy)) { n.dir = 'side'; n.flip = dx < 0; } else { n.dir = dy < 0 ? 'up' : 'down'; n.flip = false; }
+function face(n, dx, dy) { if (Math.abs(dx) > Math.abs(dy)) { n.dir = 'side'; n.flip = dx < 0; } else { n.dir = dy < 0 ? 'up' : 'down'; n.flip = false; } }
+
+// ---------- контекстное «Действие» ----------
+function findAction() {
+  if (player.mode !== 'ground') return null;
+  for (const n of world.npcs) if (Math.abs(player.z - n.z) < 20 && Math.hypot(n.x - player.x, n.y - player.y) < 60) return { kind: 'talk', n, label: 'Говорить' };
+  for (const c of world.chests) if (!c.opened && Math.abs(player.z - c.z) < 26 && Math.hypot(c.x - player.x, c.y - player.y) < 36) return { kind: 'chest', c, label: 'Открыть' };
+  for (const b of world.berries) if (b.ready && player.z < 10 && Math.hypot(b.x - player.x, b.y - player.y) < 32) return { kind: 'berry', b, label: 'Съесть' };
+  if (player.swim) return null;
+  const t = climbTarget(world, player, player.face.x, player.face.y);
+  if (t) return { kind: 'climb', t, label: 'Залезть' };
+  return null;
 }
-function nearestNPC(maxD) {
-  let best = null, bd = maxD;
-  for (const n of world.npcs) { const d = Math.hypot(n.x - player.x, n.y - player.y); if (d < bd) { bd = d; best = n; } }
-  return best;
+function doAction(a) {
+  if (a.kind === 'talk') {
+    const n = a.n;
+    n.ambient = false; audio.talk();
+    const res = quests.talk(n.name, player);
+    if (res) {
+      n.queue = res.lines.slice(1); say(n, res.lines[0], 4.2, true);
+      if (res.reward) celebrate(res.reward);
+      doSave();
+    } else if (n.name === 'Кузнец Гром') { say(n, 'Покажи, что принёс.', 2, true); ui.openSmith(quests, player); }
+    else { say(n, n.lines[n.li % n.lines.length], 4.5, true); n.li++; }
+  } else if (a.kind === 'chest') {
+    a.c.opened = true; const n = 3 + Math.floor(Math.random() * 3);
+    quests.add('chests'); quests.add('shards', n); audio.chest();
+    sparks(a.c.x, a.c.y - a.c.z - 10, C.lantern, 14);
+    ui.toast(`Тайник! +${n} осколков`, 2.2); doSave();
+  } else if (a.kind === 'berry') {
+    a.b.ready = false; a.b.t = 90; audio.eat();
+    if (player.hp < player.maxHp) { player.hp++; ui.toast('Ягоды. Кисло, но полезно: +♥', 1.8); } else ui.toast('Ягоды. Вкусно и бесполезно.', 1.6);
+  } else if (a.kind === 'climb') startClimb(player, a.t, fx);
+}
+function celebrate(reward) {
+  audio.quest(); ui.toast(`Задание выполнено! ${reward}`, 3.4);
+  if (q.fx) for (let i = 0; i < 24; i++) { const a = rnd(0, 6.28); addPart({ x: player.x, y: player.y, z: player.z + 20, vx: Math.cos(a) * 160, vy: Math.sin(a) * 90, vz: rnd(80, 260), life: 1, r: 2.5, c: pickOne(['#ffe08a', C.core, '#f4f1fa']), g: 500 }); }
 }
 
-// ---------- Колосс за стеной ----------
-const col = { x: 1200, rise: 0, phase: 'none', t: 0, next: 22 };
-const COL_LINES = ['Опять он смотрит.', 'Не смотри ему в глаза. Говорят, запоминает.', 'Стена выдержит. Стена всегда выдерживала.', 'Тише... он слушает.', 'Доброе утро, громадина. Иди домой.'];
-function updateColossus(dt) {
-  col.t += dt;
-  if (col.phase === 'none') {
-    if ((col.next -= dt) <= 0) {
-      col.phase = 'rise'; col.t = 0; col.x = Math.max(300, Math.min(world.W - 300, player.x + rnd(-200, 200)));
-      for (const tx of world.towers) if (Math.abs(col.x - tx) < 170) col.x = tx + Math.sign(col.x - tx || 1) * 170;
-      audio.rumble(); cam.shake = 7; ui.toast('За стеной что-то шевелится…', 3);
-      setTimeout(() => audio.bell(), 900);
-      const nearby = world.npcs.filter((n) => Math.hypot(n.x - player.x, n.y - player.y) < 450);
-      nearby.slice(0, 3).forEach((n, i) => setTimeout(() => say(n, COL_LINES[(i + Math.floor(col.t * 7)) % COL_LINES.length], 4), 1200 + i * 900));
-      const bell = world.npcs.find((n) => n.name === 'Звонарь'); if (bell) setTimeout(() => say(bell, 'Колокол опять звонит сам...', 4), 1500);
-    }
-  } else if (col.phase === 'rise') {
-    col.rise = Math.min(1, col.t / 2.4);
-    if (col.t > 2.4) { col.phase = 'look'; col.t = 0; }
-  } else if (col.phase === 'look') {
-    col.x += Math.sign(player.x - col.x) * Math.min(Math.abs(player.x - col.x), 22 * dt);
-    if (col.t > 6) { col.phase = 'sink'; col.t = 0; }
-  } else if (col.phase === 'sink') {
-    col.rise = Math.max(0, 1 - col.t / 2.2);
-    if (col.t > 2.2) { col.phase = 'none'; col.rise = 0; col.next = rnd(40, 60); }
+// ---------- флаги заданий и разведка ----------
+const BUILDING = new Set(['house', 'cottage', 'church', 'barracks', 'crypt', 'belfry']);
+function checkRoof() {
+  for (const s of world.solidsG.query(player.x, player.y, player.x, player.y)) if (BUILDING.has(s.kind) && player.z >= s.h - 2) { quests.flag('roof'); return; }
+}
+const circleSite = world.sites.find((s) => s.name === 'Круг молчания');
+let scanT = 0;
+function scan() {
+  const p = player;
+  if (p.mode === 'dead') return;
+  if (p.mode === 'ground' && p.z > 30) checkRoof();
+  if (!world.inRing(p.x, p.y) && quests.flag('outside')) ui.toast('За стеной. Здесь бродят Колоссы. Не шуми.', 3);
+  if (Math.hypot(p.x - world.camp.x, p.y - world.camp.y) < 260) quests.flag('camp');
+  if (night() && Math.hypot(p.x - circleSite.x, p.y - circleSite.y) < 180 && quests.flag('circleNight')) { audio.whisper(); ui.toast('Камни шепчут. Ты не разбираешь слов. Пока.', 3.4); }
+  for (const s of world.sites) if (Math.hypot(p.x - s.x, p.y - s.y) < s.r + 40 && quests.flag('site:' + s.name)) ui.toast(s.name, 2);
+  // разведка: чем выше стоишь, тем больше видно
+  let r = 360 + Math.max(0, p.z) * 3.2;
+  for (const sp of world.scoutPoints) if (Math.hypot(p.x - sp.x, p.y - sp.y) < 60 && p.z >= sp.z - 12) {
+    r = sp.r;
+    if (sp.name === 'tower') quests.flag('tower');
+    if (quests.flag('scout:' + sp.x)) ui.toast('Разведка: с высоты открылась большая часть карты', 3);
   }
-  if (col.phase !== 'none') cam.shake = Math.max(cam.shake, col.phase === 'look' ? 0 : 1.2);
+  ui.reveal(p.x, p.y, r);
+  if (friend) ui.reveal(friend.x, friend.y, 300);
+  const res = quests.check(player);
+  if (res && res.reward) { celebrate(res.reward); doSave(); }
+  else if (res && res.step) { const cur = quests.current(); if (cur) ui.toast('Новая цель: ' + cur.text, 2.6); audio.pickup(); }
+}
+function questTarget() {
+  const st = quests.st, Q = QUESTS[st.qi];
+  if (!Q) return null;
+  const sp = Q.steps[st.si];
+  if (sp.talk) return world.npcs.find((n) => n.name === sp.talk);
+  if (sp.flag === 'tower') return world.scoutPoints[0];
+  if (sp.flag === 'camp') return world.camp;
+  if (sp.flag === 'circleNight') return circleSite;
+  if (sp.flag === 'outside') return { x: 4000, y: 1700 };
+  if (sp.count === 'dummyHits') return world.dummies[1];
+  const nearest = (arr) => { let b = null, bd = Infinity; for (const o of arr) { const d = Math.hypot(o.x - player.x, o.y - player.y); if (d < bd) { bd = d; b = o; } } return b; };
+  if (sp.count === 'kills' || sp.count === 'shards') return nearest(colossi.filter((c) => c.alive));
+  if (sp.count === 'chests') return nearest(world.chests.filter((c) => !c.opened));
+  return null;
+}
+
+// ---------- время суток ----------
+const hour = () => ((clockT / CFG.day) % 1) * 24;
+function darkness() {
+  const h = hour();
+  if (h >= 6 && h < 19) return 0;
+  if (h >= 19 && h < 21) return (h - 19) / 2;
+  if (h >= 4 && h < 6) return 1 - (h - 4) / 2;
+  return 1;
+}
+const night = () => darkness() > 0.5;
+function clockStr() { const h = hour(); return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 6) * 10).padStart(2, '0')}`; }
+
+// ---------- игра вдвоём ----------
+let friend = null, netT = 0, worldT = 0;
+const net = createNet({
+  onStatus(s, extra) {
+    ui.netState(s, extra);
+    if (s === 'connected') { ui.toast('Друг подключился!', 2.4); net.send({ t: 'hello', name: settings.name || 'Стриж' }); }
+    if (s === 'closed' || s === 'error' || s === 'waiting') friend = null;
+  },
+  onMessage(m) {
+    if (m.t === 'p') {
+      if (!friend) friend = { x: m.x, y: m.y, z: m.z, face: { x: 0, y: 1 }, inv: 0 };
+      Object.assign(friend, { dir: m.dir, flip: m.flip, mode: m.mode, walkT: m.walkT, atkAnim: m.atk, swim: m.swim, hook: m.hook, hp: m.hp, tx: m.x, ty: m.y, tz: m.z, seen: 0 });
+      friend.face.x = m.fx; friend.face.y = m.fy;
+    } else if (m.t === 'w' && net.role === 'guest') { clockT = m.clock; applySnapshot(colossi, m.col, world); }
+    else if (m.t === 'ev') for (const e of m.e) colossusEvent(e);
+    else if (m.t === 'hitc' && net.role === 'host') {
+      const c = colossi.find((q2) => q2.id === m.id);
+      if (c && hurtColossus(c, m.part, m.dmg)) killColossus(c, false);
+    } else if (m.t === 'hello') ui.toast(`${m.name} с тобой в одном мире`, 2.4);
+  },
+});
+function sendNet(dt) {
+  if (!net.connected) return;
+  netT += dt; worldT += dt;
+  if (netT > 1 / 15) {
+    netT = 0;
+    const p = player, h = p.hook;
+    net.send({ t: 'p', x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), dir: p.dir, flip: p.flip, mode: p.mode, walkT: +p.walkT.toFixed(2), fx: +p.face.x.toFixed(2), fy: +p.face.y.toFixed(2), atk: p.atkAnim, swim: p.swim, hook: h ? { x: Math.round(h.a.x), y: Math.round(h.a.y), h: Math.round(h.a.h), k: Math.min(1, h.t / h.shoot) } : null, hp: p.hp });
+  }
+  if (net.role === 'host' && worldT > 0.1) { worldT = 0; net.send({ t: 'w', clock: clockT, col: snapshot(colossi) }); }
 }
 
 // ---------- обновление ----------
-let reticleFlash = 0, time = 0;
+let time = 0, saveT = 0, saveOff = false;
+function nearestSafe() {
+  let b = world.safePoints[0], bd = Infinity;
+  for (const s of world.safePoints) { const d = Math.hypot(s.x - player.x, s.y - player.y); if (d < bd) { bd = d; b = s; } }
+  return b;
+}
 function update(dt) {
   time += dt;
+  if (net.role !== 'guest') clockT += dt;
   input.update();
-  if (input.take('action')) {
-    const n = nearestNPC(70);
-    if (n) { n.ambient = false; say(n, n.lines[n.li % n.lines.length], 4.5); n.li++; audio.talk(); }
+
+  // действие
+  const act = findAction();
+  if (input.take('action') && act) doAction(act);
+
+  // зацепки на Колоссах двигаются вместе с ними
+  const dyn = [];
+  for (const c of colossi) if (c.alive && c.state !== 'dying') { c.anchor.x = c.x; c.anchor.y = c.y; c.anchor.h = coreZ(c) + 8; dyn.push(c.anchor); }
+  updatePlayer(player, input, world, dt, fx, dyn);
+  // нельзя пройти сквозь Колосса
+  if (player.mode !== 'zip') for (const c of colossi) if (c.alive && player.z < c.H * 0.7) {
+    const dx = player.x - c.x, dy = player.y - c.y, d = Math.hypot(dx, dy), m = bodyR(c);
+    if (d < m && d > 0.01) { player.x = c.x + (dx / d) * m; player.y = c.y + (dy / d) * m; }
   }
-  updatePlayer(player, input, world, dt, fx);
+  if (player.mode === 'dead' && player.deadT > 3) { const s = nearestSafe(); respawn(player, s); ui.showDeath(false); ui.toast('Очнулся: ' + s.name, 2.2); }
+
+  // Колоссы
+  if (net.role === 'guest') smoothColossi(colossi, dt);
+  else {
+    const players = [{ x: player.x, y: player.y, z: player.z, id: 'me', dead: player.mode === 'dead' }];
+    if (friend) players.push({ x: friend.x, y: friend.y, z: friend.z, id: 'f' });
+    const ev = updateColossi(colossi, players, world, dt, night());
+    for (const e of ev) colossusEvent(e);
+    if (ev.length && net.role === 'host') net.send({ t: 'ev', e: ev.filter((e) => e.type !== 'kill') });
+  }
+
   for (const n of world.npcs) updateNPC(n, dt);
-  for (const g of world.guards) { g.x += g.dir * 22 * dt; if (g.x < g.min || g.x > g.max) g.dir *= -1; }
+  for (const g of world.guards) { g.x += g.dir * 22 * dt; if (g.x < g.min || g.x > g.max) g.dir *= -1; g.walkT = (g.walkT || 0) + dt * 6; }
   for (const d of world.dummies) d.wob *= Math.exp(-3 * dt);
-  updateColossus(dt);
-  actionBtn.classList.toggle('ready', !!nearestNPC(70));
+  for (const b of world.berries) if (!b.ready && (b.t -= dt) <= 0) b.ready = true;
+
+  // друг: плавно к последним координатам
+  if (friend) {
+    const k = 1 - Math.exp(-12 * dt);
+    friend.x += (friend.tx - friend.x) * k; friend.y += (friend.ty - friend.y) * k; friend.z += (friend.tz - friend.z) * k;
+    friend.seen += dt; if (friend.seen > 5) friend = null;
+  }
+
+  // осколки ядра: падают и притягиваются
+  for (let i = pickups.length - 1; i >= 0; i--) {
+    const s = pickups[i];
+    s.t += dt;
+    if (s.z > 0 || s.vz > 0) { s.x += s.vx * dt; s.y += s.vy * dt; s.vz -= 700 * dt; s.z = Math.max(0, s.z + s.vz * dt); if (s.z === 0) { s.vx *= 0.5; s.vy *= 0.5; s.vz = 0; } }
+    const dx = player.x - s.x, dy = player.y - s.y, d = Math.hypot(dx, dy);
+    if (s.t > 0.6 && d < 160 && player.mode !== 'dead') { s.x += (dx / d) * 380 * dt; s.y += (dy / d) * 380 * dt; s.z += (player.z - s.z) * Math.min(1, dt * 6); }
+    if (s.t > 0.6 && d < 18) { pickups.splice(i, 1); quests.add('shards'); audio.pickup(); }
+    else if (s.t > 90) pickups.splice(i, 1);
+  }
 
   // дым из труб и частицы
-  if (q.fx) for (const b of world.buildings) if (b.chimney && Math.random() < dt * 1.2 && Math.abs(b.x - cam.x) < 500 && Math.abs(b.y - cam.y) < 400)
+  if (q.fx) for (const b of visibleThings) if (b.chimney && Math.random() < dt * 1.2)
     addPart({ x: b.chimney.x, y: b.chimney.y, z: 0, vx: rnd(6, 14), vy: 0, vz: rnd(14, 22), life: rnd(2, 3), r: 4, grow: 6, c: '#d9d4e2', g: 0, smoke: true });
   for (let i = parts.length - 1; i >= 0; i--) {
     const s = parts[i];
     s.life -= dt; if (s.life <= 0) { parts.splice(i, 1); continue; }
-    s.x += s.vx * dt; s.y += s.vy * dt; s.vz -= s.g * dt; s.z += s.vz * dt; s.r += (s.grow || 0) * dt;
-    if (s.straw && s.z < 0) { s.z = 0; s.vz *= -0.3; s.vx *= 0.6; s.vy *= 0.6; }
+    s.x += s.vx * dt; s.y += s.vy * dt; s.vz -= s.g * dt; s.z += s.vz * dt; s.r += s.grow * dt;
+    if ((s.straw || s.rock) && s.z < 0) { s.z = 0; s.vz *= -0.3; s.vx *= 0.6; s.vy *= 0.6; }
   }
-  for (let i = slashes.length - 1; i >= 0; i--) if ((slashes[i].t -= dt) <= 0) slashes.splice(i, 1);
-  if (reticleFlash > 0) reticleFlash -= dt;
+  if (hurtFlash > 0) hurtFlash -= dt;
 
-  // камера: ведёт чуть вперёд по ходу движения
+  if ((scanT += dt) > 0.25) { scanT = 0; scan(); }
+  sendNet(dt);
+  if ((saveT += dt) > 8) { saveT = 0; doSave(); }
+
+  // камера: ведёт вперёд, отдаляется, когда стоишь высоко
+  const high = player.mode === 'ground' && player.z > 70 && Math.hypot(player.vx, player.vy) < 30;
+  zoomMul += ((high ? CFG.perchZoom : 1) - zoomMul) * Math.min(1, dt * 2.5);
+  zoom = baseZoom * zoomMul;
   const lead = player.mode === 'air' || player.mode === 'zip' ? 0.22 : 0.12;
-  const tx = player.x + player.vx * lead;
-  // у стены камера приподнимается, чтобы было видно, что над ней
-  const lift = Math.max(0, 420 - player.y) * 0.5;
-  const ty = player.y - player.z * 0.6 + player.vy * lead - 20 - lift;
+  const tx = player.x + player.vx * lead, ty = player.y - player.z * 0.75 + player.vy * lead - 20;
   const k = 1 - Math.exp(-5 * dt);
   cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
-  const vw = cw / zoom, vh = ch / zoom;
-  cam.x = Math.max(vw / 2 - 80, Math.min(world.W - vw / 2 + 80, cam.x));
-  cam.y = Math.max(-330 + vh / 2, Math.min(world.H - vh / 2 + 20, cam.y));
   cam.shake *= Math.exp(-6 * dt);
 
   audio.wind(player.mode === 'air' || player.mode === 'zip' ? Math.hypot(player.vx, player.vy) : 0);
-  ui.hud(player, world.npcs, col);
+  const a = findAction();
+  ui.hud({ p: player, shards: quests.st.stats.shards, quest: quests.current(), night: night(), clock: clockStr(), action: a && a.label, friend, target: questTarget(), colossi });
   ui.tick(dt);
 }
 
 // ---------- кадр ----------
-function heroLook() {
-  return { skin: C.skin[0], hair: '#3b2a26', cloth: '#9c6b44', pants: '#ece4d4', cloak: '#3f6b5a', air: player.mode === 'air' || player.mode === 'zip' };
-}
-function drawPlayer(alpha = 1, shadow = true) {
-  const p = player;
-  ctx.globalAlpha = alpha;
-  const f = p.mode === 'ground' && p.walkT > 0 ? Math.floor(p.walkT) % 4 : 0;
-  const look = heroLook();
-  look.shadow = false;
-  if (shadow) P.ellipse(p.x, p.y, Math.max(4, 9 - p.z * 0.03), Math.max(1.5, 3 - p.z * 0.01), C.shadow);
-  D.person(P, p.x, p.y, p.dir, f, p.flip, look, p.z);
-  // клинок в руке, пока не бьём
-  const hx = p.x + (p.dir === 'side' ? (p.flip ? -7 : 7) : 9), hy = p.y - p.z - 15;
-  if (p.attackT <= 0) P.line(hx, hy, hx + (p.flip ? -3 : 3), hy + 10, '#c9c7d6', 2);
+const HERO = { skin: C.skin[0], hair: '#3b2a26', cloth: '#9c6b44', pants: '#ece4d4', cloak: '#3f6b5a', hero: true };
+const FRIEND = { skin: C.skin[1], hair: '#a8643a', cloth: '#5a6f8f', pants: '#ece4d4', cloak: '#8a3b34', hero: true };
+let visibleThings = [];
+function drawPlayerAt(p, look, alpha = 1) {
+  ctx.globalAlpha = alpha * (p.inv > 0 && Math.floor(time * 20) % 2 ? 0.45 : 1);
+  const L = { ...look, shadow: false, air: p.mode === 'air' || p.mode === 'zip', blink: (time % 4) < 0.12 };
+  if (p.swim) {
+    ctx.save(); ctx.beginPath(); ctx.rect(p.x - 30, p.y - 60, 60, 52); ctx.clip();
+    D.drawHero(P, { ...p, y: p.y + 10 }, L, time);
+    ctx.restore();
+    ctx.globalAlpha = 0.8; P.ellipse(p.x, p.y + 1, 12 + Math.sin(time * 4) * 1.5, 4, null, 0); ctx.strokeStyle = C.waterLight; ctx.lineWidth = 1.5; ctx.stroke();
+  } else D.drawHero(P, p, L, time);
   ctx.globalAlpha = 1;
 }
-function drawRope() {
-  const p = player, h = p.hook;
-  if (!h) return;
-  const a = h.a, ax = a.x, ay = a.y - a.h;
-  const sx = p.x, sy = p.y - p.z - 16;
-  const k = Math.min(1, h.t / h.shoot);
+function groundShadow(p) {
+  const f = floorAt(world, p.x, p.y, p.z), dz = Math.max(0, p.z - f);
+  P.ellipse(p.x, p.y - f, Math.max(4, 9 - dz * 0.02), Math.max(1.5, 3 - dz * 0.006), C.shadow);
+}
+function drawRope(p, hook, k) {
+  if (!hook) return;
+  const ax = hook.x, ay = hook.y - hook.h, sx = p.x, sy = p.y - p.z - 16;
   const ex = sx + (ax - sx) * k, ey = sy + (ay - sy) * k;
-  P.line(sx, sy, ex, ey, C.outline, 2.6);
-  P.line(sx, sy, ex, ey, '#d9d4e2', 1.2);
-  if (k >= 1) { P.disc(ax, ay, 3.5, C.metal, 1); }
+  P.line(sx, sy, ex, ey, C.outline, 2.6); P.line(sx, sy, ex, ey, '#d9d4e2', 1.2);
+  if (k >= 1) P.disc(ax, ay, 3.5, C.metal, 1);
 }
 function drawReticle(a) {
   const x = a.x, y = a.y - a.h, r = 9 + Math.sin(time * 6) * 1.5;
   ctx.save(); ctx.translate(x, y); ctx.rotate(time * 1.5);
-  ctx.strokeStyle = 'rgba(42,34,54,.75)'; ctx.lineWidth = 4;
-  for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(0, 0, r, i * Math.PI / 2 + 0.25, i * Math.PI / 2 + 1.3); ctx.stroke(); }
-  ctx.strokeStyle = player.mode === 'air' ? '#4ff0d1' : '#ffe08a'; ctx.lineWidth = 2;
-  for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(0, 0, r, i * Math.PI / 2 + 0.25, i * Math.PI / 2 + 1.3); ctx.stroke(); }
+  for (const [col, w] of [['rgba(42,34,54,.75)', 4], [a.kind === 'colossus' ? '#ff6a5a' : player.mode === 'air' ? '#4ff0d1' : '#ffe08a', 2]]) {
+    ctx.strokeStyle = col; ctx.lineWidth = w;
+    for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(0, 0, r, i * Math.PI / 2 + 0.25, i * Math.PI / 2 + 1.3); ctx.stroke(); }
+  }
   ctx.restore();
-  P.line(x, y, a.x, a.y, 'rgba(255,224,138,0.25)', 1);
-}
-function drawSlash(s) {
-  const p = s.p, k = 1 - s.t / CFG.attack.time, cx = p.x + p.face.x * 6, cy = p.y - p.z - 14 + p.face.y * 4;
-  const a0 = s.a - 1.4 * s.side, a1 = s.a + 1.4 * s.side * (k * 2 - 1);
-  ctx.globalAlpha = 1 - k;
-  ctx.beginPath(); ctx.arc(cx, cy, 30, Math.min(a0, a1), Math.max(a0, a1));
-  ctx.strokeStyle = C.outline; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.stroke();
-  ctx.strokeStyle = '#f4f1fa'; ctx.lineWidth = 4; ctx.stroke();
-  ctx.globalAlpha = 1;
 }
 
+const lightC = document.createElement('canvas'), lg = lightC.getContext('2d');
 function render() {
   const s = q.scale;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -251,90 +440,202 @@ function render() {
   ctx.setTransform(s * zoom, 0, 0, s * zoom, s * (cw / 2 - (cam.x + ox) * zoom), s * (ch / 2 - (cam.y + oy) * zoom));
   P.lw = 1.7 / zoom;
   const vw = cw / zoom, vh = ch / zoom;
-  const view = { x0: cam.x - vw / 2, x1: cam.x + vw / 2, y0: cam.y - vh / 2, y1: cam.y + vh / 2 };
-  const inView = (x, y, m = 160, up = 320) => x > view.x0 - m && x < view.x1 + m && y > view.y0 - m && y < view.y1 + up;
+  const v = { x0: cam.x - vw / 2, x1: cam.x + vw / 2, y0: cam.y - vh / 2, y1: cam.y + vh / 2 };
+  const isNight = night();
 
-  D.drawGround(P, world, time, q);
-  if (q.shadows) D.drawShadows(P, world, view);
-
-  // Колосс за стеной, потом дымка, чтобы он казался далеко
-  if (col.rise > 0 && view.y0 < 0) {
-    D.drawColossusHead(P, col.x, col.rise, time, q);
-    ctx.fillStyle = 'rgba(201,195,214,0.28)'; ctx.fillRect(col.x - 200, -420, 400, 330);
-  }
+  D.drawGround(P, world, v, time, q);
+  visibleThings = world.thingsG.query(v.x0 - 280, v.y0 - 120, v.x1 + 280, v.y1 + 480);
+  if (q.shadows) D.drawShadows(P, visibleThings);
 
   // всё, что стоит на земле, — по глубине
   const list = [];
-  for (const b of world.buildings) if (inView(b.x + b.w / 2, b.y + b.d, b.w / 2 + 60, 340)) list.push([b.y + b.d, () => b.kind === 'house' ? D.drawHouse(P, b) : b.kind === 'church' ? D.drawChurch(P, b, time) : D.drawBarracks(P, b, time)]);
-  if (view.y0 < WALL.front + 40) {
-    list.push([WALL.front, () => D.drawWall(P, world, time, col, q)]);
-    for (const x of world.towers) if (inView(x, WALL.front, 120)) list.push([WALL.front + 40, () => D.drawTower(P, x, time)]);
+  for (const o of visibleThings) {
+    if (o.kind === 'house' || o.kind === 'cottage' || o.kind === 'church' || o.kind === 'barracks') o.lit = isNight && (o.kind !== 'cottage' || o.seed > 0.3);
+    list.push({ k: o.sortY !== undefined ? o.sortY : o.y, o });
   }
-  for (const t of world.trees) if (inView(t.x, t.y)) list.push([t.y, () => D.drawTree(P, t)]);
-  for (const l of world.lanterns) if (inView(l.x, l.y)) list.push([l.y, () => D.drawLantern(P, l, q, time)]);
-  for (const p of world.props) if (inView(p.x, p.y, 200)) list.push([p.y, () => D.drawProp(P, p, time)]);
-  for (const d of world.dummies) if (inView(d.x, d.y)) list.push([d.y, () => D.drawDummy(P, d, time)]);
-  for (const n of world.npcs) if (inView(n.x, n.y)) list.push([n.y, () => D.person(P, n.x, n.y, n.dir, n.walkT ? Math.floor(n.walkT) % 4 : 0, n.flip, { ...n.look, kid: n.kid, spear: n.guard })]);
-  const high = player.z > 26;
-  if (!high) list.push([player.y, () => drawPlayer()]);
-  else list.push([player.y, () => P.ellipse(player.x, player.y, Math.max(4, 9 - player.z * 0.03), 3, C.shadow)]);
-  list.sort((a, b) => a[0] - b[0]);
-  for (const [, fn] of list) fn();
+  const inV = (x, y) => x > v.x0 - 120 && x < v.x1 + 120 && y > v.y0 - 60 && y < v.y1 + 300;
+  for (const n of world.npcs) if (inV(n.x, n.y)) list.push({ k: n.y, npc: n });
+  for (const g of world.guards) if (inV(g.x, g.y)) list.push({ k: g.y + 41, guard: g });
+  for (const c of colossi) if (c.alive && inV(c.x, c.y - 200)) list.push({ k: c.y, col: c });
+  const hiMe = player.z > 26 || player.mode === 'zip';
+  if (!hiMe) list.push({ k: player.y, me: true });
+  const hiF = friend && (friend.z > 26 || friend.mode === 'zip');
+  if (friend && !hiF) list.push({ k: friend.y, fr: true });
+  list.sort((a, b) => a.k - b.k);
+  for (const it of list) {
+    if (it.me) { groundShadow(player); drawPlayerAt(player, HERO); continue; }
+    if (it.fr) { groundShadow(friend); drawPlayerAt(friend, FRIEND); continue; }
+    if (it.npc) { const n = it.npc; if (n.scarecrow) D.drawScarecrow(P, n, time, n.look); else D.person(P, n.x, n.y, n.dir, n.walkT ? Math.floor(n.walkT) % 4 : 0, n.flip, { ...n.look, kid: n.kid, spear: n.guard }, n.z); continue; }
+    if (it.guard) { const g = it.guard; P.ellipse(g.x, g.y - g.z, 9, 3, C.shadow); D.person(P, g.x, g.y, 'side', Math.floor(g.walkT) % 4, g.dir < 0, { skin: C.skin[0], hair: C.hair[1], cloth: '#7a7f8a', pants: '#3d4a5a', hat: 'helmet', spear: true, shadow: false }, g.z); continue; }
+    if (it.col) { D.drawColossus(P, it.col, time, q, isNight); continue; }
+    drawThing(it.o, isNight);
+  }
 
-  // дым и пар
+  // Колоссы просвечивают сквозь кроны, чтобы бой не терялся в лесу
+  for (const it of list) if (it.col && Math.hypot(it.col.x - player.x, it.col.y - player.y) < 700) { ctx.globalAlpha = 0.22; D.drawColossus(P, it.col, time, q, isNight); ctx.globalAlpha = 1; }
+  // герой и друг в воздухе — поверх всего
+  if (hiMe) { groundShadow(player); }
+  if (hiF) groundShadow(friend);
+  if (hiF) drawPlayerAt(friend, FRIEND);
+  if (hiMe) drawPlayerAt(player, HERO);
+  else drawPlayerAt(player, HERO, 0.28); // силуэт сквозь дома
+  if (player.hook) drawRope(player, { x: player.hook.a.x, y: player.hook.a.y, h: player.hook.a.h }, Math.min(1, player.hook.t / player.hook.shoot));
+  if (friend && friend.hook) drawRope(friend, friend.hook, friend.hook.k);
+  if (friend) D.nameTag(P, friend.x, friend.y - friend.z - 40, '♦ друг');
+
+  // осколки ядра
+  for (const sd of pickups) {
+    const x = sd.x, y = sd.y - sd.z;
+    if (q.light) P.glow(x, y - 4, 16, C.core, 0.4);
+    P.poly([[x, y - 10], [x + 4, y - 4], [x, y + 1], [x - 4, y - 4]], C.core, 1);
+  }
+  // частицы
   for (const s2 of parts) {
-    if (!inView(s2.x, s2.y)) continue;
+    if (s2.x < v.x0 - 50 || s2.x > v.x1 + 50 || s2.y < v.y0 - 50 || s2.y > v.y1 + 300) continue;
     ctx.globalAlpha = Math.min(1, s2.life / s2.max * 1.4) * (s2.smoke ? 0.55 : 0.9);
     if (s2.straw) P.line(s2.x - 2, s2.y - s2.z, s2.x + 2, s2.y - s2.z - 1, s2.c, s2.r);
-    else P.disc(s2.x, s2.y - s2.z, s2.r, s2.c, s2.smoke ? 0 : 0);
+    else if (s2.spark) P.line(s2.x, s2.y - s2.z, s2.x - s2.vx * 0.03, s2.y - s2.z - s2.vy * 0.03, s2.c, 2);
+    else if (s2.rock) P.rect(s2.x - s2.r / 2, s2.y - s2.z - s2.r / 2, s2.r, s2.r, s2.c, 1);
+    else P.disc(s2.x, s2.y - s2.z, s2.r, s2.c);
   }
   ctx.globalAlpha = 1;
-
-  if (high) drawPlayer(1, false);
-  else drawPlayer(0.28, false); // силуэт сквозь дома: невидим, если герой и так на виду
-  drawRope();
-  for (const sl of slashes) drawSlash(sl);
   if (player.target) drawReticle(player.target);
-
+  // стрелка к цели задания
+  const tgt = questTarget();
+  if (tgt && player.mode !== 'dead') {
+    const dx = tgt.x - player.x, dy = tgt.y - player.y, d = Math.hypot(dx, dy);
+    if (d > 260) {
+      const a = Math.atan2(dy, dx), r = 34, x = player.x + Math.cos(a) * r, y = player.y - player.z - 8 + Math.sin(a) * r * 0.6;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.globalAlpha = 0.75 + 0.2 * Math.sin(time * 4);
+      P.poly([[8, 0], [-4, -6], [-1, 0], [-4, 6]], '#ffe08a', 1); ctx.restore(); ctx.globalAlpha = 1;
+    }
+  }
   // реплики поверх всего
-  for (const n of world.npcs) if (n.bubble && inView(n.x, n.y)) {
+  for (const n of world.npcs) if (n.bubble && inV(n.x, n.y)) {
     const b = n.bubble, a = Math.min(1, b.t * 3, (b.max - b.t) * 6);
-    D.bubble(P, n.x, n.y - (n.kid ? 30 : 38), b.text, a);
+    D.bubble(P, n.x, n.y - n.z - (n.kid ? 30 : n.scarecrow ? 62 : 38), b.text, a, b.name);
   }
 
-  // свет: тёплый солнечный тон и виньетка (в экранных координатах)
+  // ---------- свет: ночь, фонари, виньетка ----------
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const W2 = canvas.width, H2 = canvas.height, dk = darkness();
+  if (dk > 0.01) {
+    const ls = 0.25, lw2 = Math.ceil(W2 * ls), lh2 = Math.ceil(H2 * ls);
+    if (lightC.width !== lw2 || lightC.height !== lh2) { lightC.width = lw2; lightC.height = lh2; }
+    lg.globalCompositeOperation = 'source-over';
+    lg.clearRect(0, 0, lw2, lh2);
+    lg.fillStyle = `rgba(16,20,52,${0.74 * dk})`; lg.fillRect(0, 0, lw2, lh2);
+    lg.globalCompositeOperation = 'destination-out';
+    const m = s * zoom * ls, offX = (cw / 2 - cam.x * zoom) * s * ls, offY = (ch / 2 - cam.y * zoom) * s * ls;
+    const hole = (x, y, r, a = 1) => {
+      const sx = x * m + offX, sy = y * m + offY, sr = r * m;
+      if (sx < -sr || sy < -sr || sx > lw2 + sr || sy > lh2 + sr) return;
+      const g = lg.createRadialGradient(sx, sy, 0, sx, sy, sr);
+      g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+      lg.fillStyle = g; lg.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
+    };
+    if (q.light) {
+      for (const l of world.lights) { if (l.window && !(l.house && l.house.lit)) continue; hole(l.x, l.y, l.r * (l.fire ? 1 + 0.05 * Math.sin(time * 9) : 1), l.window ? 0.7 : 0.95); }
+      for (const c of colossi) if (c.alive) hole(c.x, c.y - c.H * 0.9, 50, 0.6);
+      for (const c of world.chests) if (!c.opened) hole(c.x, c.y - c.z, 40, 0.5);
+      if (circleSite) for (const o of visibleThings) if (o.kind === 'stone') hole(o.x, o.y - o.h * 0.6, 50, 0.5);
+    }
+    hole(player.x, player.y - player.z - 10, 110, 0.75);
+    if (friend) hole(friend.x, friend.y - friend.z - 10, 90, 0.6);
+    ctx.drawImage(lightC, 0, 0, W2, H2);
+  }
   if (q.light) {
-    const W2 = canvas.width, H2 = canvas.height;
     const g = ctx.createLinearGradient(0, 0, W2, H2);
-    g.addColorStop(0, 'rgba(255,214,150,0.16)'); g.addColorStop(1, 'rgba(90,70,140,0.10)');
+    g.addColorStop(0, `rgba(255,214,150,${0.14 * (1 - dk)})`); g.addColorStop(1, 'rgba(90,70,140,0.10)');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W2, H2);
-    const v = ctx.createRadialGradient(W2 / 2, H2 / 2, Math.min(W2, H2) * 0.35, W2 / 2, H2 / 2, Math.max(W2, H2) * 0.75);
-    v.addColorStop(0, 'rgba(42,34,54,0)'); v.addColorStop(1, `rgba(42,34,54,${0.32 + col.rise * 0.2})`);
-    ctx.fillStyle = v; ctx.fillRect(0, 0, W2, H2);
+    const vg = ctx.createRadialGradient(W2 / 2, H2 / 2, Math.min(W2, H2) * 0.35, W2 / 2, H2 / 2, Math.max(W2, H2) * 0.75);
+    vg.addColorStop(0, 'rgba(42,34,54,0)'); vg.addColorStop(1, 'rgba(42,34,54,0.32)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W2, H2);
+  }
+  if (hurtFlash > 0) {
+    const vg = ctx.createRadialGradient(W2 / 2, H2 / 2, Math.min(W2, H2) * 0.3, W2 / 2, H2 / 2, Math.max(W2, H2) * 0.7);
+    vg.addColorStop(0, 'rgba(200,50,43,0)'); vg.addColorStop(1, `rgba(200,50,43,${hurtFlash})`);
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W2, H2);
   }
 }
 
+function drawThing(o, isNight) {
+  switch (o.kind) {
+    case 'house': D.drawHouse(P, o); break;
+    case 'cottage': D.drawCottage(P, o); break;
+    case 'church': D.drawChurch(P, o, time); break;
+    case 'barracks': D.drawBarracks(P, o, time); break;
+    case 'crypt': D.drawCrypt(P, o); break;
+    case 'ruin': D.drawRuin(P, o); break;
+    case 'hwall': D.drawHWall(P, o, time); break;
+    case 'vwall': D.drawVWall(P, o); break;
+    case 'gate': D.drawGate(P, o); break;
+    case 'vgate': D.drawVGate(P, o); break;
+    case 'tower': D.drawTower(P, o.x, o.y, time); break;
+    case 'cannon': D.drawCannon(P, o.x, o.y - RING.t - 1 + 40 - o.z); break;
+    case 'tree': D.drawTree(P, o); break;
+    case 'rock': D.drawRock(P, o); break;
+    case 'bush': D.drawBush(P, o); break;
+    case 'berry': D.drawBerry(P, o); break;
+    case 'flowers': D.drawFlowers(P, o); break;
+    case 'reeds': D.drawReeds(P, o, time); break;
+    case 'lantern': D.drawLantern(P, o, q, time, isNight); break;
+    case 'dummy': D.drawDummy(P, o.d, time); break;
+    case 'tent': D.drawTent(P, o); break;
+    case 'campfire': D.drawCampfire(P, o, time, q); break;
+    case 'bannerpole': D.drawBannerPole(P, o.x, o.y, time); break;
+    case 'watchtower': D.drawWatchtower(P, o.x, o.y); break;
+    case 'pillar': D.drawPillar(P, o.x, o.y); break;
+    case 'skull': D.drawSkull(P, o.x, o.y); break;
+    case 'rib': D.drawRib(P, o.x, o.y, o.s); break;
+    case 'spine': D.drawSpine(P, o.x, o.y); break;
+    case 'stone': D.drawStone(P, o, isNight); break;
+    case 'altar': D.drawAltar(P, o.x, o.y); break;
+    case 'grave': D.drawGrave(P, o); break;
+    case 'fence': D.drawFence(P, o); break;
+    case 'jetty': D.drawJetty(P, o.x, o.y); break;
+    case 'chest': D.drawChest(P, o, time); break;
+    default: D.drawProp(P, o, time);
+  }
+}
+
+// ---------- сохранение ----------
+function doSave() {
+  if (saveOff) return;
+  const p = player;
+  writeSave({
+    v: 3,
+    player: { steamMax: p.steamMax, hookRange: p.hookRange, dmgBonus: p.dmgBonus, maxHp: p.maxHp },
+    pos: p.mode === 'ground' && p.z === 0 && !p.swim ? { x: Math.round(p.x), y: Math.round(p.y) } : (save && save.pos) || null,
+    quests: quests.serialize(),
+    chests: world.chests.filter((c) => c.opened).map((c) => c.id),
+    explored: ui.saveExplored(),
+    clock: clockT,
+  });
+}
+
 // ---------- цикл ----------
-let last = performance.now(), acc = 0, frames = 0, fpsT = 0;
+let last = performance.now(), frames = 0, fpsT = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   const minDt = settings.fps === 30 ? 1 / 31 : 0;
   const raw = (now - last) / 1000;
   if (raw < minDt) return;
   last = now;
-  if (paused || document.hidden) return;
-  const dt = Math.min(0.05, raw);
-  acc = dt;
-  update(acc);
+  if (document.hidden) return;
+  if (paused) { if (net.connected) sendNet(Math.min(0.05, raw)); return; }
+  let dt = Math.min(0.05, raw);
+  if (hitStop > 0) { hitStop -= dt; dt *= 0.1; }
+  update(dt);
   render();
   frames++; fpsT += raw;
   if (fpsT > 0.5) { ui.fps(Math.round(frames / fpsT)); frames = 0; fpsT = 0; }
 }
 ready = true;
 requestAnimationFrame(loop);
-document.addEventListener('visibilitychange', () => { if (document.hidden) audio.suspend(); else { audio.unlock(); last = performance.now(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { audio.suspend(); doSave(); } else { audio.unlock(); last = performance.now(); } });
+addEventListener('pagehide', doSave);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-window.__hb = { world, player, input, col, cam, settings, get zoom() { return zoom; } };
+window.__hb = { world, player, input, colossi, cam, settings, quests, net, get friend() { return friend; }, get zoom() { return zoom; }, setClock(h) { clockT = (CFG.day * h) / 24; } };

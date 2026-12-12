@@ -1,139 +1,208 @@
-// Герой: ходьба, рывок паром, крюк (подлёт к зацепке и бросок в воздух), полёт, удар.
+// Герой: ходьба по земле и крышам, лазание, плавание, рывок паром,
+// крюк (подлёт к зацепке и бросок), полёт, комбо клинками, урон и возрождение.
 import { CFG } from './config.js';
-import { resolve } from './world.js';
+import { resolve, floorAt } from './world.js';
 
 const R = 7; // радиус тела для столкновений
 
-export function createPlayer(world) {
+export function createPlayer(world, save) {
+  const s = save || {};
   return {
     x: world.start.x, y: world.start.y, z: 0,
     vx: 0, vy: 0, vz: 0,
-    mode: 'ground',          // ground | dash | zip | air
-    face: { x: 0, y: 1 },    // куда смотрит
-    dir: 'down', flip: false, walkT: 0,
-    steam: CFG.steam.max, hp: 3,
-    attackT: 0, attackCd: 0, attackSide: 1,
-    dashT: 0,
-    hook: null,              // { a, t, dur, sx, sy, sz, shoot }
-    lastAnchor: null, lastAnchorT: 0,
-    target: null,            // зацепка, на которую сейчас наведён крюк
-    airTime: 0,
+    mode: 'ground',          // ground | dash | zip | air | climb | dead
+    face: { x: 0, y: 1 },
+    dir: 'down', flip: false, walkT: 0, swim: false,
+    steamMax: s.steamMax || CFG.steam.max, hookRange: s.hookRange || CFG.hookRange, dmgBonus: s.dmgBonus || 0,
+    maxHp: s.maxHp || CFG.hearts, hp: s.maxHp || CFG.hearts,
+    steam: s.steamMax || CFG.steam.max,
+    atk: null, atkAnim: null, comboStep: -1, comboT: 0, queued: false,
+    inv: 0, sinceHurt: 99, regenT: 0, deadT: 0,
+    dashT: 0, hook: null, climb: null,
+    lastAnchor: null, lastAnchorT: 0, target: null, airTime: 0,
   };
 }
 
-// Ищет лучшую зацепку в секторе перед героем.
-export function findTarget(world, p, dx, dy) {
-  const cone = Math.cos((CFG.hookCone * Math.PI) / 180);
+// Лучшая зацепка в секторе перед героем (статичные из сетки + движущиеся: Колоссы)
+export function findTarget(world, p, dx, dy, extra) {
+  const cone = Math.cos((CFG.hookCone * Math.PI) / 180), range = p.hookRange;
   let best = null, bestScore = Infinity;
-  for (const a of world.anchors) {
-    if (a === p.lastAnchor && p.lastAnchorT > 0) continue;
+  const test = (a) => {
+    if (a === p.lastAnchor && p.lastAnchorT > 0) return;
     const ax = a.x - p.x, ay = a.y - p.y, d = Math.hypot(ax, ay);
-    if (d > CFG.hookRange || d < CFG.hookMinDist * (a.h > p.z + 20 ? 0.3 : 1)) continue;
-    if (a.h < p.z - 10) continue; // ниже нас — не тянет вверх
+    if (d > range || d < CFG.hookMinDist * (a.h > p.z + 20 ? 0.3 : 1)) return;
+    if (a.h < p.z - 10) return;
     const dot = (ax * dx + ay * dy) / (d || 1);
-    if (dot < cone) continue;
-    // ближе и точнее по направлению — лучше; высокие зацепки чуть в приоритете
-    const score = d * (1.6 - dot) - Math.min(a.h, 150) * 0.25;
+    if (dot < cone) return;
+    const score = d * (1.6 - dot) - Math.min(a.h, 150) * 0.25 - (a.kind === 'colossus' ? 120 : 0);
     if (score < bestScore) { bestScore = score; best = a; }
-  }
+  };
+  for (const a of world.anchorsG.query(p.x - range, p.y - range, p.x + range, p.y + range)) test(a);
+  if (extra) for (const a of extra) test(a);
   return best;
 }
 
-export function updatePlayer(p, input, world, dt, fx) {
+export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
+  if (p.mode === 'dead') { p.deadT += dt; input.take('hook'); input.take('steam'); input.take('attack'); return; }
   const mv = input.move, mag = Math.hypot(mv.x, mv.y);
   const nx = mag > 0.05 ? mv.x / mag : 0, ny = mag > 0.05 ? mv.y / mag : 0;
-  if (mag > 0.2) { p.face.x = nx; p.face.y = ny; }
+  if (mag > 0.2 && !(p.atk && p.mode === 'ground')) { p.face.x = nx; p.face.y = ny; }
   if (p.lastAnchorT > 0) p.lastAnchorT -= dt;
-  if (p.attackCd > 0) p.attackCd -= dt;
-  if (p.attackT > 0) p.attackT -= dt;
-  if (p.mode === 'ground' || p.mode === 'dash') p.steam = Math.min(CFG.steam.max, p.steam + CFG.steam.regen * dt);
-  else p.steam = Math.min(CFG.steam.max, p.steam + CFG.steam.regen * 0.35 * dt);
+  if (p.inv > 0) p.inv -= dt;
+  if (p.comboT > 0) p.comboT -= dt;
+  const grounded = p.mode === 'ground' || p.mode === 'dash';
+  if (!p.swim) p.steam = Math.min(p.steamMax, p.steam + CFG.steam.regen * (grounded ? 1 : 0.35) * dt);
+  // восстановление сердец
+  p.sinceHurt += dt;
+  if (p.hp < p.maxHp && p.sinceHurt > 8) { p.regenT += dt; if (p.regenT > CFG.regenEvery) { p.regenT = 0; p.hp++; fx.event('heal'); } }
 
-  p.target = p.mode === 'zip' ? null : findTarget(world, p, p.face.x, p.face.y);
+  p.target = p.mode === 'zip' || p.mode === 'climb' ? null : findTarget(world, p, p.face.x, p.face.y, extraAnchors);
 
   // ----- кнопки -----
   if (input.take('hook')) {
     if (p.mode === 'zip') release(p, fx);
-    else if (p.target) startZip(p, p.target, fx);
+    else if (p.target) { if (p.atk && p.mode !== 'air') p.atk = null; startZip(p, p.target, fx); }
     else fx.sound('miss');
   }
   if (input.take('steam')) {
-    if (p.steam < (p.mode === 'air' ? CFG.steam.air : CFG.steam.dash)) fx.sound('empty'), fx.event('noSteam');
-    else if (p.mode === 'ground') {
-      p.steam -= CFG.steam.dash; p.mode = 'dash'; p.dashT = CFG.dashTime;
+    const cost = grounded ? CFG.steam.dash : CFG.steam.air;
+    if (p.steam < cost) { fx.sound('empty'); fx.event('noSteam'); }
+    else if (p.mode === 'ground' && !p.swim) {
+      p.steam -= cost; p.mode = 'dash'; p.dashT = CFG.dashTime; p.atk = null;
       p.vx = p.face.x * CFG.dashSpeed; p.vy = p.face.y * CFG.dashSpeed;
-      fx.sound('steam'); fx.puff(p.x, p.y, 6, 6);
-    } else if (p.mode === 'air' || p.mode === 'zip') {
+      fx.sound('steam'); fx.puff(p.x, p.y, 6, p.z + 6);
+    } else if (p.swim) {
+      p.steam -= cost; p.mode = 'air'; p.swim = false; p.vz = 330; p.vx = p.face.x * 200; p.vy = p.face.y * 200;
+      fx.sound('steam'); fx.splash(p.x, p.y);
+    } else if (p.mode === 'air' || p.mode === 'zip' || p.mode === 'climb') {
       if (p.mode === 'zip') release(p, fx);
-      p.steam -= CFG.steam.air;
-      p.vx = p.vx * 0.4 + p.face.x * 360; p.vy = p.vy * 0.4 + p.face.y * 360; p.vz = Math.max(p.vz, 0) + 190;
+      if (p.mode === 'climb') { p.mode = 'air'; p.climb = null; p.face.x *= -1; p.face.y *= -1; }
+      p.steam -= cost;
+      p.vx = p.vx * 0.4 + p.face.x * 360; p.vy = p.vy * 0.4 + p.face.y * 360; p.vz = Math.max(p.vz, 0) + 200;
       fx.sound('steam'); fx.puff(p.x, p.y, 8, p.z + 14);
     }
   }
-  if (input.take('attack') && p.attackCd <= 0) {
-    p.attackT = CFG.attack.time; p.attackCd = CFG.attack.cd; p.attackSide *= -1;
-    fx.sound('slash'); fx.slash(p);
+  if (input.take('attack')) {
+    if (p.swim || p.mode === 'climb' || p.mode === 'zip') { /* нельзя */ }
+    else if (p.atk) p.queued = true;
+    else startAttack(p, p.mode === 'air' ? 'air' : p.comboT > 0 && p.comboStep < 2 ? p.comboStep + 1 : 0, fx);
   }
+
+  // ----- удар -----
+  if (p.atk) {
+    const a = p.atk;
+    a.t += dt;
+    const k = a.t / a.dur;
+    if (!a.hit && k >= (a.air ? 0.25 : 0.3)) { a.hit = true; fx.attack(p, a); if (p.mode === 'ground' && !a.air) { p.vx += p.face.x * 140; p.vy += p.face.y * 140; } }
+    if (a.air && a.hit && !a.hit2 && k >= 0.6) { a.hit2 = true; fx.attack(p, a); }
+    if (k >= 1) {
+      p.comboStep = a.air ? -1 : a.step; p.comboT = CFG.comboWindow; p.atk = null;
+      if (p.queued && !a.air && a.step < 2 && p.mode !== 'air') startAttack(p, a.step + 1, fx);
+      p.queued = false;
+    }
+  }
+  p.atkAnim = p.atk ? { step: p.atk.step, k: Math.min(1, p.atk.t / p.atk.dur), air: p.atk.air } : null;
 
   // ----- движение -----
   if (p.mode === 'ground') {
-    const sp = mag > 0.85 ? CFG.run : CFG.walk * Math.min(1, mag * 1.3);
-    const k = Math.min(1, CFG.accel * dt);
-    p.vx += (nx * sp - p.vx) * k; p.vy += (ny * sp - p.vy) * k;
+    let sp = p.swim ? CFG.swim * Math.min(1, mag * 1.3) : mag > 0.85 ? CFG.run : CFG.walk * Math.min(1, mag * 1.3);
+    if (p.atk) sp *= 0.3;
+    const kk = Math.min(1, CFG.accel * dt);
+    p.vx += (nx * sp - p.vx) * kk; p.vy += (ny * sp - p.vy) * kk;
     p.x += p.vx * dt; p.y += p.vy * dt;
     resolve(world, p, R);
+    settle(p, world, fx);
     const s = Math.hypot(p.vx, p.vy);
-    if (s > 10) { const prev = p.walkT; p.walkT += dt * s / 9; if (Math.floor(prev / 2) !== Math.floor(p.walkT / 2)) fx.sound('step'); } else p.walkT = 0;
+    if (s > 10) { const prev = p.walkT; p.walkT += dt * s / 9; if (Math.floor(prev / 2) !== Math.floor(p.walkT / 2)) fx.sound(p.swim ? 'paddle' : 'step'); } else p.walkT = 0;
   } else if (p.mode === 'dash') {
     p.dashT -= dt;
     p.x += p.vx * dt; p.y += p.vy * dt;
     resolve(world, p, R);
-    if (Math.random() < 0.6) fx.puff(p.x, p.y, 1, 4);
+    if (Math.random() < 0.6) fx.puff(p.x, p.y, 1, p.z + 4);
     if (p.dashT <= 0) { p.mode = 'ground'; p.vx *= 0.4; p.vy *= 0.4; }
+    else settle(p, world, fx);
   } else if (p.mode === 'zip') {
     const h = p.hook;
     h.t += dt;
-    if (h.t < h.shoot) { /* гарпун летит, герой ещё на месте */ }
-    else {
+    if (h.t >= h.shoot) {
       const k = Math.min(1, (h.t - h.shoot) / h.dur), e = k * k * (3 - 2 * k);
-      const px = p.x, py = p.y;
+      const px = p.x, py = p.y, ay = h.a.kind === 'colossus' ? h.a.y + 6 : h.ay;
       p.x = h.sx + (h.a.x - h.sx) * e;
-      p.y = h.sy + (h.ay - h.sy) * e;
-      p.z = h.sz + (h.a.h * 0.85 - h.sz) * e;
+      p.y = h.sy + (ay - h.sy) * e;
+      p.z = h.sz + (h.a.h + 6 - h.sz) * e;
       p.vx = (p.x - px) / dt; p.vy = (p.y - py) / dt;
       if (k >= 0.92) release(p, fx);
     }
   } else if (p.mode === 'air') {
     p.airTime += dt;
-    p.vx += nx * CFG.airSteer * dt * (mag > 0.1 ? 1 : 0);
-    p.vy += ny * CFG.airSteer * dt * (mag > 0.1 ? 1 : 0);
+    if (mag > 0.1) { p.vx += nx * CFG.airSteer * dt; p.vy += ny * CFG.airSteer * dt; }
     const s = Math.hypot(p.vx, p.vy), cap = CFG.hookSpeed;
     if (s > cap) { p.vx *= cap / s; p.vy *= cap / s; }
+    const oz = p.z;
     p.x += p.vx * dt; p.y += p.vy * dt;
     p.vz -= CFG.gravity * dt; p.z += p.vz * dt;
-    p.x = Math.max(R, Math.min(world.W - R, p.x));
-    p.y = Math.max(world.colliders[0].h + R, Math.min(world.H - R, p.y));
-    if (p.z <= 0) {
+    resolve(world, p, R);
+    const f = floorAt(world, p.x, p.y, Math.max(oz, p.z));
+    if (p.z <= f) {
       const impact = -p.vz;
-      p.z = 0; p.vz = 0; p.mode = 'ground'; p.vx *= 0.5; p.vy *= 0.5;
-      resolve(world, p, R);
-      fx.sound('land', Math.min(1, impact / 700)); fx.puff(p.x, p.y, 5, 2);
+      p.z = f; p.vz = 0; p.mode = 'ground'; p.vx *= 0.5; p.vy *= 0.5; p.airTime = 0;
+      p.swim = f <= 0 && world.waterAt(p.x, p.y);
+      if (p.swim) fx.splash(p.x, p.y); else { fx.sound('land', Math.min(1, impact / 700)); fx.puff(p.x, p.y, 5, p.z + 2); }
+      if (p.atk && p.atk.air) p.atk = null;
     }
+  } else if (p.mode === 'climb') {
+    const c = p.climb;
+    c.t += dt;
+    p.z = Math.min(c.h, c.sz + CFG.climbSpeed * c.t);
+    if (p.z >= c.h) {
+      const k = Math.min(1, (c.t - c.dur) / 0.15);
+      p.x = c.sx + (c.tx - c.sx) * k; p.y = c.sy + (c.ty - c.sy) * k;
+      if (k >= 1) { p.mode = 'ground'; p.climb = null; p.z = c.h; fx.event('climbed', c); }
+    }
+    if (Math.floor(c.t * 6) !== Math.floor((c.t - dt) * 6)) fx.sound('climb');
   }
 
   // поворот спрайта
   const fxv = p.face.x, fyv = p.face.y;
-  if (Math.abs(fxv) > Math.abs(fyv) * 1.1) { p.dir = 'side'; p.flip = fxv < 0; }
+  if (p.mode === 'climb') { p.dir = 'up'; p.flip = false; }
+  else if (Math.abs(fxv) > Math.abs(fyv) * 1.1) { p.dir = 'side'; p.flip = fxv < 0; }
   else { p.dir = fyv < 0 ? 'up' : 'down'; p.flip = false; }
+}
+
+// Опора под ногами: шаг вверх на ступеньку или падение с края
+function settle(p, world, fx) {
+  const f = floorAt(world, p.x, p.y, p.z);
+  if (f > p.z) p.z = f;
+  else if (f < p.z - 1) { p.mode = 'air'; p.vz = 0; p.atk = null; return; }
+  const was = p.swim;
+  p.swim = p.z <= 0 && world.waterAt(p.x, p.y);
+  if (p.swim && !was) fx.splash(p.x, p.y);
+  if (p.swim) p.atk = null;
+}
+
+function startAttack(p, step, fx) {
+  const air = step === 'air';
+  const spec = air ? CFG.airAttack : CFG.combo[step];
+  p.atk = { step: air ? 2 : step, air, t: 0, dur: spec.dur, r: spec.r, arc: air ? 7 : spec.arc, dmg: spec.dmg + p.dmgBonus, hit: false };
+  p.queued = false;
+  fx.sound(step === 2 || air ? 'spin' : 'slash');
+  if (air) p.vz = Math.max(p.vz, 60);
+}
+
+export function startClimb(p, tgt, fx) {
+  p.mode = 'climb'; p.atk = null; p.vx = p.vy = 0; p.vz = 0; p.swim = false;
+  p.climb = { tx: tgt.x, ty: tgt.y, h: tgt.h, t: 0, sx: p.x, sy: p.y, sz: p.z, dur: (tgt.h - p.z) / CFG.climbSpeed };
+  const dx = tgt.x - p.x, dy = tgt.y - p.y, d = Math.hypot(dx, dy) || 1;
+  p.face.x = dx / d; p.face.y = dy / d;
+  fx.sound('climb');
 }
 
 function startZip(p, a, fx) {
   const sz = p.z;
-  // точка «под» зацепкой; для стены и фасадов — чуть перед ней, чтобы не влететь внутрь
-  const ay = a.kind === 'wall' || a.kind === 'eave' || a.kind === 'spire' ? a.y + 8 : a.y;
-  const dist = Math.hypot(a.x - p.x, ay - p.y, a.h * 0.85 - sz);
+  const ay = a.kind === 'wall' || a.kind === 'eave' || a.kind === 'spire' || a.kind === 'tower' ? a.y + 8 : a.y;
+  const dist = Math.hypot(a.x - p.x, ay - p.y, a.h - sz);
   p.hook = { a, ay, t: 0, shoot: CFG.hookShoot, dur: Math.max(0.12, dist / CFG.hookSpeed), sx: p.x, sy: p.y, sz };
-  p.mode = 'zip'; p.vz = 0; p.airTime = 0;
+  p.mode = 'zip'; p.vz = 0; p.airTime = 0; p.swim = false; p.climb = null;
   p.lastAnchor = a; p.lastAnchorT = 0.5;
   fx.sound('fire'); setTimeout(() => fx.sound('attach'), CFG.hookShoot * 1000);
   fx.event('hook', a);
@@ -144,12 +213,26 @@ function release(p, fx) {
   let dx = h.a.x - h.sx, dy = h.ay - h.sy;
   const d = Math.hypot(dx, dy) || 1;
   dx /= d; dy /= d;
-  // у стены нельзя улететь на север: разворачиваем вдоль
-  if (h.a.kind === 'wall' && dy < 0) dy = 0.25;
-  const sp = CFG.hookSpeed * 0.75;
+  const sp = CFG.hookSpeed * (d < 60 ? 0.35 : 0.72);
   p.vx = dx * sp; p.vy = dy * sp; p.vz = CFG.flingUp;
   p.mode = 'air'; p.hook = null; p.lastAnchorT = 0.35;
   fx.puff(p.x, p.y, 3, p.z + 10);
+}
+
+export function hurtPlayer(p, dmg, fromX, fromY, fx) {
+  if (p.inv > 0 || p.mode === 'dead') return false;
+  p.hp -= dmg; p.inv = CFG.invuln; p.sinceHurt = 0; p.regenT = 0;
+  const dx = p.x - fromX, dy = p.y - fromY, d = Math.hypot(dx, dy) || 1;
+  p.vx = (dx / d) * 320; p.vy = (dy / d) * 320; p.vz = 260;
+  if (p.mode !== 'air') p.mode = 'air';
+  p.hook = null; p.climb = null; p.atk = null; p.swim = false;
+  fx.event('hurt');
+  if (p.hp <= 0) { p.hp = 0; p.mode = 'dead'; p.deadT = 0; fx.event('dead'); }
+  return true;
+}
+
+export function respawn(p, pt) {
+  Object.assign(p, { x: pt.x, y: pt.y, z: 0, vx: 0, vy: 0, vz: 0, mode: 'ground', hp: p.maxHp, steam: p.steamMax, inv: 2, hook: null, climb: null, atk: null, swim: false });
 }
 
 export const PLAYER_R = R;
