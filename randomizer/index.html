@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14121f">
+<meta name="description" content="Монетка, кубики, случайное число и выбор из списка">
+<title>Рандомайзер</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+  :root {
+    --bg: #14121f;
+    --card: #1f1c30;
+    --line: #2e2a45;
+    --text: #f2f0ff;
+    --muted: #9a95b8;
+    --accent: #8b7cf6;
+    --accent-2: #f6c47c;
+    --radius: 20px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    padding-top: env(safe-area-inset-top);
+    user-select: none;
+  }
+  header { padding: 18px 20px 6px; }
+  header h1 { margin: 0; font-size: 22px; font-weight: 700; }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+
+  main { flex: 1; overflow-y: auto; padding: 12px 16px 24px; }
+  .panel { display: none; flex-direction: column; gap: 16px; min-height: 100%; }
+  .panel.active { display: flex; }
+
+  .stage {
+    flex: 1;
+    min-height: 240px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 20px;
+    text-align: center;
+  }
+  .hint { color: var(--muted); font-size: 14px; text-align: center; min-height: 20px; }
+
+  .btn {
+    appearance: none;
+    border: 0;
+    border-radius: 16px;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-weight: 700;
+    font-size: 18px;
+    padding: 18px;
+    width: 100%;
+    cursor: pointer;
+    transition: transform .08s;
+  }
+  .btn:active { transform: scale(.97); }
+  .btn.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); font-size: 15px; padding: 12px; }
+
+  .row { display: flex; gap: 10px; align-items: center; }
+  .row label { color: var(--muted); font-size: 14px; flex: 1; }
+  input, textarea {
+    font: inherit;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 12px 14px;
+    width: 100%;
+    user-select: text;
+  }
+  input:focus, textarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  textarea { min-height: 140px; resize: vertical; }
+
+  /* Монетка */
+  .coin {
+    width: 170px; height: 170px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #ffe3ad, var(--accent-2) 55%, #c98f3c);
+    color: #5a3b0c;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 26px; font-weight: 800;
+    box-shadow: inset 0 0 0 8px rgba(255,255,255,.25), 0 10px 30px rgba(0,0,0,.4);
+  }
+  .coin.flip { animation: flip .7s ease-out; }
+  @keyframes flip {
+    0% { transform: rotateY(0) scale(1); }
+    50% { transform: rotateY(900deg) scale(1.15); }
+    100% { transform: rotateY(1800deg) scale(1); }
+  }
+
+  /* Кубики */
+  .die {
+    width: 84px; height: 84px; border-radius: 18px;
+    background: #fff;
+    display: grid;
+    grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+    padding: 12px;
+    box-shadow: 0 8px 20px rgba(0,0,0,.35);
+  }
+  .die span { width: 14px; height: 14px; border-radius: 50%; background: var(--bg); place-self: center; visibility: hidden; }
+  .die span.on { visibility: visible; }
+  .die.roll { animation: roll .5s ease-out; }
+  @keyframes roll {
+    0% { transform: rotate(0) scale(.6); }
+    70% { transform: rotate(380deg) scale(1.08); }
+    100% { transform: rotate(360deg) scale(1); }
+  }
+  .stepper { display: flex; align-items: center; gap: 8px; }
+  .stepper button {
+    width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--card); color: var(--text); font-size: 22px; cursor: pointer;
+  }
+  .stepper output { min-width: 28px; text-align: center; font-weight: 700; font-size: 18px; }
+
+  /* Результат: число / выбор */
+  .big { font-size: clamp(56px, 22vw, 120px); font-weight: 800; line-height: 1; word-break: break-word; }
+  .big.text { font-size: clamp(30px, 10vw, 54px); }
+  .pop { animation: pop .35s ease-out; }
+  @keyframes pop { 0% { transform: scale(.5); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+
+  nav {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    border-top: 1px solid var(--line);
+    background: var(--card);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  nav button {
+    appearance: none; border: 0; background: none; color: var(--muted);
+    font: inherit; font-size: 12px; padding: 10px 4px 12px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+  }
+  nav button .ico { font-size: 22px; line-height: 1; filter: grayscale(1); opacity: .7; }
+  nav button.active { color: var(--text); }
+  nav button.active .ico { filter: none; opacity: 1; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .coin.flip, .die.roll, .pop { animation: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Рандомайзер</h1>
+  <p id="subtitle">Подбросить монетку</p>
+</header>
+
+<main>
+  <!-- Монетка -->
+  <section class="panel active" id="coin" data-title="Подбросить монетку">
+    <div class="stage"><div class="coin" id="coinFace">?</div></div>
+    <div class="hint" id="coinStats">Орёл: 0 · Решка: 0</div>
+    <button class="btn" id="coinBtn">Подбросить</button>
+  </section>
+
+  <!-- Кубики -->
+  <section class="panel" id="dice" data-title="Бросить кубики">
+    <div class="stage" id="diceStage"></div>
+    <div class="hint" id="diceSum">&nbsp;</div>
+    <div class="row">
+      <label>Количество кубиков</label>
+      <div class="stepper">
+        <button id="diceMinus" aria-label="Меньше">−</button>
+        <output id="diceCount">2</output>
+        <button id="dicePlus" aria-label="Больше">+</button>
+      </div>
+    </div>
+    <button class="btn" id="diceBtn">Бросить</button>
+  </section>
+
+  <!-- Случайное число -->
+  <section class="panel" id="number" data-title="Случайное число">
+    <div class="stage"><div class="big" id="numOut">?</div></div>
+    <div class="row">
+      <input id="numMin" type="number" inputmode="numeric" value="1" aria-label="От">
+      <span style="color:var(--muted)">—</span>
+      <input id="numMax" type="number" inputmode="numeric" value="100" aria-label="До">
+    </div>
+    <div class="hint" id="numHint">&nbsp;</div>
+    <button class="btn" id="numBtn">Сгенерировать</button>
+  </section>
+
+  <!-- Выбор из списка -->
+  <section class="panel" id="pick" data-title="Выбрать из списка">
+    <div class="stage"><div class="big text" id="pickOut">Кто же?</div></div>
+    <textarea id="pickList" placeholder="По одному варианту на строку&#10;Пицца&#10;Суши&#10;Бургеры"></textarea>
+    <div class="hint" id="pickHint">&nbsp;</div>
+    <button class="btn" id="pickBtn">Выбрать</button>
+    <button class="btn ghost" id="pickShuffle">Перемешать список</button>
+  </section>
+</main>
+
+<nav>
+  <button class="active" data-tab="coin"><span class="ico">🪙</span>Монетка</button>
+  <button data-tab="dice"><span class="ico">🎲</span>Кубики</button>
+  <button data-tab="number"><span class="ico">🔢</span>Число</button>
+  <button data-tab="pick"><span class="ico">📝</span>Список</button>
+</nav>
+
+<script>
+  // Честный рандом из криптографического генератора: целое в [0, n)
+  function rand(n) {
+    const max = Math.floor(0x100000000 / n) * n;
+    const buf = new Uint32Array(1);
+    do { crypto.getRandomValues(buf); } while (buf[0] >= max);
+    return buf[0] % n;
+  }
+  const $ = (id) => document.getElementById(id);
+  const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch (_) {} };
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} },
+  };
+  function replay(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+
+  // ---- Вкладки ----
+  const tabs = document.querySelectorAll('nav button');
+  function openTab(name) {
+    tabs.forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+    document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === name));
+    $('subtitle').textContent = $(name).dataset.title;
+    store.set('tab', name);
+  }
+  tabs.forEach((b) => b.addEventListener('click', () => openTab(b.dataset.tab)));
+  openTab(store.get('tab', 'coin'));
+
+  // ---- Монетка ----
+  const coinStats = store.get('coinStats', { h: 0, t: 0 });
+  const showCoinStats = () => $('coinStats').textContent = `Орёл: ${coinStats.h} · Решка: ${coinStats.t}`;
+  showCoinStats();
+  $('coinBtn').addEventListener('click', () => {
+    const face = $('coinFace');
+    const heads = rand(2) === 0;
+    face.textContent = '';
+    replay(face, 'flip');
+    buzz(30);
+    setTimeout(() => {
+      face.textContent = heads ? 'Орёл' : 'Решка';
+      heads ? coinStats.h++ : coinStats.t++;
+      store.set('coinStats', coinStats);
+      showCoinStats();
+      buzz([20, 40, 20]);
+    }, 650);
+  });
+
+  // ---- Кубики ----
+  // Какие из 9 точек сетки 3×3 горят для каждой грани
+  const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+  let diceCount = store.get('diceCount', 2);
+  function makeDie(v) {
+    const d = document.createElement('div');
+    d.className = 'die';
+    d.setAttribute('aria-label', String(v));
+    for (let i = 0; i < 9; i++) {
+      const s = document.createElement('span');
+      if (PIPS[v].includes(i)) s.className = 'on';
+      d.appendChild(s);
+    }
+    return d;
+  }
+  function renderDice(values, animate) {
+    const stage = $('diceStage');
+    stage.innerHTML = '';
+    values.forEach((v) => { const d = makeDie(v); if (animate) d.classList.add('roll'); stage.appendChild(d); });
+  }
+  function setDiceCount(n) {
+    diceCount = Math.min(6, Math.max(1, n));
+    $('diceCount').textContent = diceCount;
+    store.set('diceCount', diceCount);
+    renderDice(Array(diceCount).fill(6), false);
+    $('diceSum').innerHTML = '&nbsp;';
+  }
+  $('diceMinus').addEventListener('click', () => setDiceCount(diceCount - 1));
+  $('dicePlus').addEventListener('click', () => setDiceCount(diceCount + 1));
+  $('diceBtn').addEventListener('click', () => {
+    const vals = Array.from({ length: diceCount }, () => rand(6) + 1);
+    renderDice(vals, true);
+    $('diceSum').textContent = diceCount > 1 ? `Сумма: ${vals.reduce((a, b) => a + b, 0)}` : `Выпало: ${vals[0]}`;
+    buzz(40);
+  });
+  setDiceCount(diceCount);
+
+  // ---- Случайное число ----
+  const numRange = store.get('numRange', [1, 100]);
+  $('numMin').value = numRange[0];
+  $('numMax').value = numRange[1];
+  $('numBtn').addEventListener('click', () => {
+    let a = Math.trunc(Number($('numMin').value));
+    let b = Math.trunc(Number($('numMax').value));
+    if (!Number.isFinite(a) || !Number.isFinite(b)) { $('numHint').textContent = 'Введите два числа'; return; }
+    if (a > b) [a, b] = [b, a];
+    const span = b - a + 1;
+    if (span > 0x100000000) { $('numHint').textContent = 'Слишком большой диапазон'; return; }
+    store.set('numRange', [a, b]);
+    const out = $('numOut');
+    out.textContent = a + rand(span);
+    replay(out, 'pop');
+    $('numHint').textContent = `от ${a} до ${b}`;
+    buzz(30);
+  });
+
+  // ---- Выбор из списка ----
+  const list = $('pickList');
+  list.value = store.get('pickList', '');
+  list.addEventListener('input', () => store.set('pickList', list.value));
+  const items = () => list.value.split('\n').map((s) => s.trim()).filter(Boolean);
+  $('pickBtn').addEventListener('click', () => {
+    const arr = items();
+    const out = $('pickOut');
+    if (arr.length < 2) { $('pickHint').textContent = 'Нужно хотя бы два варианта'; return; }
+    $('pickHint').innerHTML = '&nbsp;';
+    // Короткая «рулетка» перед результатом
+    let ticks = 0;
+    const final = arr[rand(arr.length)];
+    const timer = setInterval(() => {
+      out.textContent = arr[rand(arr.length)];
+      buzz(8);
+      if (++ticks >= 12) {
+        clearInterval(timer);
+        out.textContent = final;
+        replay(out, 'pop');
+        $('pickHint').textContent = `из ${arr.length} вариантов`;
+        buzz([30, 50, 60]);
+      }
+    }, 60);
+  });
+  $('pickShuffle').addEventListener('click', () => {
+    const arr = items();
+    for (let i = arr.length - 1; i > 0; i--) { const j = rand(i + 1); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+    list.value = arr.join('\n');
+    store.set('pickList', list.value);
+    buzz(20);
+  });
+
+  // ---- Офлайн-режим ----
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+</script>
+</body>
+</html>
