@@ -1,58 +1,91 @@
-// Ввод.
-// Телефон: касание левой половины экрана — левый трос, правой — правый.
-//          Держишь палец — трос держит и подтягивает, отпустил — отцепился.
-// Компьютер: ЛКМ / ПКМ (или Q / E) — тросы в точку курсора, Пробел — пар, R — заново.
+// Ввод: плавающий джойстик слева, кнопки справа, клавиатура для компьютера.
+// Кнопки одноразовые: нажатие запоминается, пока игра его не заберёт через take().
 
-export function bindInput(canvas, h) {
-  const fingers = new Map(); // pointerId -> сторона
+export function createInput({ zone, stick, knob, buttons, onFirst }) {
+  const move = { x: 0, y: 0 };
+  const queued = new Set();
+  const keys = new Set();
+  let stickId = null, ox = 0, oy = 0, touchMove = { x: 0, y: 0 };
+  const maxR = () => stick.offsetWidth * 0.42;
 
-  canvas.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse') return;
+  function first() { if (onFirst) onFirst(); }
+
+  // ---------- джойстик ----------
+  zone.addEventListener('pointerdown', (e) => {
+    first();
+    if (stickId !== null) return;
+    stickId = e.pointerId;
+    try { zone.setPointerCapture(e.pointerId); } catch (_) {}
+    const r = zone.getBoundingClientRect();
+    ox = e.clientX; oy = e.clientY;
+    stick.style.left = `${ox - r.left}px`; stick.style.top = `${oy - r.top}px`;
+    stick.classList.add('on');
+    knob.style.transform = 'translate(-50%,-50%)';
     e.preventDefault();
-    h.any();
-    const side = e.clientX < window.innerWidth / 2 ? 'L' : 'R';
-    // Новый палец на той же стороне перехватывает трос
-    for (const [id, s] of fingers) if (s === side) fingers.delete(id);
-    fingers.set(e.pointerId, side);
-    h.hookDown(side, e.clientX, e.clientY);
-  }, { passive: false });
-
-  const up = (e) => {
-    if (e.pointerType === 'mouse') return;
-    const side = fingers.get(e.pointerId);
-    if (!side) return;
-    fingers.delete(e.pointerId);
-    h.hookUp(side);
+  });
+  zone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== stickId) return;
+    let dx = e.clientX - ox, dy = e.clientY - oy;
+    const m = maxR(), d = Math.hypot(dx, dy);
+    // если палец ушёл далеко, джойстик едет за ним
+    if (d > m * 1.6) {
+      const k = (d - m * 1.6) / d; ox += dx * k; oy += dy * k;
+      const r = zone.getBoundingClientRect();
+      stick.style.left = `${ox - r.left}px`; stick.style.top = `${oy - r.top}px`;
+      dx = e.clientX - ox; dy = e.clientY - oy;
+    }
+    const dd = Math.hypot(dx, dy), cl = Math.min(dd, m);
+    const ux = dd ? dx / dd : 0, uy = dd ? dy / dd : 0;
+    knob.style.transform = `translate(calc(-50% + ${ux * cl}px), calc(-50% + ${uy * cl}px))`;
+    const v = dd < m * 0.12 ? 0 : Math.min(1, dd / m);
+    touchMove = { x: ux * v, y: uy * v };
+  });
+  const endStick = (e) => {
+    if (e.pointerId !== stickId) return;
+    stickId = null; touchMove = { x: 0, y: 0 };
+    stick.classList.remove('on');
   };
-  canvas.addEventListener('pointerup', up);
-  canvas.addEventListener('pointercancel', up);
+  zone.addEventListener('pointerup', endStick);
+  zone.addEventListener('pointercancel', endStick);
 
-  let mx = window.innerWidth / 2, my = window.innerHeight / 2;
-  canvas.addEventListener('mousemove', (e) => { mx = e.clientX; my = e.clientY; });
-  canvas.addEventListener('mousedown', (e) => {
-    h.any();
-    if (e.button === 0) h.hookDown('L', e.clientX, e.clientY);
-    else if (e.button === 2) h.hookDown('R', e.clientX, e.clientY);
-  });
-  window.addEventListener('mouseup', (e) => {
-    if (e.button === 0) h.hookUp('L');
-    else if (e.button === 2) h.hookUp('R');
-  });
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  // ---------- кнопки ----------
+  for (const [name, el] of Object.entries(buttons)) {
+    el.addEventListener('pointerdown', (e) => {
+      first();
+      queued.add(name);
+      el.classList.add('down');
+      if (navigator.vibrate) try { navigator.vibrate(8); } catch (_) {}
+      e.preventDefault(); e.stopPropagation();
+    });
+    const up = () => el.classList.remove('down');
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up); el.addEventListener('pointerleave', up);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
 
+  // ---------- клавиатура ----------
+  const KEYMAP = { KeyJ: 'attack', KeyK: 'hook', Space: 'steam', KeyL: 'steam', KeyE: 'action', Enter: 'action' };
   window.addEventListener('keydown', (e) => {
-    if (e.repeat) return;
-    h.any();
-    if (e.code === 'Space' || e.code === 'ShiftLeft') { e.preventDefault(); h.boost(); }
-    else if (e.code === 'KeyQ') h.hookDown('L', mx, my);
-    else if (e.code === 'KeyE') h.hookDown('R', mx, my);
-    else if (e.code === 'KeyR') h.reset();
+    if (e.target && e.target.tagName === 'INPUT') return;
+    first();
+    keys.add(e.code);
+    if (KEYMAP[e.code] && !e.repeat) { queued.add(KEYMAP[e.code]); const b = buttons[KEYMAP[e.code]]; if (b) { b.classList.add('down'); setTimeout(() => b.classList.remove('down'), 120); } }
+    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
   });
-  window.addEventListener('keyup', (e) => {
-    if (e.code === 'KeyQ') h.hookUp('L');
-    else if (e.code === 'KeyE') h.hookUp('R');
-  });
+  window.addEventListener('keyup', (e) => keys.delete(e.code));
+  window.addEventListener('blur', () => { keys.clear(); stickId = null; touchMove = { x: 0, y: 0 }; stick.classList.remove('on'); });
 
-  // Потеря фокуса: отпускаем всё, чтобы трос не «залип»
-  window.addEventListener('blur', () => { fingers.clear(); h.hookUp('L'); h.hookUp('R'); });
+  return {
+    move,
+    update() {
+      let kx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+      let ky = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
+      if (kx || ky) {
+        const d = Math.hypot(kx, ky), walk = keys.has('ShiftLeft') || keys.has('ShiftRight');
+        move.x = (kx / d) * (walk ? 0.6 : 1); move.y = (ky / d) * (walk ? 0.6 : 1);
+      } else { move.x = touchMove.x; move.y = touchMove.y; }
+    },
+    take(name) { if (queued.has(name)) { queued.delete(name); return true; } return false; },
+    clear() { queued.clear(); },
+    keys,
+  };
 }

@@ -1,200 +1,155 @@
-// Стриж: два троса, пар, физика полёта.
+// Герой: ходьба, рывок паром, крюк (подлёт к зацепке и бросок в воздух), полёт, удар.
 import { CFG } from './config.js';
-import { raycast } from './world.js';
+import { resolve } from './world.js';
 
-const SIDES = ['L', 'R'];
+const R = 7; // радиус тела для столкновений
 
-function newHook() {
-  return { state: 'idle', ox: 0, oy: 0, dirx: 0, diry: 0, travel: 0, dist: 0, hit: false,
-    tx: 0, ty: 0, len: 0, held: 0, reel: 0, timer: 0 };
+export function createPlayer(world) {
+  return {
+    x: world.start.x, y: world.start.y, z: 0,
+    vx: 0, vy: 0, vz: 0,
+    mode: 'ground',          // ground | dash | zip | air
+    face: { x: 0, y: 1 },    // куда смотрит
+    dir: 'down', flip: false, walkT: 0,
+    steam: CFG.steam.max, hp: 3,
+    attackT: 0, attackCd: 0, attackSide: 1,
+    dashT: 0,
+    hook: null,              // { a, t, dur, sx, sy, sz, shoot }
+    lastAnchor: null, lastAnchorT: 0,
+    target: null,            // зацепка, на которую сейчас наведён крюк
+    airTime: 0,
+  };
 }
 
-export function createPlayer(x, y) {
-  return { x, y, vx: 0, vy: 0, grounded: false, facing: 1,
-    steam: CFG.steam.max, boostCd: 0, hooks: { L: newHook(), R: newHook() } };
+// Ищет лучшую зацепку в секторе перед героем.
+export function findTarget(world, p, dx, dy) {
+  const cone = Math.cos((CFG.hookCone * Math.PI) / 180);
+  let best = null, bestScore = Infinity;
+  for (const a of world.anchors) {
+    if (a === p.lastAnchor && p.lastAnchorT > 0) continue;
+    const ax = a.x - p.x, ay = a.y - p.y, d = Math.hypot(ax, ay);
+    if (d > CFG.hookRange || d < CFG.hookMinDist * (a.h > p.z + 20 ? 0.3 : 1)) continue;
+    if (a.h < p.z - 10) continue; // ниже нас — не тянет вверх
+    const dot = (ax * dx + ay * dy) / (d || 1);
+    if (dot < cone) continue;
+    // ближе и точнее по направлению — лучше; высокие зацепки чуть в приоритете
+    const score = d * (1.6 - dot) - Math.min(a.h, 150) * 0.25;
+    if (score < bestScore) { bestScore = score; best = a; }
+  }
+  return best;
 }
 
-export function resetPlayer(p, x, y) {
-  Object.assign(p, createPlayer(x, y));
+export function updatePlayer(p, input, world, dt, fx) {
+  const mv = input.move, mag = Math.hypot(mv.x, mv.y);
+  const nx = mag > 0.05 ? mv.x / mag : 0, ny = mag > 0.05 ? mv.y / mag : 0;
+  if (mag > 0.2) { p.face.x = nx; p.face.y = ny; }
+  if (p.lastAnchorT > 0) p.lastAnchorT -= dt;
+  if (p.attackCd > 0) p.attackCd -= dt;
+  if (p.attackT > 0) p.attackT -= dt;
+  if (p.mode === 'ground' || p.mode === 'dash') p.steam = Math.min(CFG.steam.max, p.steam + CFG.steam.regen * dt);
+  else p.steam = Math.min(CFG.steam.max, p.steam + CFG.steam.regen * 0.35 * dt);
+
+  p.target = p.mode === 'zip' ? null : findTarget(world, p, p.face.x, p.face.y);
+
+  // ----- кнопки -----
+  if (input.take('hook')) {
+    if (p.mode === 'zip') release(p, fx);
+    else if (p.target) startZip(p, p.target, fx);
+    else fx.sound('miss');
+  }
+  if (input.take('steam')) {
+    if (p.steam < (p.mode === 'air' ? CFG.steam.air : CFG.steam.dash)) fx.sound('empty'), fx.event('noSteam');
+    else if (p.mode === 'ground') {
+      p.steam -= CFG.steam.dash; p.mode = 'dash'; p.dashT = CFG.dashTime;
+      p.vx = p.face.x * CFG.dashSpeed; p.vy = p.face.y * CFG.dashSpeed;
+      fx.sound('steam'); fx.puff(p.x, p.y, 6, 6);
+    } else if (p.mode === 'air' || p.mode === 'zip') {
+      if (p.mode === 'zip') release(p, fx);
+      p.steam -= CFG.steam.air;
+      p.vx = p.vx * 0.4 + p.face.x * 360; p.vy = p.vy * 0.4 + p.face.y * 360; p.vz = Math.max(p.vz, 0) + 190;
+      fx.sound('steam'); fx.puff(p.x, p.y, 8, p.z + 14);
+    }
+  }
+  if (input.take('attack') && p.attackCd <= 0) {
+    p.attackT = CFG.attack.time; p.attackCd = CFG.attack.cd; p.attackSide *= -1;
+    fx.sound('slash'); fx.slash(p);
+  }
+
+  // ----- движение -----
+  if (p.mode === 'ground') {
+    const sp = mag > 0.85 ? CFG.run : CFG.walk * Math.min(1, mag * 1.3);
+    const k = Math.min(1, CFG.accel * dt);
+    p.vx += (nx * sp - p.vx) * k; p.vy += (ny * sp - p.vy) * k;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    resolve(world, p, R);
+    const s = Math.hypot(p.vx, p.vy);
+    if (s > 10) { const prev = p.walkT; p.walkT += dt * s / 9; if (Math.floor(prev / 2) !== Math.floor(p.walkT / 2)) fx.sound('step'); } else p.walkT = 0;
+  } else if (p.mode === 'dash') {
+    p.dashT -= dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    resolve(world, p, R);
+    if (Math.random() < 0.6) fx.puff(p.x, p.y, 1, 4);
+    if (p.dashT <= 0) { p.mode = 'ground'; p.vx *= 0.4; p.vy *= 0.4; }
+  } else if (p.mode === 'zip') {
+    const h = p.hook;
+    h.t += dt;
+    if (h.t < h.shoot) { /* гарпун летит, герой ещё на месте */ }
+    else {
+      const k = Math.min(1, (h.t - h.shoot) / h.dur), e = k * k * (3 - 2 * k);
+      const px = p.x, py = p.y;
+      p.x = h.sx + (h.a.x - h.sx) * e;
+      p.y = h.sy + (h.ay - h.sy) * e;
+      p.z = h.sz + (h.a.h * 0.85 - h.sz) * e;
+      p.vx = (p.x - px) / dt; p.vy = (p.y - py) / dt;
+      if (k >= 0.92) release(p, fx);
+    }
+  } else if (p.mode === 'air') {
+    p.airTime += dt;
+    p.vx += nx * CFG.airSteer * dt * (mag > 0.1 ? 1 : 0);
+    p.vy += ny * CFG.airSteer * dt * (mag > 0.1 ? 1 : 0);
+    const s = Math.hypot(p.vx, p.vy), cap = CFG.hookSpeed;
+    if (s > cap) { p.vx *= cap / s; p.vy *= cap / s; }
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vz -= CFG.gravity * dt; p.z += p.vz * dt;
+    p.x = Math.max(R, Math.min(world.W - R, p.x));
+    p.y = Math.max(world.colliders[0].h + R, Math.min(world.H - R, p.y));
+    if (p.z <= 0) {
+      const impact = -p.vz;
+      p.z = 0; p.vz = 0; p.mode = 'ground'; p.vx *= 0.5; p.vy *= 0.5;
+      resolve(world, p, R);
+      fx.sound('land', Math.min(1, impact / 700)); fx.puff(p.x, p.y, 5, 2);
+    }
+  }
+
+  // поворот спрайта
+  const fxv = p.face.x, fyv = p.face.y;
+  if (Math.abs(fxv) > Math.abs(fyv) * 1.1) { p.dir = 'side'; p.flip = fxv < 0; }
+  else { p.dir = fyv < 0 ? 'up' : 'down'; p.flip = false; }
 }
 
-// Выстрелить тросом в сторону точки мира (wx, wy)
-export function fireHook(p, world, side, wx, wy, events) {
-  const H = CFG.hook;
-  let dx = wx - p.x, dy = wy - p.y;
+function startZip(p, a, fx) {
+  const sz = p.z;
+  // точка «под» зацепкой; для стены и фасадов — чуть перед ней, чтобы не влететь внутрь
+  const ay = a.kind === 'wall' || a.kind === 'eave' || a.kind === 'spire' ? a.y + 8 : a.y;
+  const dist = Math.hypot(a.x - p.x, ay - p.y, a.h * 0.85 - sz);
+  p.hook = { a, ay, t: 0, shoot: CFG.hookShoot, dur: Math.max(0.12, dist / CFG.hookSpeed), sx: p.x, sy: p.y, sz };
+  p.mode = 'zip'; p.vz = 0; p.airTime = 0;
+  p.lastAnchor = a; p.lastAnchorT = 0.5;
+  fx.sound('fire'); setTimeout(() => fx.sound('attach'), CFG.hookShoot * 1000);
+  fx.event('hook', a);
+}
+
+function release(p, fx) {
+  const h = p.hook;
+  let dx = h.a.x - h.sx, dy = h.ay - h.sy;
   const d = Math.hypot(dx, dy) || 1;
   dx /= d; dy /= d;
-
-  // Автодоводка: пробуем соседние углы. Ближе к точке касания — лучше,
-  // а зацепка вплотную (стена у самого носа) — хуже: с неё никуда не улетишь.
-  let hit = null, bestScore = Infinity;
-  for (const deg of H.assist) {
-    const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-    const rx = dx * c - dy * s, ry = dx * s + dy * c;
-    let h = raycast(world, p.x, p.y, rx, ry, H.maxLen);
-    // Мачта крана решётчатая: если целились дальше неё, трос проходит насквозь
-    if (h && h.rect.kind === 'mast' && h.t < d - 80) h = raycast(world, p.x, p.y, rx, ry, H.maxLen, 'mast') || h;
-    if (!h) continue;
-    const score = Math.abs(deg) + (h.t < H.closeHit ? 100 : 0);
-    if (score < bestScore) { bestScore = score; hit = h; hit.dx = rx; hit.dy = ry; }
-  }
-  if (hit) {
-    dx = hit.dx; dy = hit.dy;
-    // Попали в стену вплотную: крюк цепляется за выступ выше по фасаду — так можно взбираться
-    if (hit.nx !== 0 && hit.t < H.closeHit && dy < 0.3) {
-      hit.y = Math.max(hit.rect.y + 2, hit.y - H.climb);
-      hit.t = Math.hypot(hit.x - p.x, hit.y - p.y);
-      dx = (hit.x - p.x) / hit.t; dy = (hit.y - p.y) / hit.t;
-    }
-  }
-
-  Object.assign(p.hooks[side], {
-    state: 'flying', ox: p.x, oy: p.y, dirx: dx, diry: dy, travel: 0, hit: !!hit,
-    dist: hit ? hit.t : H.maxLen,
-    tx: hit ? hit.x : p.x + dx * H.maxLen,
-    ty: hit ? hit.y : p.y + dy * H.maxLen,
-    held: 0,
-  });
-  events.push({ type: 'fire', side });
+  // у стены нельзя улететь на север: разворачиваем вдоль
+  if (h.a.kind === 'wall' && dy < 0) dy = 0.25;
+  const sp = CFG.hookSpeed * 0.75;
+  p.vx = dx * sp; p.vy = dy * sp; p.vz = CFG.flingUp;
+  p.mode = 'air'; p.hook = null; p.lastAnchorT = 0.35;
+  fx.puff(p.x, p.y, 3, p.z + 10);
 }
 
-export function releaseHook(p, side) {
-  const h = p.hooks[side];
-  if (h.state === 'attached') {
-    p.vx *= CFG.hook.releaseBoost;
-    p.vy *= CFG.hook.releaseBoost;
-  }
-  if (h.state === 'attached' || h.state === 'flying') h.state = 'idle';
-}
-
-// Рывок паром: к точкам крепления, а без тросов — по ходу движения
-export function boost(p, events) {
-  const S = CFG.steam;
-  if (p.boostCd > 0) return;
-  if (p.steam < S.cost) { events.push({ type: 'empty' }); return; }
-
-  let dx = 0, dy = 0;
-  for (const side of SIDES) {
-    const h = p.hooks[side];
-    if (h.state !== 'attached') continue;
-    const ax = h.tx - p.x, ay = h.ty - p.y, d = Math.hypot(ax, ay) || 1;
-    dx += ax / d; dy += ay / d;
-  }
-  if (!dx && !dy) {
-    const s = Math.hypot(p.vx, p.vy);
-    if (s > 150) { dx = p.vx / s; dy = p.vy / s; } else { dx = 0.35 * p.facing; dy = -1; }
-  }
-  if (p.grounded && dy > -0.3) dy -= 0.7;
-  const n = Math.hypot(dx, dy) || 1;
-  dx /= n; dy /= n;
-
-  p.vx += dx * S.impulse;
-  p.vy += dy * S.impulse;
-  p.steam -= S.cost;
-  p.boostCd = S.cooldown;
-  events.push({ type: 'boost', dx, dy });
-}
-
-export function stepPlayer(p, rects, dt, events) {
-  const H = CFG.hook;
-
-  // Полёт гарпунов
-  for (const side of SIDES) {
-    const h = p.hooks[side];
-    if (h.state === 'flying') {
-      h.travel += H.flySpeed * dt;
-      if (h.travel >= h.dist) {
-        if (h.hit) {
-          h.state = 'attached';
-          h.len = Math.max(H.minLen, Math.hypot(p.x - h.tx, p.y - h.ty));
-          h.held = 0;
-          events.push({ type: 'attach', side, x: h.tx, y: h.ty });
-        } else {
-          h.state = 'miss';
-          h.timer = 0.15;
-          events.push({ type: 'miss' });
-        }
-      }
-    } else if (h.state === 'miss') {
-      h.timer -= dt;
-      if (h.timer <= 0) h.state = 'idle';
-    }
-  }
-
-  p.boostCd = Math.max(0, p.boostCd - dt);
-  p.steam = Math.min(CFG.steam.max, p.steam + CFG.steam.regen * dt);
-
-  // Гравитация и сопротивление воздуха
-  p.vy += CFG.gravity * dt;
-  if (!p.grounded) {
-    const k = 1 - CFG.airDrag * dt;
-    p.vx *= k; p.vy *= k;
-  }
-
-  // Подтягивание: трос всё время укорачивается, пока палец держит
-  const attached = [];
-  for (const side of SIDES) {
-    const h = p.hooks[side];
-    if (h.state !== 'attached') continue;
-    h.held += dt;
-    h.reel = Math.min(H.reelMax, H.reelStart + H.reelAccel * h.held);
-    const d = Math.hypot(p.x - h.tx, p.y - h.ty);
-    h.len = Math.max(H.minLen, Math.min(h.len, d) - h.reel * dt);
-    attached.push(h);
-  }
-
-  p.x += p.vx * dt;
-  p.y += p.vy * dt;
-
-  // Трос не даёт улететь дальше своей длины, а подтягивание добавляет скорость к точке крепления
-  for (let it = 0; it < 2; it++) {
-    for (const h of attached) {
-      const dx = p.x - h.tx, dy = p.y - h.ty, d = Math.hypot(dx, dy);
-      if (d <= h.len || d < 0.001) continue;
-      const nx = dx / d, ny = dy / d;
-      p.x = h.tx + nx * h.len;
-      p.y = h.ty + ny * h.len;
-      const vr = p.vx * nx + p.vy * ny;
-      const target = h.len > H.minLen + 1 ? -h.reel * H.pull : 0;
-      if (vr > target) { p.vx += nx * (target - vr); p.vy += ny * (target - vr); }
-    }
-  }
-
-  // Столкновения с миром
-  p.grounded = false;
-  const r0 = CFG.radius;
-  for (const r of rects) {
-    if (p.x + r0 < r.x || p.x - r0 > r.x + r.w || p.y + r0 < r.y || p.y - r0 > r.y + r.h) continue;
-    const cx = Math.max(r.x, Math.min(p.x, r.x + r.w));
-    const cy = Math.max(r.y, Math.min(p.y, r.y + r.h));
-    const dx = p.x - cx, dy = p.y - cy, d = Math.hypot(dx, dy);
-    let nx, ny, pen;
-    if (d > 0.0001) {
-      if (d >= r0) continue;
-      nx = dx / d; ny = dy / d; pen = r0 - d;
-    } else {
-      // центр внутри объекта: выталкиваем по кратчайшему пути
-      const l = p.x - r.x, rr = r.x + r.w - p.x, t = p.y - r.y, b = r.y + r.h - p.y;
-      const m = Math.min(l, rr, t, b);
-      if (m === t) { nx = 0; ny = -1; pen = t + r0; }
-      else if (m === b) { nx = 0; ny = 1; pen = b + r0; }
-      else if (m === l) { nx = -1; ny = 0; pen = l + r0; }
-      else { nx = 1; ny = 0; pen = rr + r0; }
-    }
-    p.x += nx * pen;
-    p.y += ny * pen;
-    const vn = p.vx * nx + p.vy * ny;
-    if (vn < 0) {
-      if (-vn > 1000) events.push({ type: 'impact', speed: -vn, x: p.x, y: p.y });
-      p.vx -= nx * vn;
-      p.vy -= ny * vn;
-    }
-    if (ny < -0.7) p.grounded = true;
-  }
-  if (p.grounded && attached.length === 0) p.vx *= Math.max(0, 1 - CFG.groundFriction * dt);
-
-  // Ограничение скорости
-  const s = Math.hypot(p.vx, p.vy);
-  if (s > CFG.maxSpeed) { p.vx *= CFG.maxSpeed / s; p.vy *= CFG.maxSpeed / s; }
-  if (Math.abs(p.vx) > 30) p.facing = Math.sign(p.vx);
-}
+export const PLAYER_R = R;
