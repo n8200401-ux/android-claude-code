@@ -1,0 +1,476 @@
+<meta charset="utf-8">
+<title>Стили спрайтов</title>
+<meta name="claude:search" content="Страница выбора графического стиля для мобильной игры с видом сверху: одна и та же анимированная сцена (площадь у городской стены, герой в красном плаще, каменный гигант за стеной, джойстик и кнопки) нарисована в четырёх стилях — тёплый пиксель-арт, сумеречный пиксель-арт, аниме-вектор с обводкой и тушь на бумаге. Похоже на мудборд или арт-бриф для инди-игры.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700&family=Inter:wght@400;600&display=swap">
+<style>
+/* VOICE everyday: арт-бриф для своей игры
+   IDEA стенд с образцами: одна сцена в четырёх техниках, как пробные листы художника
+   PICTURE живая сцена каждого стиля с героем, Колоссом и интерфейсом
+   COLOUR ночной фиолетовый фон, светлый текст, алый плащ как акцент, золото для выбора
+   TYPE Rubik + Inter
+   LAYOUT заголовок и переключатели сверху, сетка 2×2 карточек, на телефоне в одну колонку */
+:root{color-scheme:dark;--bg:#15131c;--panel:#1e1b28;--line:#2f2b3d;--ink:#efe9f7;--muted:#a89fbd;--red:#e2423b;--gold:#f6c47c}
+:root[data-theme=light]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{background:var(--bg);color:var(--ink)}
+body{margin:0;font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,48px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font:700 clamp(32px,5vw,48px)/1.05 Rubik,sans-serif;letter-spacing:-.02em;margin:0 0 10px}
+h2{font:700 22px/1.2 Rubik,sans-serif;margin:0}
+h3{font:600 17px/1.3 Rubik,sans-serif;margin:0 0 6px}
+.lead{color:var(--muted);max-width:68ch;margin:0}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.tog{font:600 14px Inter,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 14px;cursor:pointer;min-height:40px}
+.tog[aria-pressed=true]{border-color:var(--gold);color:var(--gold)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:22px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+.scene{position:relative;aspect-ratio:16/10;background:#000}
+.strip{position:relative;aspect-ratio:4/1;background:var(--panel);border-top:1px solid var(--line)}
+.scene canvas,.strip canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+canvas.px{image-rendering:pixelated;image-rendering:crisp-edges}
+.meta{padding:16px 18px 18px;display:grid;gap:10px}
+.head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.num{font:700 15px Rubik,sans-serif;color:var(--bg);background:var(--gold);border-radius:8px;padding:2px 9px}
+.meta p{margin:0;color:var(--muted)}
+.pc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;font-size:14px}
+.pc b{display:block;font-weight:600;color:var(--ink);margin-bottom:2px}
+.pc ul{margin:0;padding-left:18px;color:var(--muted)}
+.rec{border-left:3px solid var(--gold);padding:12px 16px;background:var(--panel);border-radius:0 12px 12px 0;margin-top:22px;max-width:900px}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:16px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
+.box ul{margin:8px 0 0;padding-left:18px;color:var(--muted)}
+.box li b{color:var(--ink);font-weight:600}
+.foot{color:var(--muted);font-size:14px;margin-top:18px}
+@media(max-width:860px){.grid,.cols{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:420px){.pc{grid-template-columns:minmax(0,1fr)}}
+</style>
+
+<div class="band"><div class="wrap">
+  <h1>Стили спрайтов</h1>
+  <p class="lead">Одна и та же сцена в четырёх стилях: площадь у стены Подол, герой гуляет по кругу, из тумана за стеной выглядывает Колосс, кот на лавке не впечатлён. Поверх сцены — будущий интерфейс: джойстик слева, кнопки справа. Выберите стиль, и в нём я перерисую игру.</p>
+  <div class="bar" role="group" aria-label="Что показывать">
+    <button class="tog" id="tUI" aria-pressed="true">Интерфейс</button>
+    <button class="tog" id="tLight" aria-pressed="true">Свет и свечение</button>
+    <button class="tog" id="tFx" aria-pressed="true">Частицы</button>
+    <button class="tog" id="tPause" aria-pressed="false">Пауза</button>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <div class="rec"><b>Моя рекомендация: 1 и 2 вместе.</b> Это один и тот же пиксель-арт: днём город тёплый и уютный, а ночью сумеречный и жуткий. Смена дня и ночи сразу даёт нужный вам тон «повседневность + мрак». Пиксель ещё и лучше всего получается без художника: каждый спрайт я рисую по пикселям прямо в коде.</div>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap">
+  <h2>Как это будет играться сверху</h2>
+  <div class="cols">
+    <div class="box">
+      <h3>Управление</h3>
+      <ul>
+        <li><b>Джойстик слева</b> — свободное движение в любую сторону, бег при сильном наклоне.</li>
+        <li><b>Удар</b> (большая красная) — клинки; на Колоссе бьёт по ядру.</li>
+        <li><b>Крюк</b> — трос к ближайшей зацепке по направлению джойстика: фонарь, дерево, крыша, стена, Колосс. Герой пролетает к ней над землёй, высоту показывает тень.</li>
+        <li><b>Пар</b> — рывок или прыжок, в воздухе продлевает полёт.</li>
+        <li><b>Действие</b> — говорить, брать заказы, открывать двери.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>Настройки графики</h3>
+      <ul>
+        <li><b>Качество:</b> низкое, среднее, высокое (на слабых телефонах автоматически ниже).</li>
+        <li><b>Частота кадров:</b> 30 или 60.</li>
+        <li><b>Свет и свечение</b>, <b>частицы</b> (дым, туман, брызги) — отдельными переключателями, как кнопки над сценами.</li>
+        <li><b>Размер пикселя</b> и масштаб камеры.</li>
+        <li><b>Кнопки:</b> размер, прозрачность, режим для левши.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="foot">Это пробные листы, нарисованные кодом: в выбранном стиле финальные спрайты будут детальнее, с анимациями во все стороны, бегом, ударами, полётом на тросе. Перспективу 3/4 и уютную набережную я взял из вашего референса как ориентир, но всё рисую заново.</p>
+</div></div>
+
+<script>
+{
+const SW = 200, SH = 125;
+
+// ---------- Палитры ----------
+const base = {
+  outline:'#2a1f2d', shadow:'rgba(40,28,44,0.28)',
+  hair:'#5a3a2a', skin:'#f1c7a0', eye:'#2a1f2d', cloak:'#d8433a', cloakDark:'#9e2a2f',
+  jacket:'#3d4a6b', jacketLight:'#56658c', gear:'#c9c7d6', gearDark:'#7d7b91', emblem:'#f4efe6',
+  pants:'#2e3550', pantsDark:'#232840', boots:'#3a2a24',
+  beyond:'#97aaa0', beyondDark:'#829689',
+  colossus:'#8b8496', colossusDark:'#5f586b', colossusLight:'#aaa3b5', core:'#4ff0d1',
+  wallTop:'#bdb5a8', wall:'#8d857c', wallDark:'#6b645d', wallLine:'#5f5850', gate:'#2e2a2b',
+  ground:'#cfc4b1', groundDark:'#b3a893', groundLight:'#e0d7c6',
+  roof:'#b0473f', roofDark:'#83343a', roofLine:'#6e2b32', brick:'#9a5a44',
+  facade:'#ead6b3', facadeDark:'#c8ae8a', timber:'#6b4a36',
+  windowLit:'#ffd27a', windowFrame:'#5b3d2e', door:'#6e4630',
+  treeLeaf:'#d98b3a', treeLeafDark:'#b0662c', treeLeafLight:'#f0b25a', trunk:'#6b4a36',
+  lampPost:'#3b3440', lampLight:'#fff1c9',
+  awningA:'#d8433a', awningB:'#f4efe6', counter:'#8a5a3c', fruitA:'#e8a33a', fruitB:'#8fbf4a', fruitC:'#c43c3c',
+  bench:'#7a5238', planks:'#a8784e', planksDark:'#7d5636',
+  quay:'#a39c92', quayDark:'#7d766d', water:'#6fb7b0', waterDark:'#579f9a', waterLight:'#c4ece3',
+  boat:'#ece6da', boatStripe:'#d8433a', boatDark:'#a29b8f',
+  flowerA:'#e2423b', flowerB:'#f6c47c', cat:'#3a3340', smoke:'#e9e4dc', fogP:'#ffffff',
+  uiBase:'rgba(24,18,30,0.55)', uiKnob:'rgba(244,239,230,0.85)', uiAccent:'rgba(216,67,58,0.85)',
+  uiIcon:'#f4efe6', uiSteam:'#e6e2f0', heart:'#e2423b', hatch:'#2b2621',
+};
+
+const STYLES = [
+  { id:'pix-day', name:'Тёплый пиксель', kind:'pixel', night:false,
+    text:'16-битный пиксель-арт в перспективе 3/4, как на вашем референсе: уютные цвета, чёткие пиксели, анимация кадрами.',
+    plus:['Ближе всего к референсу','Лёгкий для слабых телефонов','Классика жанра'],
+    minus:['Огромные Колоссы — много ручной работы','Мелкие детали сложнее читать'],
+    pal: base },
+  { id:'pix-night', name:'Сумеречный пиксель', kind:'pixel', night:true,
+    text:'Тот же пиксель-арт, но ночью: свет окон и фонарей, туман у стены, светящиеся глаза за ней. Ставка на жуть.',
+    plus:['Атмосфера и мрак','Свет делает сцену живой','Вместе с №1 даёт смену дня и ночи'],
+    minus:['Сам по себе тёмный для яркого солнца','Нужно больше эффектов света'],
+    pal: { ...base, outline:'#0e0c14', shadow:'rgba(0,0,0,0.35)',
+      hair:'#3b2a24', skin:'#c9a48a', cloak:'#b8362f', cloakDark:'#76212a', jacket:'#262c42', jacketLight:'#353d5a', gear:'#9a98ab', gearDark:'#5b596b',
+      pants:'#1d2133', pantsDark:'#151826', boots:'#241a16',
+      beyond:'#2b2e3d', beyondDark:'#232633', colossus:'#4a4658', colossusDark:'#302d3a', colossusLight:'#625d73',
+      wallTop:'#5d5a66', wall:'#45424e', wallDark:'#35333d', wallLine:'#2c2a33', gate:'#121116',
+      ground:'#4a4752', groundDark:'#3d3a45', groundLight:'#56535e',
+      roof:'#6e3438', roofDark:'#4f2529', roofLine:'#3d1d21', brick:'#5c3a32', facade:'#7a6e6a', facadeDark:'#5f5552', timber:'#3a2c27',
+      windowLit:'#ffc65c', windowFrame:'#2e221d', door:'#3d2b22',
+      treeLeaf:'#3e4a3c', treeLeafDark:'#2e382d', treeLeafLight:'#566451', trunk:'#33271f',
+      lampPost:'#1f1c24', lampLight:'#ffd98a',
+      awningA:'#8e2c2b', awningB:'#a49c92', counter:'#4a3326', fruitA:'#9c6d2c', fruitB:'#58703a', fruitC:'#7d2a2a',
+      bench:'#3f2c20', planks:'#5a4230', planksDark:'#3e2d20', quay:'#55525b', quayDark:'#3d3a43',
+      water:'#24384a', waterDark:'#1d2f3f', waterLight:'#5f86a0', boat:'#8f8a84', boatStripe:'#8e2c2b', boatDark:'#5f5a55',
+      flowerA:'#8e2c2b', flowerB:'#9c7a40', cat:'#141218', smoke:'#6d6a75', fogP:'#c9c3d6' } },
+  { id:'vec', name:'Аниме-вектор', kind:'vector', night:false,
+    text:'Гладкие формы, толстая обводка и плоские тени, как в мультфильме. Чёткий на любом экране и при любом масштабе.',
+    plus:['Чистая картинка на любом экране','Легко масштабировать камеру','Плавные анимации без кадров'],
+    minus:['Дальше от референса','Без художника выглядит проще пикселя'],
+    pal: { ...base, outline:'#2a2236', ground:'#d8ccb6', groundDark:'#c6b9a0', water:'#63b9b6', treeLeaf:'#e08f3c', roof:'#c24c42', facade:'#f1dcb8' } },
+  { id:'ink', name:'Тушь и бумага', kind:'ink', night:false,
+    text:'Рисунок пером со штриховкой на тёплой бумаге. Цвет только у важного: алый плащ героя, свет и бирюзовые ядра Колоссов.',
+    plus:['Самый необычный и узнаваемый','Цвет сразу показывает важное','Линии «дышат», будто нарисованы от руки'],
+    minus:['Сложнее читать в бою','Дрожащие линии нравятся не всем'],
+    pal: { ...base, outline:'#2b2621', shadow:'rgba(43,38,33,0.16)',
+      hair:'#3a332c', skin:'#f6ecd9', jacket:'#d8cab0', jacketLight:'#e6dac4', gear:'#efe6d3', gearDark:'#cbbd9f', pants:'#c9ba9c', pantsDark:'#b8a98b', boots:'#8c7e66', emblem:'#efe6d3',
+      beyond:'#e9dfcb', beyondDark:'#ddd1b8', colossus:'#ddd0b6', colossusDark:'#c9bb9d', colossusLight:'#eee4d0',
+      wallTop:'#ece2cd', wall:'#e2d6bd', wallDark:'#cdbf9f', wallLine:'#2b2621', gate:'#6e6354',
+      ground:'#efe6d3', groundDark:'#e4d8c0', groundLight:'#f5eede',
+      roof:'#dccbaa', roofDark:'#c9b690', roofLine:'#2b2621', brick:'#d3bf9c', facade:'#f2e8d4', facadeDark:'#ddcfb3', timber:'#8c7e66',
+      windowLit:'#f1c66b', windowFrame:'#2b2621', door:'#cbb995',
+      treeLeaf:'#e6dcc4', treeLeafDark:'#d2c4a4', treeLeafLight:'#f2eadb', trunk:'#b9a888',
+      lampPost:'#2b2621', lampLight:'#f1c66b',
+      awningA:'#c8322b', awningB:'#f2e8d4', counter:'#d3c2a1', fruitA:'#e0b45c', fruitB:'#d8cdb0', fruitC:'#c8322b',
+      bench:'#c9b690', planks:'#e0d1b2', planksDark:'#cbb995', quay:'#e2d6bd', quayDark:'#cdbf9f',
+      water:'#d9e6dc', waterDark:'#c8d9cd', waterLight:'#2fb5a0', boat:'#f2e8d4', boatStripe:'#c8322b', boatDark:'#d6c8ab',
+      flowerA:'#c8322b', flowerB:'#e0b45c', cat:'#2b2621', smoke:'#d8cfbf', core:'#2fb5a0',
+      uiBase:'rgba(239,230,211,0.8)', uiKnob:'rgba(43,38,33,0.85)', uiAccent:'rgba(200,50,43,0.9)', uiIcon:'#2b2621' } },
+];
+const HATCH = new Set(['wallDark','roofDark','colossusDark','treeLeafDark','quayDark','planksDark','facadeDark','pantsDark','boatDark','jacket','gate','beyondDark','door']);
+
+// ---------- Случайность с зерном ----------
+function rng(seed){ let s = seed % 2147483647 || 7; return () => (s = s * 16807 % 2147483647) / 2147483647; }
+
+// ---------- Пиксельный «художник» ----------
+function pixelPainter(ctx, pal){
+  const col = k => pal[k] ?? k;
+  const P = { kind:'pixel', ctx, pal,
+    rect(x,y,w,h,k,o){
+      x=Math.round(x); y=Math.round(y); w=Math.max(1,Math.round(w)); h=Math.max(1,Math.round(h));
+      ctx.fillStyle=col(k); ctx.fillRect(x,y,w,h);
+      if(o){ ctx.fillStyle=pal.outline; ctx.fillRect(x-1,y-1,w+2,1); ctx.fillRect(x-1,y+h,w+2,1); ctx.fillRect(x-1,y,1,h); ctx.fillRect(x+w,y,1,h); }
+    },
+    ellipse(cx,cy,rx,ry,k,o){
+      cx=Math.round(cx); cy=Math.round(cy); const R=Math.max(1,Math.round(ry));
+      ctx.fillStyle=col(k);
+      const hws=[];
+      for(let dy=-R; dy<=R; dy++){ const hw=Math.round(rx*Math.sqrt(Math.max(0,1-(dy*dy)/(R*R)))); hws.push(hw); ctx.fillRect(cx-hw,cy+dy,hw*2+1,1); }
+      if(o){ ctx.fillStyle=pal.outline; let prev=-1;
+        for(let i=0;i<hws.length;i++){ const dy=i-R, hw=hws[i];
+          if(i===0||i===hws.length-1){ ctx.fillRect(cx-hw,cy+dy,hw*2+1,1); prev=hw; continue; }
+          const a=Math.min(hw,prev), b=Math.max(hw,prev);
+          ctx.fillRect(cx-b,cy+dy,b-a+1,1); ctx.fillRect(cx+a,cy+dy,b-a+1,1); prev=hw; }
+        // нижний край
+        for(let i=hws.length-2;i>0;i--){ const dy=i-R; const a=Math.min(hws[i],hws[i+1]), b=Math.max(hws[i],hws[i+1]); ctx.fillRect(cx-b,cy+dy,b-a+1,1); ctx.fillRect(cx+a,cy+dy,b-a+1,1); }
+      }
+    },
+    disc(cx,cy,r,k,o){ P.ellipse(cx,cy,r,r,k,o); },
+    poly(pts,k,o){
+      ctx.fillStyle=col(k);
+      const ys=pts.map(p=>p[1]); const y0=Math.floor(Math.min(...ys)), y1=Math.ceil(Math.max(...ys));
+      for(let y=y0;y<y1;y++){ const yc=y+0.5, xs=[];
+        for(let i=0;i<pts.length;i++){ const a=pts[i], b=pts[(i+1)%pts.length];
+          if((a[1]<=yc&&b[1]>yc)||(b[1]<=yc&&a[1]>yc)) xs.push(a[0]+(yc-a[1])/(b[1]-a[1])*(b[0]-a[0])); }
+        xs.sort((a,b)=>a-b);
+        for(let j=0;j+1<xs.length;j+=2){ const xa=Math.round(xs[j]), xb=Math.round(xs[j+1]); if(xb>xa) ctx.fillRect(xa,y,xb-xa,1); } }
+      if(o) for(let i=0;i<pts.length;i++){ const a=pts[i], b=pts[(i+1)%pts.length]; P.line(a[0],a[1],b[0],b[1],'outline'); }
+    },
+    line(x1,y1,x2,y2,k){
+      ctx.fillStyle=col(k); x1=Math.round(x1); y1=Math.round(y1); x2=Math.round(x2); y2=Math.round(y2);
+      const dx=Math.abs(x2-x1), dy=-Math.abs(y2-y1), sx=x1<x2?1:-1, sy=y1<y2?1:-1; let e=dx+dy;
+      for(let n=0;n<400;n++){ ctx.fillRect(x1,y1,1,1); if(x1===x2&&y1===y2) break; const e2=2*e; if(e2>=dy){e+=dy;x1+=sx;} if(e2<=dx){e+=dx;y1+=sy;} }
+    },
+    glow(cx,cy,r,k,a){ ctx.globalAlpha=a*0.45; for(const f of [1,0.68,0.4]) P.ellipse(cx,cy,r*f,r*f*0.8,k); ctx.globalAlpha=1; },
+    hero(x,y,dir,f,flip,sc=1){ pixelHero(P,x,y,dir,f,flip,sc); },
+  };
+  return P;
+}
+
+// ---------- Векторный и «тушевой» художники ----------
+function hexA(c,a){ if(c.startsWith('rgba')) return c.replace(/[\d.]+\)$/, a+')'); const n=parseInt(c.slice(1),16); return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`; }
+
+function vectorPainter(ctx, pal, ink){
+  const col = k => pal[k] ?? k;
+  let R = rng(11);
+  const j = () => ink ? (R()-0.5)*0.55 : 0;
+  const ring = (cx,cy,rx,ry) => { const n=ink?18:40, p=[]; for(let i=0;i<n;i++){ const a=i/n*Math.PI*2; p.push([cx+Math.cos(a)*rx, cy+Math.sin(a)*ry]); } return p; };
+  const sub = (pts) => { if(!ink) return pts; const out=[]; for(let i=0;i<pts.length;i++){ const a=pts[i], b=pts[(i+1)%pts.length]; const d=Math.hypot(b[0]-a[0],b[1]-a[1]), n=Math.max(1,Math.round(d/4)); for(let s=0;s<n;s++) out.push([a[0]+(b[0]-a[0])*s/n, a[1]+(b[1]-a[1])*s/n]); } return out; };
+  const path = (pts, jit) => { ctx.beginPath(); pts.forEach((p,i)=>{ const x=p[0]+(jit?j():0), y=p[1]+(jit?j():0); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.closePath(); };
+  function shape(pts,k,o,smooth){
+    path(pts,false); ctx.fillStyle=col(k); ctx.fill();
+    if(ink && HATCH.has(k)){ ctx.save(); path(pts,false); ctx.clip(); const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]); const x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys); ctx.beginPath(); for(let d=x0-(y1-y0); d<x1; d+=1.3){ ctx.moveTo(d+j()*0.4,y1); ctx.lineTo(d+(y1-y0),y0); } ctx.strokeStyle=hexA(pal.hatch,0.55); ctx.lineWidth=0.22; ctx.stroke(); ctx.restore(); }
+    if(o){ ctx.strokeStyle=pal.outline; ctx.lineJoin='round'; ctx.lineCap='round';
+      if(ink){ ctx.lineWidth=0.38; const sp=sub(pts); for(let p=0;p<2;p++){ path(sp,true); ctx.stroke(); } }
+      else { ctx.lineWidth=0.75; path(pts,false); ctx.stroke(); } }
+  }
+  const P = { kind: ink?'ink':'vector', ctx, pal,
+    reseed(s){ R = rng(s); },
+    rect(x,y,w,h,k,o){ shape([[x,y],[x+w,y],[x+w,y+h],[x,y+h]],k,o); },
+    ellipse(cx,cy,rx,ry,k,o){ shape(ring(cx,cy,rx,ry),k,o); },
+    disc(cx,cy,r,k,o){ shape(ring(cx,cy,r,r),k,o); },
+    poly(pts,k,o){ shape(pts,k,o); },
+    line(x1,y1,x2,y2,k,w){ ctx.beginPath(); ctx.moveTo(x1+j(),y1+j()); ctx.lineTo(x2+j(),y2+j()); ctx.strokeStyle=col(k); ctx.lineWidth=(w??0.5)*(ink?0.8:1); ctx.lineCap='round'; ctx.stroke(); },
+    glow(cx,cy,r,k,a){ const g=ctx.createRadialGradient(cx,cy,0,cx,cy,r); g.addColorStop(0,hexA(col(k),a*0.7)); g.addColorStop(1,hexA(col(k),0)); ctx.fillStyle=g; ctx.fillRect(cx-r,cy-r,r*2,r*2); },
+    hero(x,y,dir,f,flip,sc=1){ ctx.save(); ctx.translate(x,y); ctx.scale(flip?-sc:sc,sc); heroShapes(P,0,0,dir,f); ctx.restore(); },
+  };
+  return P;
+}
+
+// ---------- Герой: пиксельные спрайты ----------
+const mirror = rows => rows.map(h => h + [...h].reverse().join(''));
+const FRONT = mirror(['....oo','...ohh','..ohhh','..ohhs','..oses','..osss','...oss','..occb','.occbb','.ocbBb','.ocGgG','.ocbbb','..obbb','...obb']);
+const BACK  = mirror(['....oo','...ohh','..ohhh','..ohhh','..ohhh','..ohhh','...ohh','..oGgg','.occcc','.occcw','.occcc','.occcC','..oCCc','...oCC']);
+const SIDE  = ['.....oooo...','....ohhhho..','...ohhhhhho.','...ohhhssso.','...ohhssseso','...ohhsssso.','....ohhsso..','...occbbbo..','..occcbbbo..','.occcbbBbo..','.occcGgGo...','..oCcbbbo...','..oCCbbbo...','...ooobbo...'];
+const KEY = {o:'outline',h:'hair',s:'skin',e:'eye',c:'cloak',C:'cloakDark',b:'jacket',B:'jacketLight',g:'gear',G:'gearDark',w:'emblem',p:'pants',P:'pantsDark',k:'boots'};
+
+function pixelHero(P,x,y,dir,f,flip,sc){
+  const ctx=P.ctx, pal=P.pal, rows = dir==='down'?FRONT:dir==='up'?BACK:SIDE;
+  const ph=[0,1,0,-1][f], bob=f%2;
+  const ox=Math.round(x)-6*sc, oy=Math.round(y)-17*sc;
+  P.ellipse(x, y, 5*sc, 1.5*sc, 'shadow');
+  const px=(c,r,k)=>{ const cc=flip?11-c:c; ctx.fillStyle=pal[k]; ctx.fillRect(ox+cc*sc, oy+r*sc, sc, sc); };
+  const leg=(c,lift,k)=>{ for(let r=14;r<=16-lift;r++){ const kk = r===16-lift?'boots':k; px(c,r,kk); px(c+1,r,kk); } };
+  if(dir==='side'){ leg(5-ph,0,'pantsDark'); leg(5+ph,0,'pants'); }
+  else { leg(4, ph===1?1:0, 'pants'); leg(6, ph===-1?1:0, 'pants'); }
+  for(let r=0;r<rows.length;r++) for(let c=0;c<12;c++){ const ch=rows[r][c]; if(ch!=='.') px(c,r+bob,KEY[ch]); }
+}
+
+// ---------- Герой: фигуры для вектора и туши ----------
+function heroShapes(P,x,y,dir,f){
+  const ph=[0,1,0,-1][f], b=f%2?0.6:0, hy=y-15.8+b;
+  P.ellipse(x,y,4.5,1.4,'shadow');
+  const legs=()=>{ if(dir==='side'){ P.rect(x-1.6-ph*1.2,y-5,2.2,5,'pantsDark',1); P.rect(x-0.6+ph*1.2,y-5,2.2,5,'pants',1); P.rect(x-0.6+ph*1.2,y-1.3,2.6,1.3,'boots'); }
+    else { const l1=ph===1?1:0, l2=ph===-1?1:0; P.rect(x-2.8,y-5,2.3,5-l1,'pants',1); P.rect(x+0.5,y-5,2.3,5-l2,'pants',1); P.rect(x-2.8,y-1.4-l1,2.3,1.4,'boots'); P.rect(x+0.5,y-1.4-l2,2.3,1.4,'boots'); } };
+  const body=()=>{ P.rect(x-3.3,y-12.6+b,6.6,8,'jacket',1); P.rect(x-3.3,y-7.4+b,6.6,1.2,'gearDark'); if(dir!=='up') P.rect(x-0.8,y-7.7+b,1.6,1.6,'gear'); };
+  const head=()=>{
+    if(dir==='up'){ P.disc(x,hy,3.6,'hair',1); return; }
+    P.disc(x,hy,3.6,'skin',1);
+    if(dir==='down'){ P.poly([[x-3.7,hy-0.2],[x-3.3,hy-2.5],[x-1.5,hy-3.9],[x+1.5,hy-3.9],[x+3.3,hy-2.5],[x+3.7,hy-0.2],[x+2.3,hy-1.7],[x-2.3,hy-1.7]],'hair');
+      P.rect(x-1.7,hy-0.3,0.8,1.3,'eye'); P.rect(x+0.9,hy-0.3,0.8,1.3,'eye'); }
+    else { P.poly([[x-3.7,hy+1.2],[x-3.6,hy-2.3],[x-1.5,hy-3.9],[x+1.9,hy-3.7],[x+2.8,hy-2.2],[x+0.4,hy-1.7],[x-0.7,hy+1]],'hair'); P.rect(x+1.6,hy-0.3,0.8,1.3,'eye'); }
+  };
+  if(dir==='up'){ legs(); body(); P.poly([[x-4,y-13+b],[x+4,y-13+b],[x+4.7,y-4.3],[x-4.7,y-4.3]],'cloak',1); P.disc(x,y-9+b,0.9,'emblem'); P.rect(x-1.5,y-14.2+b,3,2.2,'gear',1); head(); }
+  else { if(dir==='side') P.poly([[x-1,y-13+b],[x+1.5,y-13+b],[x-2.5,y-4],[x-6.5-ph*0.5,y-5.5]],'cloak',1);
+    else P.poly([[x-4,y-13+b],[x+4,y-13+b],[x+5,y-4.6],[x-5,y-4.6]],'cloakDark',1);
+    legs(); body(); head(); }
+}
+
+// ---------- Сцена ----------
+function drawBack(P){
+  P.rect(0,0,SW,30,'beyond');
+  for(let i=0;i<7;i++) P.ellipse(8+i*32, 9+(i%2)*4, 20, 5, 'beyondDark');
+}
+function colossusHead(P,t,light){
+  const by=Math.sin(t*0.5)*1.5-7; // выше стены: глаза смотрят поверх неё
+  P.ellipse(128,27+by,36,9,'colossusDark',1);
+  P.poly([[106,26+by],[104,12+by],[110,3+by],[128,0+by],[146,3+by],[152,12+by],[150,26+by]],'colossus',1);
+  P.poly([[109,10+by],[147,10+by],[145,13+by],[111,13+by]],'colossusDark');
+  P.rect(114,5+by,6,2,'colossusLight'); P.rect(134,4+by,8,2,'colossusLight');
+  const blink = (t%5)<0.18;
+  if(!blink){ P.rect(116,13.5+by,6,2,'core'); P.rect(134,13.5+by,6,2,'core'); }
+  P.line(128,1+by,126,6+by,'core',0.5); P.line(126,6+by,129,9+by,'core',0.5);
+  if(light && !blink){ P.glow(119,14+by,9,'core',0.5); P.glow(137,14+by,9,'core',0.5); }
+}
+function colossusHands(P){
+  for(const hx of [98,150]) for(let i=0;i<4;i++){ P.rect(hx+i*3.2,14,2.6,6.5+(i%2),'colossus',1); P.rect(hx+i*3.2,18.5+(i%2),2.6,0.8,'colossusDark'); }
+}
+function lamp(P,x,y){ P.ellipse(x,y,3,1,'shadow'); P.rect(x-0.75,y-16,1.5,16,'lampPost',1); P.rect(x-2,y-19.5,4,3.5,'lampLight',1); P.rect(x-2.6,y-20.5,5.2,1.2,'lampPost',1); }
+function drawFront(P){
+  // стена Подол
+  for(let x=2;x<SW;x+=8) P.rect(x,13.5,5,3.5,'wallTop',1);
+  P.rect(0,17,SW,7,'wallTop',1);
+  P.rect(0,24,SW,17,'wall',1);
+  for(let r=0, y=28; y<41; r++, y+=4){ P.line(0,y,SW,y,'wallLine',0.35); for(let x=(r%2)*6; x<SW; x+=12) P.line(x,y,x,y+4,'wallLine',0.35); }
+  P.rect(0,40,SW,2,'wallDark');
+  P.poly([[94,42],[94,30],[97,27],[107,27],[110,30],[110,42]],'gate',1);
+  for(let x=97;x<108;x+=3) P.line(x,28,x,41,'wallLine',0.45);
+  // площадь
+  P.rect(0,42,SW,57,'ground');
+  const R=rng(5);
+  for(let r=0, y=44; y<97; r++, y+=4) for(let x=(r%2)*3; x<SW; x+=6){ if(R()<0.75){ P.rect(x,y,3.4,2,'groundDark'); if(R()<0.4) P.rect(x,y,1.6,0.8,'groundLight'); } }
+  // дом
+  P.rect(46,22,6,14,'brick',1); P.rect(45,21,8,1.6,'wallDark',1);
+  P.poly([[8,30],[58,30],[62,36],[4,36]],'roofDark',1);
+  P.rect(4,36,58,16,'roof',1);
+  for(let y=39;y<52;y+=3) P.line(5,y,61,y,'roofLine',0.35);
+  P.rect(6,52,54,28,'facade',1); P.rect(6,52,54,2,'facadeDark');
+  for(const x of [6,24,42]) P.line(x,54,x,80,'timber',0.6); P.line(6,65,60,65,'timber',0.6);
+  for(const wx of [11,45]){ P.rect(wx,56,9,7,'windowFrame',1); P.rect(wx+1,57,7,5,'windowLit'); P.line(wx+4.5,57,wx+4.5,62,'windowFrame',0.4); }
+  P.rect(28,66,10,14,'door',1); P.rect(35.5,73,1.2,1.2,'gear'); P.rect(27,80,12,2,'wallTop',1);
+  P.rect(9,75,13,4,'planks',1); for(let i=0;i<5;i++) P.disc(10.5+i*2.6,74,1.1,i%2?'flowerB':'flowerA');
+  P.rect(45,75,13,4,'planks',1); for(let i=0;i<5;i++) P.disc(46.5+i*2.6,74,1.1,i%2?'flowerA':'flowerB');
+  // скамейка и кот
+  P.rect(82,56,18,3,'bench',1); P.rect(83,59,1.5,3,'bench'); P.rect(97.5,59,1.5,3,'bench');
+  P.ellipse(92,55,3.2,1.6,'cat',1); P.disc(89,54,1.4,'cat',1); P.poly([[88,53],[88.4,51.4],[89.3,52.6]],'cat'); P.poly([[89.6,52.6],[90.4,51.4],[90.6,53]],'cat');
+  // дерево
+  P.ellipse(122,64,11,3,'shadow'); P.rect(120,50,4,14,'trunk',1);
+  P.disc(122,45,11,'treeLeaf',1); P.disc(126,49,6,'treeLeafDark'); P.disc(118,41,5.5,'treeLeafLight');
+  // лавка
+  for(let i=0;i<6;i++) P.rect(150+i*6,57,6,6,i%2?'awningB':'awningA');
+  P.line(150,57,186,57,'outline',0.6); P.line(150,63,186,63,'outline',0.6);
+  for(let i=0;i<6;i++) P.disc(153+i*6,63.5,2.2,i%2?'awningB':'awningA');
+  P.rect(151,64,2,12,'timber',1); P.rect(183,64,2,12,'timber',1);
+  P.rect(150,68,36,8,'counter',1);
+  for(let i=0;i<9;i++) P.disc(153+i*3.6,67.3,1.5,['fruitA','fruitB','fruitC'][i%3]);
+  P.rect(189,66,8,8,'planks',1); P.line(189,66,197,74,'planksDark',0.5); P.line(197,66,189,74,'planksDark',0.5);
+  P.rect(188,80,7,9,'planksDark',1); P.line(188,83,195,83,'outline',0.4); P.line(188,86,195,86,'outline',0.4);
+  // фонари
+  lamp(P,66,60); lamp(P,150,95);
+  // набережная и вода
+  P.rect(0,98,SW,4,'quay',1); P.rect(0,102,SW,3,'quayDark');
+  P.rect(0,105,SW,20,'water');
+  for(let i=0;i<10;i++) P.line(60+i*9,110+(i%3)*4,64+i*9,110+(i%3)*4,'waterDark',0.6);
+  // причал
+  P.rect(24,96,22,29,'planks',1); for(let y=99;y<125;y+=3) P.line(24,y,46,y,'planksDark',0.4);
+  P.rect(21,108,3,8,'planksDark',1); P.rect(46,108,3,8,'planksDark',1); P.rect(21,120,3,6,'planksDark',1); P.rect(46,120,3,6,'planksDark',1);
+  // лодка
+  P.poly([[138,111],[174,111],[169,120],[143,120]],'boat',1); P.rect(141,113,30,2,'boatStripe'); P.rect(149,104,11,7,'boat',1); P.rect(151,106,3,2,'windowLit'); P.line(166,111,166,99,'lampPost',0.6);
+}
+
+function heroAt(t){
+  const pts=[[74,72],[136,72],[136,92],[74,92]], lens=[62,20,62,20];
+  let d=(t*15)%164, i=0; while(d>lens[i]){ d-=lens[i]; i++; }
+  const a=pts[i], b=pts[(i+1)%4], k=d/lens[i];
+  return { x:a[0]+(b[0]-a[0])*k, y:a[1]+(b[1]-a[1])*k, dir:['side','down','side','up'][i], flip:i===2, v:[[1,0],[0,1],[-1,0],[0,-1]][i], f:Math.floor(t*8)%4 };
+}
+
+function drawUI(P,h){
+  P.disc(22,104,13,'uiBase',1); P.disc(22+h.v[0]*5,104+h.v[1]*5,6,'uiKnob',1);
+  const btn=(x,y,r,k,icon)=>{ P.disc(x,y,r,k,1); icon(x,y); };
+  btn(182,104,10,'uiAccent',(x,y)=>{ P.line(x-3.5,y+3.5,x+3.5,y-3.5,'uiIcon',0.9); P.line(x-3.5,y,x,y+3.5,'uiIcon',0.9); });
+  btn(162,112,7,'uiBase',(x,y)=>{ P.disc(x-2,y+0.7,1.5,'uiIcon'); P.disc(x,y-0.8,1.8,'uiIcon'); P.disc(x+2,y+0.7,1.5,'uiIcon'); });
+  btn(166,89,7,'uiBase',(x,y)=>{ P.line(x,y-3.5,x,y+2.5,'uiIcon',0.8); P.line(x-3,y+0.3,x,y+2.8,'uiIcon',0.8); P.line(x,y+2.8,x+3,y+0.3,'uiIcon',0.8); P.line(x-1.4,y-3.5,x+1.4,y-3.5,'uiIcon',0.8); });
+  btn(188,84,6,'uiBase',(x,y)=>{ P.rect(x-0.6,y-3,1.4,3.6,'uiIcon'); P.rect(x-0.6,y+1.6,1.4,1.4,'uiIcon'); });
+  for(let i=0;i<3;i++){ const x=8+i*8; P.disc(x-1.4,6,1.7,'heart'); P.disc(x+1.4,6,1.7,'heart'); P.poly([[x-3.1,6.6],[x+3.1,6.6],[x,9.8]],'heart'); }
+  P.rect(5,12,30,3,'uiBase',1); P.rect(5,12,21,3,'uiSteam');
+  P.rect(166,4,30,19,'uiBase',1); P.rect(167,5,28,4,'wall'); P.rect(167,18,28,4,'water'); P.rect(178,12,2,2,'cloak'); P.rect(188,6,2,2,'core');
+}
+
+// ---------- Карточки ----------
+const opts={ ui:true, light:true, fx:true, pause:false };
+const grid=document.getElementById('grid');
+grid.innerHTML = STYLES.map((s,i)=>`
+  <article class="card">
+    <div class="scene"><canvas data-i="${i}" data-c="scene" class="${s.kind==='pixel'?'px':''}" aria-label="Сцена в стиле «${s.name}»"></canvas></div>
+    <div class="strip"><canvas data-i="${i}" data-c="strip" class="${s.kind==='pixel'?'px':''}" aria-label="Спрайты героя и Колосса"></canvas></div>
+    <div class="meta">
+      <div class="head"><span class="num">${i+1}</span><h3>${s.name}</h3></div>
+      <p>${s.text}</p>
+      <div class="pc"><div><b>Плюсы</b><ul>${s.plus.map(x=>`<li>${x}</li>`).join('')}</ul></div><div><b>Минусы</b><ul>${s.minus.map(x=>`<li>${x}</li>`).join('')}</ul></div></div>
+    </div>
+  </article>`).join('');
+
+const cards = STYLES.map((s,i)=>{
+  const scene=grid.querySelector(`canvas[data-i="${i}"][data-c="scene"]`), strip=grid.querySelector(`canvas[data-i="${i}"][data-c="strip"]`);
+  return { s, scene, strip, sctx:scene.getContext('2d'), tctx:strip.getContext('2d'), cache:null, k:1, visible:true };
+});
+
+function layerCanvas(w,h){ const c=document.createElement('canvas'); c.width=w; c.height=h; return c; }
+
+function buildCache(card){
+  const { s } = card;
+  if(s.kind==='pixel'){
+    card.scene.width=SW; card.scene.height=SH; card.strip.width=SW; card.strip.height=50; card.k=1;
+  } else {
+    const dpr=Math.min(2,devicePixelRatio||1), w=Math.max(200,Math.round(card.scene.clientWidth*dpr));
+    card.k=w/SW; card.scene.width=w; card.scene.height=Math.round(w*SH/SW); card.strip.width=w; card.strip.height=Math.round(w*50/SW);
+  }
+  const mk=(fn)=>{ const c=layerCanvas(card.scene.width,card.scene.height), x=c.getContext('2d'); x.scale(card.k,card.k); const P=painterFor(s,x); fn(P); return c; };
+  card.cache = { back: mk(drawBack), front: mk(drawFront) };
+}
+function painterFor(s,ctx){ return s.kind==='pixel' ? pixelPainter(ctx,s.pal) : vectorPainter(ctx,s.pal,s.kind==='ink'); }
+
+function renderCard(card,t){
+  const { s, sctx:ctx, cache } = card;
+  ctx.setTransform(1,0,0,1,0,0); ctx.imageSmoothingEnabled=false;
+  ctx.clearRect(0,0,card.scene.width,card.scene.height);
+  ctx.drawImage(cache.back,0,0);
+  ctx.setTransform(card.k,0,0,card.k,0,0);
+  const P=painterFor(s,ctx); if(P.reseed) P.reseed(1+Math.floor(t*6)%5);
+  colossusHead(P,t,opts.light);
+  ctx.setTransform(1,0,0,1,0,0); ctx.drawImage(cache.front,0,0); ctx.setTransform(card.k,0,0,card.k,0,0);
+  colossusHands(P);
+  if(opts.fx){
+    for(let i=0;i<14;i++){ const x=((i*37+t*(i%2?6:-6))%SW+SW)%SW, y=107+(i*7)%17; if(x>20&&x<50) continue; if(x>136&&x<176&&y<121) continue;
+      ctx.globalAlpha=0.35+0.35*Math.sin(t*2+i); P.line(x,y,x+3+(i%3),y,'waterLight',0.6); }
+    for(let i=0;i<6;i++){ const a=(t*0.5+i/6)%1; ctx.globalAlpha=(1-a)*0.75; P.disc(49+Math.sin(a*6+i)*1.5+a*5,20-a*18,1+a*2.6,'smoke'); }
+    if(s.night) for(let i=0;i<18;i++){ const x=((i*53+t*(4+i%3))%SW), y=36+(i*11)%14+Math.sin(t+i)*1.5; ctx.globalAlpha=0.25; P.rect(x,y,2,1,'fogP'); }
+    ctx.globalAlpha=1;
+  }
+  const h=heroAt(t); P.hero(h.x,h.y,h.dir,h.f,h.flip,1);
+  if(opts.light && s.night){ P.glow(66,42,18,'lampLight',0.8); P.glow(150,77,18,'lampLight',0.8); P.glow(15,60,10,'windowLit',0.6); P.glow(49,60,10,'windowLit',0.6); P.glow(154,108,8,'windowLit',0.5); }
+  if(opts.ui) drawUI(P,h);
+
+  // полоса спрайтов
+  const sc=card.tctx; sc.setTransform(1,0,0,1,0,0); sc.imageSmoothingEnabled=false; sc.clearRect(0,0,card.strip.width,card.strip.height);
+  sc.fillStyle = s.kind==='ink' ? s.pal.ground : s.night ? s.pal.ground : s.pal.ground; sc.fillRect(0,0,card.strip.width,card.strip.height);
+  sc.setTransform(card.k,0,0,card.k,0,0);
+  const Q=painterFor(s,sc); if(Q.reseed) Q.reseed(3+Math.floor(t*6)%5);
+  const f=Math.floor(t*8)%4;
+  Q.hero(22,45,'down',f,false,2); Q.hero(52,45,'up',f,false,2); Q.hero(82,45,'side',f,false,2); Q.hero(112,45,'side',f,true,2);
+  colossusFull(Q,160,47,t,opts.light);
+}
+function colossusFull(P,x,y,t,light){
+  const sw=Math.sin(t*1.6)*1.5;
+  P.ellipse(x,y,16,2.5,'shadow');
+  P.rect(x-9,y-16+Math.max(0,sw),6,16-Math.max(0,sw),'colossusDark',1); P.rect(x+3,y-16+Math.max(0,-sw),6,16-Math.max(0,-sw),'colossusDark',1);
+  P.poly([[x-15,y-34],[x-19,y-30],[x-20,y-10+sw],[x-15.5,y-9+sw],[x-14,y-27]],'colossus',1);
+  P.poly([[x+15,y-34],[x+19,y-30],[x+20,y-10-sw],[x+15.5,y-9-sw],[x+14,y-27]],'colossus',1);
+  P.poly([[x-13,y-15],[x+13,y-15],[x+15,y-34],[x+6,y-41],[x-6,y-41],[x-15,y-34]],'colossus',1);
+  P.rect(x-11,y-36,7,2,'colossusLight'); P.rect(x+4,y-31,6,2,'colossusLight');
+  P.line(x,y-28,x-4,y-22,'core',0.6); P.line(x,y-28,x+5,y-20,'core',0.6);
+  P.disc(x,y-29,2.6,'core',1); if(light) P.glow(x,y-29,9,'core',0.6);
+  P.disc(x,y-44,5.5,'colossus',1); P.rect(x-3.5,y-45,2.4,1.4,'core'); P.rect(x+1.1,y-45,2.4,1.4,'core');
+}
+
+for(const c of cards) buildCache(c);
+const ro=new ResizeObserver(()=>{ for(const c of cards) if(c.s.kind!=='pixel') buildCache(c); });
+for(const c of cards) ro.observe(c.scene);
+const io=new IntersectionObserver(es=>{ for(const e of es){ const c=cards[+e.target.dataset.i]; c.visible=e.isIntersecting; } });
+for(const c of cards) io.observe(c.scene);
+
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+if(reduce) opts.pause=true;
+let t=0, last=performance.now();
+function loop(now){
+  const dt=Math.min(0.05,(now-last)/1000); last=now;
+  if(!opts.pause) t+=dt;
+  for(const c of cards) if(c.visible) renderCard(c,t);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+const bind=(id,key)=>{ const b=document.getElementById(id); b.setAttribute('aria-pressed',String(opts[key])); b.addEventListener('click',()=>{ opts[key]=!opts[key]; b.setAttribute('aria-pressed',String(opts[key])); }); };
+bind('tUI','ui'); bind('tLight','light'); bind('tFx','fx'); bind('tPause','pause');
+}
+</script>
