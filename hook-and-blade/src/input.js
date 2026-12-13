@@ -1,5 +1,8 @@
 // Ввод: плавающий джойстик слева, кнопки справа, клавиатура для компьютера.
+// Координаты пальца считаются в системе игры (учитывая программный поворот, см. screen.js).
 // Кнопки одноразовые: нажатие запоминается, пока игра его не заберёт через take().
+
+import { toLocal, localRect } from './screen.js';
 
 export function createInput({ zone, stick, knob, buttons, onFirst }) {
   const move = { x: 0, y: 0 };
@@ -16,8 +19,8 @@ export function createInput({ zone, stick, knob, buttons, onFirst }) {
     if (stickId !== null) return;
     stickId = e.pointerId;
     try { zone.setPointerCapture(e.pointerId); } catch (_) {}
-    const r = zone.getBoundingClientRect();
-    ox = e.clientX; oy = e.clientY;
+    const r = localRect(zone);
+    [ox, oy] = toLocal(e.clientX, e.clientY);
     stick.style.left = `${ox - r.left}px`; stick.style.top = `${oy - r.top}px`;
     stick.classList.add('on');
     knob.style.transform = 'translate(-50%,-50%)';
@@ -25,14 +28,15 @@ export function createInput({ zone, stick, knob, buttons, onFirst }) {
   });
   zone.addEventListener('pointermove', (e) => {
     if (e.pointerId !== stickId) return;
-    let dx = e.clientX - ox, dy = e.clientY - oy;
+    const [ex, ey] = toLocal(e.clientX, e.clientY);
+    let dx = ex - ox, dy = ey - oy;
     const m = maxR(), d = Math.hypot(dx, dy);
     // если палец ушёл далеко, джойстик едет за ним
     if (d > m * 1.6) {
       const k = (d - m * 1.6) / d; ox += dx * k; oy += dy * k;
-      const r = zone.getBoundingClientRect();
+      const r = localRect(zone);
       stick.style.left = `${ox - r.left}px`; stick.style.top = `${oy - r.top}px`;
-      dx = e.clientX - ox; dy = e.clientY - oy;
+      dx = ex - ox; dy = ey - oy;
     }
     const dd = Math.hypot(dx, dy), cl = Math.min(dd, m);
     const ux = dd ? dx / dd : 0, uy = dd ? dy / dd : 0;

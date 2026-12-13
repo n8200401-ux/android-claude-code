@@ -1,6 +1,7 @@
 // Интерфейс поверх холста: здоровье, пар и запасные баллоны, осколки, задание, время суток, миникарта
 // с туманом разведки, большая карта, настройки, кузнец, герой (навыки), трактир, игра вдвоём, экран гибели.
 import { C } from './config.js';
+import { goLandscape, leaveLandscape, isFull } from './screen.js';
 import { RING, RIVER, SQUARE, W, H } from './world.js';
 import { UPM, WEAPONS, WEAPON, SKILLS, xpNeed, weaponUpCost, recompute } from './gear.js';
 
@@ -64,29 +65,9 @@ export function createUI(world, settings, hooks) {
     if (e.code === 'Escape') { const m = modals.find((q) => !q.hidden); if (m) close(m); else open(panel); }
     if (e.code === 'KeyM') { const mv = $('mapView'); if (mv.hidden) { open(mv); drawBigMap(); } else close(mv); }
   });
-  // «Во весь экран» сразу поворачивает в горизонталь (где браузер это разрешает — Android Chrome и др.)
-  $('fsBtn').addEventListener('click', () => {
-    const d = document, el = d.documentElement, so = screen.orientation;
-    const fsEl = d.fullscreenElement || d.webkitFullscreenElement;
-    if (fsEl) {
-      try { if (so && so.unlock) so.unlock(); } catch (_) {}
-      (d.exitFullscreen || d.webkitExitFullscreen || (() => {})).call(d);
-      return;
-    }
-    const req = el.requestFullscreen || el.webkitRequestFullscreen;
-    const lock = () => {
-      if (so && so.lock) return so.lock('landscape').catch(() => hintTurn());
-      hintTurn();
-    };
-    if (!req) { hintTurn(); return; }
-    try {
-      const r = req.call(el, { navigationUI: 'hide' });
-      if (r && r.then) r.then(lock, () => hintTurn()); else setTimeout(lock, 150);
-    } catch (_) { hintTurn(); }
-  });
-  function hintTurn() {
-    if (innerHeight > innerWidth) { toastEl.textContent = 'Поверни телефон горизонтально'; toastEl.classList.add('show'); toastT = 2.4; }
-  }
+  // «Во весь экран» сразу переводит игру в горизонталь (если браузер не может — поворачиваем сами)
+  $('fsBtn').addEventListener('click', () => { if (isFull()) leaveLandscape(); else goLandscape(); });
+
   apply();
 
   // ---------- карта: подложка, туман, большая карта ----------
@@ -174,7 +155,7 @@ export function createUI(world, settings, hooks) {
     marker(mg, MW / 2, MH / 2, '#c8322b', 4.5, 2);
   }
   function drawBigMap() {
-    const cv = $('bigmap'), box = cv.parentElement.getBoundingClientRect();
+    const cv = $('bigmap'), box = { width: cv.parentElement.clientWidth, height: cv.parentElement.clientHeight };
     const k = Math.min((box.width - 8) / W, (box.height - 8) / H), dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.style.width = W * k + 'px'; cv.style.height = H * k + 'px';
     cv.width = Math.round(W * k * dpr); cv.height = Math.round(H * k * dpr);

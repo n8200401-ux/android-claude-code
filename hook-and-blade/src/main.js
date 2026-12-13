@@ -14,6 +14,7 @@ import { createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createQuests, QUESTS, loadSave, writeSave, clearSave } from './quests.js';
 import { createNet } from './net.js';
+import { viewSize } from './screen.js';
 import { createUI, loadSettings, qualityParams, seen, markSeen } from './ui.js';
 
 const canvas = document.getElementById('game');
@@ -65,7 +66,7 @@ let cw = 0, ch = 0, baseZoom = 1, zoom = 1, zoomMul = 1;
 let dynScale = 1, slowT = 0, fastT = 0;
 const cam = { x: player.x, y: player.y, shake: 0 };
 function resize() {
-  cw = innerWidth; ch = innerHeight;
+  [cw, ch] = viewSize();
   const qs = q.scale * dynScale;
   canvas.width = Math.round(cw * qs); canvas.height = Math.round(ch * qs);
   canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
