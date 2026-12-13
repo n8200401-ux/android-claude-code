@@ -107,7 +107,7 @@ export function updateColossi(list, players, world, dt, night) {
         if (c.st > 3.6) { c.state = 'recover'; c.st = 0; c.stagger = 0; }
         break;
       case 'dying':
-        if (c.st > 2) { c.alive = false; c.respawn = 150; }
+        if (c.st > 2) { c.alive = false; c.respawn = 100; }
         break;
     }
   }
