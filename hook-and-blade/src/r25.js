@@ -7,6 +7,7 @@
 import { C } from './config.js';
 import { rng, RING, TOWER_H, GATE_Z0 } from './world.js';
 import { createPainter } from './painter.js';
+import { pose } from './colossus.js';
 
 const OUT = C.outline, TAU = Math.PI * 2;
 export const V = { cx: 0, cy: 0, iL: 1 / 1100, fx: 0, fy: 0, fz: 0, gy: 0 };
@@ -551,18 +552,27 @@ const SKINS = [['#e6cdb8', '#b8977f'], ['#d9c4b4', '#a88f7c'], ['#cdbfb0', '#9a8
 export function drawColossus(P, c, t, q, night, look) {
   const ctx = P.ctx, A0 = ctx.globalAlpha, H = c.H, lw = P.lw;
   const R = rng(c.id * 7919 + 13);
-  const legL = H * 0.42, torso = H * 0.35, arm = H * (0.27 + R() * 0.04), hr = H * (0.088 + R() * 0.02);
-  const shW = H * (0.12 + R() * 0.04), hipW = H * 0.075, belly = R() < 0.4, faceT = Math.floor(R() * 3), [skin0, skinD] = SKINS[Math.floor(R() * 4)];
+  const PZ = pose(c), K = PZ.K, crawl = K.atk === 'lunge';
+  const legL = PZ.legL, torso = PZ.torso, arm = H * (0.27 + R() * 0.04) * K.arm, hr = H * (0.088 + R() * 0.02) * K.head;
+  const shW = H * (0.12 + R() * 0.04) * K.body, hipW = H * 0.075 * K.body, belly0 = R() < 0.4, faceR = Math.floor(R() * 3), skinR = SKINS[Math.floor(R() * 4)];
+  const belly = belly0 && K.face === 'any', faceT = K.face === 'any' ? faceR : K.face, [skin0, skinD] = K.skin || skinR;
   const crackSeed = Math.floor(R() * 1000);
   const skin = c.hitT > 0 ? '#f4efe6' : skin0;
-  const st = c.state, kneel = st === 'stagger' ? Math.min(1, c.st / 0.4) : 0;
+  const st = c.state, kneel = PZ.kneel;
   const lift = st === 'windup' ? Math.min(1, c.st / 0.7) : 0, swipe = st === 'swipe' ? Math.min(1, c.st / 0.35) : 0;
-  const dying = st === 'dying' ? Math.min(1, c.st / 2) : 0;
-  const amp = st === 'chase' ? 1 : st === 'wander' ? 0.7 : 0.15;
+  const dying = st === 'dying' ? Math.min(1, c.st / 2) : 0, leaping = st === 'leap', lunging = st === 'lunge', scream = PZ.scream;
+  const amp = st === 'chase' || lunging ? 1 : st === 'wander' ? 0.7 : 0.15;
   const fx = Math.cos(c.a), fy = Math.sin(c.a), rx = -fy, ry = fx;
-  const w = c.walk, fall = dying * 1.35;
-  // локальные координаты (вперёд, вправо, вверх) → мир, с падением вперёд
-  const W3 = (f, r, z) => { const zz = z * Math.cos(fall), ff = f + z * Math.sin(fall); return [c.x + fx * ff + rx * r, c.y + fy * ff + ry * r, Math.max(0, zz)]; };
+  const w = c.walk, fall = dying * (crawl ? 0.3 : 1.35), zOff = PZ.zOff;
+  // локальные координаты (вперёд, вправо, вверх) → мир, с падением вперёд (и подъёмом в прыжке)
+  const W3 = (f, r, z) => { const zz = z * Math.cos(fall), ff = f + z * Math.sin(fall); return [c.x + fx * ff + rx * r, c.y + fy * ff + ry * r, Math.max(0, zz + zOff)]; };
+  // присел перед броском/прыжком: показываем, куда ударит
+  if (st === 'crouch' && !dying) {
+    ctx.globalAlpha = A0 * (0.4 + 0.3 * Math.sin(t * 22));
+    if (K.atk === 'leap') { P.ellipse(c.tx, c.ty, c.stompR, c.stompR * 0.75, 'rgba(200,50,43,0.3)'); ctx.strokeStyle = C.banner; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.ellipse(c.tx, c.ty, c.stompR, c.stompR * 0.75, 0, 0, TAU); ctx.stroke(); }
+    else { const L = 300, hw = 45, pts = [[0, -hw], [L, -hw], [L, hw], [0, hw]].map(([f, r]) => pr(c.x + fx * f + rx * r, c.y + fy * f + ry * r, 0)); P.poly(pts, 'rgba(200,50,43,0.3)'); }
+    ctx.globalAlpha = A0;
+  }
   // красный круг удара ногой
   if (st === 'windup') {
     const tr = c.stompR * (0.4 + 0.6 * lift);
@@ -570,20 +580,23 @@ export function drawColossus(P, c, t, q, night, look) {
     P.ellipse(c.tx, c.ty, tr, tr * 0.75, 'rgba(200,50,43,0.35)'); ctx.strokeStyle = C.banner; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(c.tx, c.ty, c.stompR, c.stompR * 0.75, 0, 0, TAU); ctx.stroke();
     ctx.globalAlpha = A0;
   }
-  P.ellipse(c.x, c.y, H * 0.26, H * 0.12, C.shadow);
+  { const sh = 1 - Math.min(0.6, zOff / H * 0.6); P.ellipse(c.x, c.y, H * 0.26 * sh * (crawl ? 1.3 : 1), H * 0.12 * sh, C.shadow); }
   if (dying) ctx.globalAlpha = A0 * (1 - dying * 0.8);
   const bob = Math.abs(Math.cos(w)) * H * 0.012 * amp;
   // ноги
-  const hipZ = legL * (1 - 0.55 * kneel) - bob;
-  const hunch = 0.28 + (st === 'chase' ? 0.18 : 0) + kneel * 0.75 + Math.sin(t * 0.8 + c.id) * 0.03;
+  const hipZ = PZ.hipZ - bob;
+  const hunch = PZ.hunch + Math.sin(t * 0.8 + c.id) * 0.03 + (crawl ? Math.sin(w * 2) * 0.04 * amp : 0);
   const parts = [];
-  const seg = (a, b, w0, w1, col, kind) => parts.push({ a, b, w0, w1, col, kind, k: (a[1] + a[2] + b[1] + b[2]) / 2 });
+  const seg = (a, b, w0, w1, col, kind) => parts.push({ a, b, w0: w0 * K.w, w1: w1 * K.w, col, kind, k: (a[1] + a[2] + b[1] + b[2]) / 2 });
   for (const s of [-1, 1]) {
     const ph = s > 0 ? 0 : Math.PI, stride = Math.sin(w + ph) * H * 0.16 * amp;
     const up = Math.max(0, -Math.cos(w + ph)) * H * 0.05 * amp;
     let foot = [stride, s * hipW * 1.15, up], knee = [stride * 0.5 + H * 0.06, s * hipW * 1.1, hipZ * 0.5 + up * 0.5];
     if (s > 0 && lift) { foot = [H * 0.12 * lift, s * hipW * 1.3, H * 0.3 * lift]; knee = [H * 0.16 * lift + H * 0.05, s * hipW * 1.2, hipZ * 0.55 + H * 0.18 * lift]; }
-    if (kneel) { foot = [foot[0] * (1 - kneel) - H * 0.28 * kneel, foot[1], foot[2] * (1 - kneel) + H * 0.02 * kneel]; knee = [knee[0] * (1 - kneel) + H * 0.1 * kneel, knee[1], knee[2] * (1 - kneel) + H * 0.04 * kneel]; }
+    if (crawl) { foot = [stride - H * 0.06, s * hipW * 2.4, up]; knee = [stride * 0.5 + H * 0.02, s * hipW * 3, hipZ * 1.3 + up * 0.5]; }
+    if (kneel && !crawl) { foot = [foot[0] * (1 - kneel) - H * 0.28 * kneel, foot[1], foot[2] * (1 - kneel) + H * 0.02 * kneel]; knee = [knee[0] * (1 - kneel) + H * 0.1 * kneel, knee[1], knee[2] * (1 - kneel) + H * 0.04 * kneel]; }
+    if (PZ.crouch && !crawl) knee = [knee[0] + H * 0.1 * PZ.crouch, knee[1] * 1.3, knee[2]];
+    if (leaping) { foot = [-H * 0.04, s * hipW * 1.6, H * 0.1]; knee = [H * 0.14, s * hipW * 1.5, hipZ * 0.65]; }
     const hip = W3(0, s * hipW, hipZ), K = W3(...knee), Fw = W3(...foot);
     seg(hip, K, H * 0.15, H * 0.1, skin, 'thigh'); seg(K, Fw, H * 0.1, H * 0.062, skin, 'shin');
     const toe = W3(foot[0] + H * 0.06, foot[1], foot[2]);
@@ -593,8 +606,8 @@ export function drawColossus(P, c, t, q, night, look) {
   const shF = Math.sin(hunch) * torso, shZ = hipZ + Math.cos(hunch) * torso;
   const pelvis = [W3(0, -hipW * 1.4, hipZ), W3(0, hipW * 1.4, hipZ)], shoulders = [W3(shF, -shW, shZ), W3(shF, shW, shZ)];
   const tk = (pelvis[0][1] + shoulders[0][1] + hipZ + shZ) / 2 + H * 0.02;
-  parts.push({ a: W3(0, 0, hipZ + H * 0.02), b: W3(shF * 0.85, 0, shZ - H * 0.05), w0: H * 0.22, w1: H * 0.27, col: skin, kind: 'body', k: tk });
-  parts.push({ a: shoulders[0], b: shoulders[1], w0: H * 0.11, w1: H * 0.11, col: skin, kind: 'body', k: tk + 0.01 });
+  parts.push({ a: W3(0, 0, hipZ + H * 0.02), b: W3(shF * 0.85, 0, shZ - H * 0.05), w0: H * 0.22 * K.body, w1: H * 0.27 * K.body, col: skin, kind: 'body', k: tk });
+  parts.push({ a: shoulders[0], b: shoulders[1], w0: H * 0.11 * K.body, w1: H * 0.11 * K.body, col: skin, kind: 'body', k: tk + 0.01 });
   parts.push({ kind: 'torso', k: tk + 0.02 });
   // руки: длинные, висят и болтаются с запаздыванием
   for (const s of [-1, 1]) {
@@ -602,6 +615,13 @@ export function drawColossus(P, c, t, q, night, look) {
     const sh = [shF, s * shW, shZ];
     let el = [shF + sw * 0.5 - H * 0.02, s * (shW + H * 0.03), shZ - arm * 0.95], hd = [shF + sw, s * (shW + H * 0.02), shZ - arm * 1.9];
     if (kneel) { el = [shF + H * 0.12 * kneel + el[0] * (1 - kneel), el[1], el[2] * (1 - kneel) + (shZ * 0.5) * kneel]; hd = [shF + H * 0.3 * kneel + hd[0] * (1 - kneel), s * shW * 1.2, Math.max(0, hd[2] * (1 - kneel))]; }
+    if (crawl && !kneel) { // ходит на руках, локти торчат вверх и в стороны, как у паука
+      const up = Math.max(0, -Math.cos(w + ph)) * H * 0.06 * amp, sw2 = Math.sin(w + ph) * H * 0.16 * amp;
+      el = [shF + H * 0.05 + sw2 * 0.4, s * (shW + H * 0.2), shZ + H * 0.1]; hd = [shF + H * 0.22 + sw2, s * (shW + H * 0.12), up];
+      if (lunging || PZ.crouch) { el = [shF + arm * 0.8, s * (shW + H * 0.1), shZ * 0.9]; hd = [shF + arm * 1.7, s * shW * 0.9, shZ * 0.35]; }
+    }
+    if (leaping) { el = [shF, s * (shW + H * 0.05), shZ + arm * 0.7]; hd = [shF + H * 0.05, s * (shW + H * 0.08), shZ + arm * 1.5]; }
+    if (scream) { el = [shF - H * 0.02, s * (shW + arm * 0.8 * scream), shZ + arm * 0.1]; hd = [shF + H * 0.04, s * (shW + arm * 1.5 * scream), shZ + arm * 0.5 * scream - arm * (1 - scream)]; }
     if (s > 0 && swipe) {
       const ang = 1.6 - swipe * 3.0; // из-за спины — вперёд — в другую сторону
       el = [shF + Math.cos(ang) * arm * 0.9, s * shW + Math.sin(ang) * arm * 0.9, shZ - H * 0.05];
@@ -615,8 +635,8 @@ export function drawColossus(P, c, t, q, night, look) {
   let la = c.a;
   if (look && !dying) { const da0 = Math.atan2(look.y - c.y, look.x - c.x); let da = da0 - c.a; da = Math.atan2(Math.sin(da), Math.cos(da)); if (Math.hypot(look.x - c.x, look.y - c.y) < 900) la = c.a + Math.max(-1.5, Math.min(1.5, da)); }
   const twitch = Math.sin(t * 0.9 + c.id * 3) > 0.96 ? Math.sin(t * 45) * 0.2 : 0;
-  const tilt = 0.22 * Math.sin(c.id * 2.1) + twitch + kneel * 0.3;
-  const neck = W3(shF + H * 0.02, 0, shZ + H * 0.015), headC = W3(shF + H * 0.07, 0, shZ + H * 0.045 + hr);
+  const tilt = 0.22 * Math.sin(c.id * 2.1) + twitch + kneel * 0.3 + (crawl ? Math.sin(t * 1.7 + c.id) * 0.5 : 0) + scream * 0.25 * Math.sin(t * 30);
+  const neck = W3(shF + H * 0.02, 0, shZ + H * 0.015), headC = W3(shF + H * 0.07 * K.neckF, 0, shZ + H * 0.045 * K.neckZ + hr * (crawl ? 0.4 : 1));
   seg(neck, headC, H * 0.085, H * 0.07, skin, 'neck');
   parts.push({ kind: 'head', k: headC[1] + headC[2] + 2 });
   parts.sort((a, b) => a.k - b.k);
@@ -679,15 +699,17 @@ export function drawColossus(P, c, t, q, night, look) {
       ctx.save(); ctx.translate(Hq[0], Hq[1]); ctx.rotate(tilt);
       // уши
       const lx = Math.cos(la), ly = Math.sin(la), side = -ly * 0 + lx; // поворот головы: смещение черт лица по x
-      P.ellipse(-R0 * 0.98, R0 * 0.05, R0 * 0.18, R0 * 0.28, skin, 1); P.ellipse(R0 * 0.98, R0 * 0.05, R0 * 0.18, R0 * 0.28, skin, 1);
-      P.ellipse(0, 0, R0, R0 * 1.12, skin, 1);
-      P.ellipse(R0 * 0.35, R0 * 0.25, R0 * 0.6, R0 * 0.8, 'rgba(60,46,40,0.12)');
+      const hx = faceT === 'long' ? 0.78 : faceT === 'grin' ? 1.12 : 1, hy = faceT === 'long' ? 1.45 : faceT === 'grin' ? 0.95 : 1.12;
+      if (faceT !== 'long') { P.ellipse(-R0 * 0.98 * hx, R0 * 0.05, R0 * 0.18, R0 * 0.28, skin, 1); P.ellipse(R0 * 0.98 * hx, R0 * 0.05, R0 * 0.18, R0 * 0.28, skin, 1); }
+      P.ellipse(0, 0, R0 * hx, R0 * hy, skin, 1);
+      P.ellipse(R0 * 0.35, R0 * 0.25, R0 * 0.6 * hx, R0 * 0.8 * hy, 'rgba(60,46,40,0.12)');
       const vis = Math.max(0, Math.min(1, (ly + 0.35) / 0.55));
       if (vis > 0.02) {
         ctx.globalAlpha = (dying ? A0 * (1 - dying * 0.8) : A0) * vis;
         const ox = side * R0 * 0.45, eyeY = -R0 * 0.12;
-        // впадины и глаза: слишком круглые, зрачки-точки следят
-        for (const e of [-1, 1]) {
+        const px = look ? Math.max(-1, Math.min(1, (look.x - c.x) / 300)) : 0;
+        if (typeof faceT === 'string') creepFace(P, ctx, faceT, ox, eyeY, R0, px, scream, t, c, night && q.light);
+        else for (const e of [-1, 1]) {
           const ex = ox + e * R0 * 0.36 * (1 - Math.abs(side) * 0.3);
           P.ellipse(ex, eyeY + R0 * 0.06, R0 * 0.27, R0 * 0.22, 'rgba(60,46,40,0.25)');
           P.disc(ex, eyeY, R0 * 0.2, '#f6f2ea', 1);
@@ -696,12 +718,13 @@ export function drawColossus(P, c, t, q, night, look) {
           if (night && q.light) P.glow(ex, eyeY, R0 * 0.5, '#fff2c0', 0.35);
         }
         const my = R0 * 0.48;
-        if (faceT === 0) { // ухмылка до ушей
+        if (typeof faceT === 'string') { /* рот нарисован вместе с лицом */ }
+        else if (faceT === 0) { // ухмылка до ушей
           P.poly([[ox - R0 * 0.62, my - R0 * 0.12], [ox, my + R0 * 0.1], [ox + R0 * 0.62, my - R0 * 0.12], [ox + R0 * 0.4, my + R0 * 0.18], [ox, my + R0 * 0.3], [ox - R0 * 0.4, my + R0 * 0.18]], '#f4efe6', 1);
           for (let i = -3; i <= 3; i++) P.line(ox + i * R0 * 0.13, my - R0 * 0.02 + Math.abs(i) * -R0 * 0.02, ox + i * R0 * 0.12, my + R0 * 0.22 - Math.abs(i) * R0 * 0.04, OUT, 0.8);
         } else if (faceT === 1) P.ellipse(ox, my + R0 * 0.05, R0 * 0.16, R0 * 0.24, '#2a1f2d', 1); // рот буквой «О»
         else { ctx.beginPath(); ctx.ellipse(ox, my - R0 * 0.1, R0 * 0.55, R0 * 0.25, 0, 0.15, Math.PI - 0.15); ctx.strokeStyle = OUT; ctx.lineWidth = 1.6; ctx.stroke(); }
-        P.line(ox + R0 * 0.02, -R0 * 0.02, ox - R0 * 0.04, R0 * 0.22, 'rgba(60,46,40,0.4)', 1.2);
+        if (typeof faceT !== 'string') P.line(ox + R0 * 0.02, -R0 * 0.02, ox - R0 * 0.04, R0 * 0.22, 'rgba(60,46,40,0.4)', 1.2);
         ctx.globalAlpha = dying ? A0 * (1 - dying * 0.8) : A0;
       }
       // трещина маски
@@ -717,6 +740,42 @@ export function drawColossus(P, c, t, q, night, look) {
     P.rrect(top[0] - bw / 2, top[1], bw, 5, 2, 'rgba(42,34,54,0.7)');
     P.rrect(top[0] - bw / 2, top[1], bw * (c.hp / c.maxHp), 5, 2, C.core);
     if (c.stagger > 0) { P.rrect(top[0] - bw / 2, top[1] + 7, bw, 3, 1.5, 'rgba(42,34,54,0.7)'); P.rrect(top[0] - bw / 2, top[1] + 7, bw * Math.min(1, c.stagger / c.staggerMax), 3, 1.5, '#ffe08a'); }
+  }
+}
+
+// Лица особых видов. Все смотрят на героя — и все неправильные.
+function creepFace(P, ctx, f, ox, ey, R0, px, scream, t, c, glow) {
+  const dark = '#1e1a24', bone = '#f4efe6';
+  if (f === 'grin') { // Ползун: улыбка от уха до уха, мелкие зубы, глаза навыкате
+    for (const e of [-1, 1]) { const ex = ox + e * R0 * 0.4; P.ellipse(ex, ey, R0 * 0.3, R0 * 0.24, 'rgba(60,46,40,0.3)'); P.disc(ex, ey, R0 * 0.22, '#f6f2ea', 1); P.disc(ex + px * R0 * 0.1, ey, Math.max(1, R0 * 0.045), dark); }
+    const my = R0 * 0.32, wd = R0 * 1.0;
+    ctx.beginPath(); ctx.moveTo(ox - wd, my - R0 * 0.3); ctx.quadraticCurveTo(ox, my + R0 * 0.75, ox + wd, my - R0 * 0.3); ctx.quadraticCurveTo(ox, my + R0 * 0.25, ox - wd, my - R0 * 0.3); ctx.closePath();
+    ctx.fillStyle = '#3a1f26'; ctx.fill(); ctx.strokeStyle = OUT; ctx.lineWidth = 1.3; ctx.stroke();
+    ctx.save(); ctx.clip(); ctx.fillStyle = bone;
+    for (let i = -7; i <= 7; i++) { const x = ox + i * wd * 0.13, y = my + R0 * 0.05 + (1 - (i / 7) ** 2) * R0 * 0.18; ctx.beginPath(); ctx.moveTo(x - R0 * 0.055, y - R0 * 0.2); ctx.lineTo(x + R0 * 0.055, y - R0 * 0.2); ctx.lineTo(x, y + R0 * 0.06); ctx.fill(); }
+    ctx.restore();
+  } else if (f === 'long') { // Жердь: вытянутое лицо, глаза-точки без белков, рот — длинная щель
+    for (const e of [-1, 1]) { const ex = ox + e * R0 * 0.28; P.ellipse(ex, ey - R0 * 0.35, R0 * 0.2, R0 * 0.3, 'rgba(40,30,36,0.45)'); P.disc(ex + px * R0 * 0.05, ey - R0 * 0.32, Math.max(1, R0 * 0.08), dark); }
+    P.rrect(ox - R0 * 0.07, R0 * 0.05, R0 * 0.14, R0 * 0.95, R0 * 0.07, '#2a1f2d');
+    P.line(ox - R0 * 0.3, R0 * 0.6, ox - R0 * 0.08, R0 * 0.5, 'rgba(60,46,40,0.4)', 1); P.line(ox + R0 * 0.3, R0 * 0.6, ox + R0 * 0.08, R0 * 0.5, 'rgba(60,46,40,0.4)', 1);
+  } else if (f === 'bulge') { // Прыгун: огромные глаза в красных прожилках, стиснутые зубы
+    for (const e of [-1, 1]) {
+      const ex = ox + e * R0 * 0.42; P.disc(ex, ey, R0 * 0.34, '#f6f2ea', 1);
+      ctx.strokeStyle = 'rgba(190,40,40,0.65)'; ctx.lineWidth = 0.8;
+      for (let k = 0; k < 4; k++) { const a = k * 1.6 + e; ctx.beginPath(); ctx.moveTo(ex + Math.cos(a) * R0 * 0.32, ey + Math.sin(a) * R0 * 0.32); ctx.lineTo(ex + Math.cos(a + 0.3) * R0 * 0.16, ey + Math.sin(a + 0.3) * R0 * 0.16); ctx.stroke(); }
+      P.disc(ex + px * R0 * 0.12, ey + R0 * 0.02, Math.max(1, R0 * 0.05), dark);
+    }
+    const my = R0 * 0.5; P.rrect(ox - R0 * 0.5, my - R0 * 0.12, R0 * 1.0, R0 * 0.26, R0 * 0.06, bone, 1);
+    for (let i = -4; i <= 4; i++) P.line(ox + i * R0 * 0.11, my - R0 * 0.11, ox + i * R0 * 0.11, my + R0 * 0.13, OUT, 0.8);
+    P.line(ox - R0 * 0.5, my + R0 * 0.01, ox + R0 * 0.5, my + R0 * 0.01, OUT, 0.8);
+  } else if (f === 'hollow') { // Плакальщик: пустые чёрные глазницы, тёмные потёки, рот раскрыт
+    for (const e of [-1, 1]) {
+      const ex = ox + e * R0 * 0.36; P.ellipse(ex, ey, R0 * 0.2, R0 * 0.27, '#120e16', 1);
+      P.line(ex + e * R0 * 0.03, ey + R0 * 0.2, ex + e * R0 * 0.06, R0 * 0.75, 'rgba(40,30,40,0.6)', Math.max(1, R0 * 0.07));
+      if (glow) P.glow(ex, ey, R0 * 0.3, '#b8c8ff', 0.2);
+    }
+    const oh = R0 * (0.3 + 0.3 * scream + 0.04 * Math.sin(t * 3 + c.id));
+    P.ellipse(ox, R0 * 0.5, R0 * (0.17 + 0.08 * scream), oh, '#120e16', 1);
   }
 }
 

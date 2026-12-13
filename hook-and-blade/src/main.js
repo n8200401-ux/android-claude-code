@@ -9,7 +9,7 @@ import { pr, billboard } from './r25.js';
 import { createPlayer, updatePlayer, hurtPlayer, respawn, startReload, startPump } from './player.js';
 import { WEAPON, RANGED_CORE, XP, addXp, weaponDamage, gearSave } from './gear.js';
 import { createTavern, MENU } from './interior.js';
-import { createColossi, updateColossi, hurtColossus, corePos, bodyR, snapshot, applySnapshot, smoothColossi } from './colossus.js';
+import { createColossi, updateColossi, hurtColossus, corePos, bodyR, snapshot, applySnapshot, smoothColossi, KINDS } from './colossus.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createQuests, QUESTS, loadSave, writeSave, clearSave } from './quests.js';
@@ -158,15 +158,16 @@ const pickOne = (a) => a[Math.floor(Math.random() * a.length)];
 
 function killColossus(c, mine) {
   audio.crumble(); cam.shake = 10;
-  const n = c.big ? 6 : 4;
+  const K = KINDS[c.kind] || KINDS.walker, n = K.shards;
   for (let i = 0; i < n; i++) pickups.push({ x: c.x + rnd(-30, 30), y: c.y + rnd(-20, 20), z: c.H * 0.6, vx: rnd(-90, 90), vy: rnd(-60, 60), vz: rnd(100, 220), t: 0 });
   if (q.fx) for (let i = 0; i < 26; i++) addPart({ x: c.x + rnd(-30, 30), y: c.y + rnd(-10, 10), z: rnd(10, c.H), vx: rnd(-120, 120), vy: rnd(-60, 60), vz: rnd(0, 200), life: rnd(0.8, 1.5), r: rnd(3, 7), c: pickOne([C.colossus, C.colossusDark, C.colossusLight]), g: 700, rock: true });
-  if (Math.hypot(c.x - player.x, c.y - player.y) < 1000) { quests.add('kills'); ui.toast(mine ? 'Колосс повержен!' : 'Вы вместе свалили Колосса!', 2.6); gainXp(c.big ? XP.big : XP.small); }
+  if (Math.hypot(c.x - player.x, c.y - player.y) < 1000) { quests.add('kills'); ui.toast(mine ? `${K.name} повержен!` : `Вы вместе свалили: ${K.name}!`, 2.6); gainXp(K.xp); }
   if (net.role === 'host') net.send({ t: 'ev', e: [{ type: 'kill', id: c.id }] });
 }
 
 // реакции на действия Колоссов (свои и пришедшие от хозяина)
 let roarSeen = false;
+const seenKinds = new Set((save && save.seenKinds) || []);
 function colossusEvent(e) {
   const d = Math.hypot(e.x - player.x, e.y - player.y);
   if (e.type === 'stomp') {
@@ -178,8 +179,18 @@ function colossusEvent(e) {
     let da = Math.atan2(player.y - e.y, player.x - e.x) - e.a; da = Math.atan2(Math.sin(da), Math.cos(da));
     if (!inside && d < e.r && Math.abs(da) < 1.3 && player.z < e.h) hurtPlayer(player, e.dmg || 20, e.x, e.y, fx);
     if (d < 700) audio.slash();
-  } else if (e.type === 'roar') {
-    if (d < 800) { audio.roar(); if (!roarSeen) { roarSeen = true; ui.toast('Колосс тебя заметил! Беги, лезь повыше — или руби ноги.', 3.2); } }
+  } else if (e.type === 'roar' || e.type === 'scream') {
+    const K = KINDS[e.kind] || KINDS.walker;
+    if (e.type === 'scream' && d < 1900) {
+      audio.roar(); setTimeout(() => audio.roar(), 260); cam.shake = Math.max(cam.shake, Math.max(3, 12 - d / 150));
+      if (q.fx && d < 900) for (let i = 0; i < 14; i++) { const a = (i / 14) * 6.28; addPart({ x: e.x + Math.cos(a) * 40, y: e.y + Math.sin(a) * 22, z: 150, vx: Math.cos(a) * 260, vy: Math.sin(a) * 140, vz: 0, life: 0.7, r: 5, grow: 20, c: 'rgba(230,226,240,0.5)', g: 0 }); }
+      ui.toast('Плакальщик воет — на зов идут все Колоссы вокруг!', 3);
+    }
+    if (d < 800) {
+      if (e.type === 'roar') audio.roar();
+      if (K.tip && !seenKinds.has(e.kind)) { seenKinds.add(e.kind); roarSeen = true; if (e.type === 'roar') ui.toast(K.tip, 4); else setTimeout(() => ui.toast(K.tip, 4), 3100); }
+      else if (!roarSeen) { roarSeen = true; ui.toast('Колосс тебя заметил! Беги, лезь повыше — или руби ноги.', 3.2); }
+    }
   } else if (e.type === 'kill') {
     const c = colossi.find((q2) => q2.id === e.id);
     if (c) { c.state = 'dying'; c.st = 0; killColossus(c, false); }
@@ -886,7 +897,7 @@ function doSave() {
   const p = player;
   writeSave({
     v: 3,
-    player: gearSave(p), soupDay,
+    player: gearSave(p), soupDay, seenKinds: [...seenKinds],
     pos: p.mode === 'ground' && p.z === 0 && !p.swim && !inside ? { x: Math.round(p.x), y: Math.round(p.y) } : (save && save.pos) || null,
     quests: quests.serialize(),
     chests: world.chests.filter((c) => c.opened).map((c) => c.id),

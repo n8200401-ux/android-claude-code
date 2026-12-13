@@ -5,19 +5,56 @@
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 
+// Виды Колоссов. Размеры, сила и повадки; tip — подсказка, когда видишь вид впервые.
+// atk: stomp — топчет и отмахивается; lunge — бросок по земле; leap — прыжок на героя; scream — вой зовёт остальных.
+export const KINDS = {
+  walker:  { name: 'Бродяга',    H: 200, hp: 90,  speed: 38, chase: 80,  stompR: 95,  stagger: 50, stomp: 28, swipe: 20, xp: 60,  shards: 4, atk: 'stomp',
+             leg: 1, torso: 1, arm: 1, head: 1, w: 1, body: 1, hunch: 0.28, chaseHunch: 0.18, neckF: 1, neckZ: 1, face: 'any' },
+  brute:   { name: 'Громила',    H: 270, hp: 150, speed: 30, chase: 66,  stompR: 120, stagger: 80, stomp: 42, swipe: 30, xp: 110, shards: 6, atk: 'stomp',
+             leg: 1, torso: 1, arm: 1, head: 0.95, w: 1.18, body: 1.15, hunch: 0.3, chaseHunch: 0.18, neckF: 1, neckZ: 0.8, face: 'any',
+             tip: 'Громила! Топчет широко — не стой рядом, руби ноги.' },
+  crawler: { name: 'Ползун',     H: 150, hp: 60,  speed: 55, chase: 135, stompR: 0,   stagger: 35, stomp: 0,  swipe: 16, lunge: 24, xp: 70, shards: 4, atk: 'lunge',
+             leg: 0.6, torso: 1.3, arm: 1, head: 1.15, w: 0.9, body: 0.9, hunch: 1.32, chaseHunch: 0.05, neckF: 2.4, neckZ: 0.2, face: 'grin', sense: 650,
+             skin: ['#d3cabf', '#9d9184'], tip: 'Ползун! Бросается рывком по земле — уходи вверх, на дерево или крышу.' },
+  stalker: { name: 'Жердь',      H: 300, hp: 80,  speed: 34, chase: 96,  stompR: 85,  stagger: 38, stomp: 30, swipe: 26, xp: 90, shards: 5, atk: 'stomp', reach: 1.7,
+             leg: 1.2, torso: 0.95, arm: 1.35, head: 0.72, w: 0.68, body: 0.7, hunch: 0.45, chaseHunch: 0.15, neckF: 1.3, neckZ: 2.6, face: 'long',
+             skin: ['#cbc6cb', '#958f98'], tip: 'Жердь! Достаёт даже с крыш и деревьев. Ноги тонкие — подрубай.' },
+  leaper:  { name: 'Прыгун',     H: 190, hp: 100, speed: 32, chase: 62,  stompR: 140, stagger: 60, stomp: 30, swipe: 22, jump: 36, xp: 90, shards: 5, atk: 'leap', leapT: 0.9,
+             leg: 0.85, torso: 0.85, arm: 0.9, head: 1.25, w: 1.3, body: 1.2, hunch: 0.2, chaseHunch: 0.12, neckF: 0.7, neckZ: 0.4, face: 'bulge',
+             skin: ['#e2b9a0', '#aa8068'], tip: 'Прыгун! Красный круг — туда он приземлится. Уходи из круга.' },
+  howler:  { name: 'Плакальщик', H: 215, hp: 70,  speed: 36, chase: 72,  stompR: 90,  stagger: 45, stomp: 24, swipe: 18, xp: 80, shards: 4, atk: 'stomp', scream: true,
+             leg: 1.05, torso: 1.05, arm: 1.2, head: 1, w: 0.85, body: 0.85, hunch: 0.15, chaseHunch: 0.1, neckF: 0.8, neckZ: 1.5, face: 'hollow',
+             skin: ['#d4d0c8', '#9c978d'], tip: 'Плакальщик! Его вой зовёт всех Колоссов вокруг. Свали его первым.' },
+};
+const ROLL = ['walker', 'walker', 'crawler', 'stalker', 'leaper', 'howler'];
+
+// Поза тела: от неё зависят и рисунок, и место ядра
+export function pose(c) {
+  const K = KINDS[c.kind] || KINDS.walker, H = c.H, st = c.state;
+  const kneel = st === 'stagger' ? Math.min(1, c.st / 0.4) : 0;
+  const crouch = st === 'crouch' ? Math.min(1, c.st / 0.3) : 0;
+  const legL = H * 0.42 * K.leg, torso = H * 0.35 * K.torso;
+  const hipZ = legL * (1 - 0.55 * kneel) * (1 - 0.3 * crouch);
+  const scream = st === 'scream' ? Math.min(1, c.st / 0.35) : 0;
+  const hunch = K.hunch + (st === 'chase' ? K.chaseHunch : 0) + kneel * (K.atk === 'lunge' ? 0.1 : 0.75) - scream * 0.4;
+  const shF = Math.sin(hunch) * torso, shZ = hipZ + Math.cos(hunch) * torso;
+  const zOff = st === 'leap' ? Math.sin(Math.min(1, c.st / (K.leapT || 0.9)) * Math.PI) * H * 0.9 : 0;
+  return { K, kneel, crouch, scream, legL, torso, hipZ, hunch, shF, shZ, zOff };
+}
+
 export function createColossi(world) {
   return world.colossusZones.map((z, i) => spawn(z, i, world));
 }
 
 function spawn(z, id, world) {
-  const big = !!z.big;
+  const kind = z.kind || (z.big ? 'brute' : ROLL[Math.floor(Math.random() * ROLL.length)]), K = KINDS[kind];
   const c = {
-    id, zone: z, big, alive: true, respawn: 0,
+    id, zone: z, kind, big: kind === 'brute', alive: true, respawn: 0,
     x: z.x + rnd(-200, 200), y: z.y + rnd(-200, 200), a: rnd(0, 6.28),
-    H: big ? 270 : 200, maxHp: big ? 150 : 90, hp: big ? 150 : 90,
-    speed: big ? 30 : 38, chaseSpeed: big ? 66 : 80,
-    state: 'wander', st: 0, walk: 0, tx: 0, ty: 0, wx: z.x, wy: z.y,
-    stompR: big ? 120 : 95, stagger: 0, staggerMax: big ? 80 : 50, hitT: 0, cd: 2, seed: Math.random() * 10, target: null,
+    H: K.H, maxHp: K.hp, hp: K.hp,
+    speed: K.speed, chaseSpeed: K.chase,
+    state: 'wander', st: 0, walk: 0, tx: 0, ty: 0, wx: z.x, wy: z.y, lx: 0, ly: 0, rage: 0, yell: 0,
+    stompR: K.stompR, stagger: 0, staggerMax: K.stagger, hitT: 0, cd: 2, seed: Math.random() * 10, target: null,
   };
   keepOut(c, world);
   return c;
@@ -36,13 +73,11 @@ function keepOut(c, world) {
 
 // Ядро на загривке: где оно сейчас (стоит сутулясь или упал на колено). Совпадает с рисунком.
 export function corePos(c) {
-  const kneel = c.state === 'stagger' ? Math.min(1, c.st / 0.4) : 0;
-  const hunch = 0.28 + (c.state === 'chase' ? 0.18 : 0) + kneel * 0.75;
-  const hipZ = c.H * 0.42 * (1 - 0.55 * kneel), f = Math.sin(hunch) * c.H * 0.35 - c.H * 0.03;
-  return { x: c.x + Math.cos(c.a) * f, y: c.y + Math.sin(c.a) * f, z: hipZ + Math.cos(hunch) * c.H * 0.35 + c.H * 0.01 };
+  const P = pose(c), f = P.shF - c.H * 0.03;
+  return { x: c.x + Math.cos(c.a) * f, y: c.y + Math.sin(c.a) * f, z: P.shZ + c.H * 0.01 + P.zOff };
 }
 export function coreZ(c) { return corePos(c).z; }
-export function bodyR(c) { return c.H * 0.17; }
+export function bodyR(c) { return c.H * 0.17 * ((KINDS[c.kind] || KINDS.walker).body); }
 
 // players: [{ x, y, z, id, hidden }]. Возвращает события: stomp, swipe, kill, roar.
 export function updateColossi(list, players, world, dt, night) {
@@ -52,12 +87,14 @@ export function updateColossi(list, players, world, dt, night) {
       if ((c.respawn -= dt) <= 0) Object.assign(c, spawn(c.zone, c.id, world));
       continue;
     }
-    c.st += dt; c.cd -= dt;
+    const K = KINDS[c.kind] || KINDS.walker;
+    c.st += dt; c.cd -= dt; c.yell -= dt;
+    if (c.rage > 0) c.rage -= dt;
     if (c.hitT > 0) c.hitT -= dt;
     if (c.stagger > 0 && c.state !== 'stagger') c.stagger = Math.max(0, c.stagger - dt * c.staggerMax * 0.1);
-    const sp = night ? 1.25 : 1;
-    // ближайший заметный герой
-    let tgt = null, td = night ? 620 : 500;
+    const sp = (night ? 1.25 : 1) * (c.rage > 0 ? 1.3 : 1);
+    // ближайший заметный герой (после воя Плакальщика — видят издалека)
+    let tgt = null, td = c.rage > 0 ? 1800 : Math.max(K.sense || 0, night ? 620 : 500);
     for (const p of players) {
       if (p.dead || world.inRing(p.x, p.y)) continue;
       const d = Math.hypot(p.x - c.x, p.y - c.y) - (p.z > c.H * 1.3 ? 150 : 0); // высоко на дереве видно хуже
@@ -79,26 +116,59 @@ export function updateColossi(list, players, world, dt, night) {
           const a = rnd(0, 6.28), r = rnd(0, c.zone.r);
           c.wx = c.zone.x + Math.cos(a) * r; c.wy = c.zone.y + Math.sin(a) * r; c.st = 0;
         }
-        if (tgt) { c.state = 'chase'; c.st = 0; c.target = tgt.id; ev.push({ type: 'roar', x: c.x, y: c.y, id: c.id }); }
+        if (tgt) {
+          c.target = tgt.id; c.st = 0;
+          if (K.scream && c.yell <= 0) { c.state = 'scream'; c.yell = 14; c.a = Math.atan2(tgt.y - c.y, tgt.x - c.x); ev.push({ type: 'scream', x: c.x, y: c.y, id: c.id, kind: c.kind }); alert(list, c); }
+          else { c.state = 'chase'; ev.push({ type: 'roar', x: c.x, y: c.y, id: c.id, kind: c.kind }); }
+        }
         break;
       }
       case 'chase': {
-        if (!tgt || td > 760) { c.state = 'wander'; c.st = 0; break; }
-        const d = Math.hypot(tgt.x - c.x, tgt.y - c.y);
+        if (!tgt || td > (c.rage > 0 ? 1900 : 760)) { c.state = 'wander'; c.st = 0; break; }
+        const d = Math.hypot(tgt.x - c.x, tgt.y - c.y), face = () => { c.a = Math.atan2(tgt.y - c.y, tgt.x - c.x); };
+        if (K.scream && c.yell <= 0 && d > 200) { c.state = 'scream'; c.st = 0; c.yell = 14; face(); ev.push({ type: 'scream', x: c.x, y: c.y, id: c.id, kind: c.kind }); alert(list, c); break; }
         if (d > 70) moveTo(tgt.x, tgt.y, c.chaseSpeed * sp);
-        else c.a = Math.atan2(tgt.y - c.y, tgt.x - c.x);
-        if (c.cd <= 0 && d < 150) {
-          if (tgt.z > 50 && d < 130) { c.state = 'swipe'; c.st = 0; c.a = Math.atan2(tgt.y - c.y, tgt.x - c.x); }
-          else { c.state = 'windup'; c.st = 0; c.tx = tgt.x; c.ty = tgt.y; c.a = Math.atan2(tgt.y - c.y, tgt.x - c.x); }
+        else face();
+        if (c.cd > 0) break;
+        const reach = K.reach || 1;
+        if (K.atk === 'lunge') {
+          if (tgt.z < 60 && d > 50 && d < 300) { c.state = 'crouch'; c.st = 0; face(); }
+          else if (d < 110) { c.state = 'swipe'; c.st = 0; face(); }
+        } else if (K.atk === 'leap' && d > 170 && d < 560 && tgt.z < 60) {
+          c.state = 'crouch'; c.st = 0; c.tx = tgt.x; c.ty = tgt.y; face();
+        } else if (d < 150 * reach) {
+          if (tgt.z > 50 && d < 130 * reach) { c.state = 'swipe'; c.st = 0; face(); }
+          else if (d < 150) { c.state = 'windup'; c.st = 0; c.tx = tgt.x; c.ty = tgt.y; face(); }
         }
         break;
       }
       case 'windup':
-        if (c.st > 0.9 / sp) { ev.push({ type: 'stomp', x: c.tx, y: c.ty, r: c.stompR, id: c.id, dmg: c.big ? 42 : 28 }); c.state = 'recover'; c.st = 0; }
+        if (c.st > 0.9 / sp) { ev.push({ type: 'stomp', x: c.tx, y: c.ty, r: c.stompR, id: c.id, dmg: K.stomp }); c.state = 'recover'; c.st = 0; }
         break;
-      case 'swipe':
-        if (c.st > 0.35 && !c.swung) { c.swung = true; ev.push({ type: 'swipe', x: c.x, y: c.y, a: c.a, r: c.H * 0.85, h: c.H * 1.1, id: c.id, dmg: c.big ? 30 : 20 }); }
+      case 'swipe': {
+        const r = K.atk === 'lunge' ? 110 : c.H * 0.85 * (K.reach ? 1.15 : 1), h = K.atk === 'lunge' ? 70 : c.H * 1.1;
+        if (c.st > 0.35 && !c.swung) { c.swung = true; ev.push({ type: 'swipe', x: c.x, y: c.y, a: c.a, r, h, id: c.id, dmg: K.swipe }); }
         if (c.st > 0.75) { c.swung = false; c.state = 'recover'; c.st = 0; }
+        break;
+      }
+      case 'crouch': // присел перед прыжком или броском
+        if (c.st > (K.atk === 'leap' ? 0.65 : 0.45) / sp) { c.state = K.atk === 'leap' ? 'leap' : 'lunge'; c.st = 0; c.lx = c.x; c.ly = c.y; }
+        break;
+      case 'leap': {
+        const k = Math.min(1, c.st / K.leapT);
+        c.x = c.lx + (c.tx - c.lx) * k; c.y = c.ly + (c.ty - c.ly) * k;
+        if (k >= 1) { keepOut(c, world); ev.push({ type: 'stomp', x: c.x, y: c.y, r: c.stompR, id: c.id, dmg: K.jump }); c.state = 'recover'; c.st = 0; }
+        break;
+      }
+      case 'lunge': {
+        const k = Math.min(1, c.st / 0.3), ox = c.x, oy = c.y;
+        c.x = c.lx + Math.cos(c.a) * 260 * k; c.y = c.ly + Math.sin(c.a) * 260 * k; c.walk += dt * 30;
+        if (keepOut(c, world)) { c.x = ox; c.y = oy; }
+        if (k >= 1) { ev.push({ type: 'swipe', x: c.x, y: c.y, a: c.a, r: 110, h: 70, id: c.id, dmg: K.lunge }); c.state = 'recover'; c.st = 0; }
+        break;
+      }
+      case 'scream':
+        if (c.st > 1.6) { c.state = 'chase'; c.st = 0; c.cd = 1; }
         break;
       case 'recover':
         if (c.st > 0.8) { c.state = tgt ? 'chase' : 'wander'; c.st = 0; c.cd = rnd(1.1, 2.0); }
@@ -112,6 +182,13 @@ export function updateColossi(list, players, world, dt, night) {
     }
   }
   return ev;
+}
+
+// вой Плакальщика: все Колоссы вокруг бегут на зов и злее обычного
+function alert(list, c) {
+  for (const o of list) if (o !== c && o.alive && o.state !== 'dying' && Math.hypot(o.x - c.x, o.y - c.y) < 1700) {
+    o.rage = 12; if (o.state === 'wander') { o.wx = c.x; o.wy = c.y; o.st = 0; }
+  }
 }
 
 // Урон: part — 'core' или 'leg'. Возвращает true, если Колосс пал.
@@ -129,7 +206,7 @@ export function hurtColossus(c, part, dmg) {
 }
 
 // Снимок для сети и применение снимка у гостя
-const KEYS = ['id', 'x', 'y', 'a', 'H', 'hp', 'maxHp', 'state', 'st', 'walk', 'tx', 'ty', 'stompR', 'stagger', 'staggerMax', 'alive', 'big'];
+const KEYS = ['id', 'x', 'y', 'a', 'H', 'hp', 'maxHp', 'state', 'st', 'walk', 'tx', 'ty', 'stompR', 'stagger', 'staggerMax', 'alive', 'big', 'kind', 'lx', 'ly'];
 export function snapshot(list) { return list.map((c) => KEYS.map((k) => (typeof c[k] === 'number' ? Math.round(c[k] * 10) / 10 : c[k]))); }
 export function applySnapshot(list, snap, world) {
   for (const row of snap) {
