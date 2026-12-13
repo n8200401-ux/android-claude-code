@@ -5,24 +5,24 @@
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 
-// Виды Колоссов. Размеры, сила и повадки; tip — подсказка, когда видишь вид впервые.
+// Виды Колоссов. Размеры, сила и повадки (с версии 1.8 вдвое крепче, бьют в 1.6 раза сильнее); tip — подсказка, когда видишь вид впервые.
 // atk: stomp — топчет и отмахивается; lunge — бросок по земле; leap — прыжок на героя; scream — вой зовёт остальных.
 export const KINDS = {
-  walker:  { name: 'Бродяга',    H: 200, hp: 90,  speed: 38, chase: 80,  stompR: 95,  stagger: 50, stomp: 28, swipe: 20, xp: 60,  shards: 4, atk: 'stomp',
+  walker:  { name: 'Бродяга',    H: 200, hp: 180,  speed: 44, chase: 92,  stompR: 95,  stagger: 75, stomp: 45, swipe: 32, xp: 90,  shards: 4, atk: 'stomp',
              leg: 1, torso: 1, arm: 1, head: 1, w: 1, body: 1, hunch: 0.28, chaseHunch: 0.18, neckF: 1, neckZ: 1, face: 'any' },
-  brute:   { name: 'Громила',    H: 270, hp: 150, speed: 30, chase: 66,  stompR: 120, stagger: 80, stomp: 42, swipe: 30, xp: 110, shards: 6, atk: 'stomp',
+  brute:   { name: 'Громила',    H: 270, hp: 300, speed: 34, chase: 76,  stompR: 120, stagger: 120, stomp: 67, swipe: 48, xp: 165, shards: 6, atk: 'stomp',
              leg: 1, torso: 1, arm: 1, head: 0.95, w: 1.18, body: 1.15, hunch: 0.3, chaseHunch: 0.18, neckF: 1, neckZ: 0.8, face: 'any',
              tip: 'Громила! Топчет широко — не стой рядом, руби ноги.' },
-  crawler: { name: 'Ползун',     H: 150, hp: 60,  speed: 55, chase: 135, stompR: 0,   stagger: 35, stomp: 0,  swipe: 16, lunge: 24, xp: 70, shards: 4, atk: 'lunge',
+  crawler: { name: 'Ползун',     H: 150, hp: 120,  speed: 63, chase: 145, stompR: 0,   stagger: 52, stomp: 0,  swipe: 26, lunge: 38, xp: 105, shards: 4, atk: 'lunge',
              leg: 0.6, torso: 1.3, arm: 1, head: 1.15, w: 0.9, body: 0.9, hunch: 1.32, chaseHunch: 0.05, neckF: 2.4, neckZ: 0.2, face: 'grin', sense: 650,
              skin: ['#d3cabf', '#9d9184'], tip: 'Ползун! Бросается рывком по земле — уходи вверх, на дерево или крышу.' },
-  stalker: { name: 'Жердь',      H: 300, hp: 80,  speed: 34, chase: 96,  stompR: 85,  stagger: 38, stomp: 30, swipe: 26, xp: 90, shards: 5, atk: 'stomp', reach: 1.7,
+  stalker: { name: 'Жердь',      H: 300, hp: 160,  speed: 39, chase: 110,  stompR: 85,  stagger: 57, stomp: 48, swipe: 42, xp: 135, shards: 5, atk: 'stomp', reach: 1.7,
              leg: 1.2, torso: 0.95, arm: 1.35, head: 0.72, w: 0.68, body: 0.7, hunch: 0.45, chaseHunch: 0.15, neckF: 1.3, neckZ: 2.6, face: 'long',
              skin: ['#cbc6cb', '#958f98'], tip: 'Жердь! Достаёт даже с крыш и деревьев. Ноги тонкие — подрубай.' },
-  leaper:  { name: 'Прыгун',     H: 190, hp: 100, speed: 32, chase: 62,  stompR: 140, stagger: 60, stomp: 30, swipe: 22, jump: 36, xp: 90, shards: 5, atk: 'leap', leapT: 0.9,
+  leaper:  { name: 'Прыгун',     H: 190, hp: 200, speed: 37, chase: 71,  stompR: 140, stagger: 90, stomp: 48, swipe: 35, jump: 58, xp: 135, shards: 5, atk: 'leap', leapT: 0.9,
              leg: 0.85, torso: 0.85, arm: 0.9, head: 1.25, w: 1.3, body: 1.2, hunch: 0.2, chaseHunch: 0.12, neckF: 0.7, neckZ: 0.4, face: 'bulge',
              skin: ['#e2b9a0', '#aa8068'], tip: 'Прыгун! Красный круг — туда он приземлится. Уходи из круга.' },
-  howler:  { name: 'Плакальщик', H: 215, hp: 70,  speed: 36, chase: 72,  stompR: 90,  stagger: 45, stomp: 24, swipe: 18, xp: 80, shards: 4, atk: 'stomp', scream: true,
+  howler:  { name: 'Плакальщик', H: 215, hp: 140,  speed: 41, chase: 83,  stompR: 90,  stagger: 68, stomp: 38, swipe: 29, xp: 120, shards: 4, atk: 'stomp', scream: true,
              leg: 1.05, torso: 1.05, arm: 1.2, head: 1, w: 0.85, body: 0.85, hunch: 0.15, chaseHunch: 0.1, neckF: 0.8, neckZ: 1.5, face: 'hollow',
              skin: ['#d4d0c8', '#9c978d'], tip: 'Плакальщик! Его вой зовёт всех Колоссов вокруг. Свали его первым.' },
 };
@@ -186,7 +186,7 @@ export function updateColossi(list, players, world, dt, night) {
         if (c.st > 1.6) { c.state = 'chase'; c.st = 0; c.cd = 1; }
         break;
       case 'recover':
-        if (c.st > 0.8) { c.state = tgt ? 'chase' : 'wander'; c.st = 0; c.cd = rnd(1.1, 2.0); }
+        if (c.st > 0.8) { c.state = tgt ? 'chase' : 'wander'; c.st = 0; c.cd = rnd(0.8, 1.5); }
         break;
       case 'stagger':
         if (c.st > 3.6) { c.state = 'recover'; c.st = 0; c.stagger = 0; }
