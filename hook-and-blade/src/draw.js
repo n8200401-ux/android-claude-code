@@ -334,6 +334,17 @@ export function drawProp(P, p, t) {
       P.rect(x - 20, y - 26, 40, 26, C.woodDark, 1);
       for (let i = 0; i < 4; i++) P.line(x - 14 + i * 9, y - 32, x - 14 + i * 9, y - 2, C.steel, 2);
       break;
+    case 'pump': { // паровой насос базы: котёл, манометр, рычаг и стойка с баллонами
+      const lev = p.active ? Math.sin(t * 9) * 0.5 : 0.25;
+      P.rect(x - 18, y - 10, 36, 10, C.woodDark, 1);
+      P.rrect(x - 14, y - 36, 14, 28, 6, '#c9a24a', 1); P.line(x - 14, y - 26, x, y - 26, '#8a6a2f', 1.5); P.line(x - 14, y - 18, x, y - 18, '#8a6a2f', 1.5);
+      P.disc(x - 7, y - 40, 5, '#f4efe6', 1); P.line(x - 7, y - 40, x - 7 + Math.cos(-1 + lev) * 3.5, y - 40 + Math.sin(-1 + lev) * 3.5, C.banner, 1.2);
+      P.line(x + 2, y - 30, x + 2 + Math.cos(-0.6 - lev) * 18, y - 30 + Math.sin(-0.6 - lev) * 18, C.metalDark, 2.6);
+      P.disc(x + 2, y - 30, 2.2, C.metal, 1);
+      for (let i = 0; i < 3; i++) { P.rrect(x + 4 + i * 5, y - 22, 4.5, 13, 2, i < 2 ? '#9fd0e6' : '#c9c7d6', 1); }
+      if (p.active) for (let i = 0; i < 2; i++) { const k = (t * 1.7 + i * 0.5) % 1; P.disc(x - 7 + k * 6, y - 46 - k * 20, 3 + k * 5, `rgba(244,241,250,${0.6 - k * 0.6})`); }
+      break;
+    }
     case 'anvil':
       P.rect(x - 7, y - 14, 14, 14, C.woodDark, 1); P.poly([[x - 16, y - 22], [x + 12, y - 22], [x + 18, y - 18], [x + 12, y - 14], [x - 12, y - 14]], C.metalDark, 1);
       break;
@@ -487,48 +498,94 @@ export function swingAngle(atk, faceA) {
   if (k < 0.62) return faceA + dir * (half + 0.35) - dir * (half * 2 + 0.35) * ease((k - 0.22) / 0.4); // удар
   return faceA - dir * half + dir * 0.15 * ((k - 0.62) / 0.38);                       // возврат
 }
+// Как выглядит оружие: длина, толщина, навершие
+const WLOOK = {
+  blades: { r1: 36, w: 2.4 }, great: { r1: 50, w: 4.4 }, scythe: { r1: 48, w: 1.8, head: 'scythe', pole: true },
+  spear: { r1: 58, w: 1.7, head: 'spear', pole: true }, hammer: { r1: 40, w: 2, head: 'hammer', pole: true },
+};
+const GUNS = { crossbow: 1, knives: 1, shotgun: 1, musket: 1, bombs: 1 };
 export function drawHero(P, p, look, t) {
   const atk = p.atkAnim, z = p.z, faceA = Math.atan2(p.face.y, p.face.x);
   const cx = p.x, cy = p.y - z - 15; // уровень рук
   const sq = 0.55; // сплющиваем круг удара — плоскость удара горизонтальная
+  const wid = look.weapon || 'blades', WL = WLOOK[wid];
+  const pt = (a, r) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r * sq];
   const blade = (a, r0, r1, w) => {
-    const x0 = cx + Math.cos(a) * r0, y0 = cy + Math.sin(a) * r0 * sq, x1 = cx + Math.cos(a) * r1, y1 = cy + Math.sin(a) * r1 * sq;
-    P.line(x0, y0, x1, y1, OUT, w + 2.4); P.line(x0, y0, x1, y1, C.steel, w);
-    P.disc(x0, y0, 2.2, '#3a2a24', 1);
+    const [x0, y0] = pt(a, r0), [x1, y1] = pt(a, r1);
+    const col = WL && WL.pole ? '#7d5636' : C.steel;
+    P.line(x0, y0, x1, y1, OUT, w + 2.4); P.line(x0, y0, x1, y1, col, w);
+    if (WL && WL.head === 'scythe') { const [hx, hy] = pt(a, r1), b = a + 1.57, [ex, ey] = [hx + Math.cos(b) * 16, hy + Math.sin(b) * 16 * sq], [mx, my] = pt(a, r1 - 7); P.poly([[hx, hy], [mx + Math.cos(b) * 10, my + Math.sin(b) * 10 * sq], [ex, ey], [hx + Math.cos(b) * 4, hy + Math.sin(b) * 4 * sq]], C.steel, 1); }
+    if (WL && WL.head === 'spear') { const [hx, hy] = pt(a, r1 + 9), [l, lb] = pt(a + 0.12, r1 - 1), [r, rb] = pt(a - 0.12, r1 - 1); P.poly([[hx, hy], [l, lb], [r, rb]], C.steel, 1); }
+    if (WL && WL.head === 'hammer') { const [hx, hy] = pt(a, r1), b = a + 1.57; P.poly([[hx + Math.cos(b) * 9 - Math.cos(a) * 5, hy + (Math.sin(b) * 9 - Math.sin(a) * 5) * sq], [hx + Math.cos(b) * 9 + Math.cos(a) * 5, hy + (Math.sin(b) * 9 + Math.sin(a) * 5) * sq], [hx - Math.cos(b) * 9 + Math.cos(a) * 5, hy + (-Math.sin(b) * 9 + Math.sin(a) * 5) * sq], [hx - Math.cos(b) * 9 - Math.cos(a) * 5, hy + (-Math.sin(b) * 9 - Math.sin(a) * 5) * sq]], C.metalDark, 1); }
+    if (!WL || !WL.pole) P.disc(x0, y0, wid === 'great' ? 3 : 2.2, '#3a2a24', 1);
   };
+  // огнестрел, арбалет, ножи, склянки — в руках, смотрят вперёд, отдача при выстреле
+  const gun = (a) => {
+    const back = -(look.shot || 0) * 5, [x0, y0] = pt(a, 4 + back);
+    const seg = (r0, r1, c, w) => { const [a0, b0] = pt(a, r0 + back), [a1, b1] = pt(a, r1 + back); P.line(a0, b0, a1, b1, OUT, w + 2.2); P.line(a0, b0, a1, b1, c, w); };
+    if (wid === 'shotgun') { seg(0, 9, '#8a5a3a', 4.2); seg(8, 26, '#3c3f48', 3.2); }
+    else if (wid === 'musket') { seg(-2, 10, '#8a5a3a', 3.6); seg(9, 36, '#5b5f6b', 2); }
+    else if (wid === 'crossbow') { seg(0, 20, '#7d5636', 2.6); const [bx, by] = pt(a, 16 + back), b = a + 1.57; P.line(bx - Math.cos(b) * 10, by - Math.sin(b) * 10 * sq, bx + Math.cos(b) * 10, by + Math.sin(b) * 10 * sq, OUT, 3.4); P.line(bx - Math.cos(b) * 10, by - Math.sin(b) * 10 * sq, bx + Math.cos(b) * 10, by + Math.sin(b) * 10 * sq, '#a8784e', 1.8); }
+    else if (wid === 'knives') { for (const k of [-0.35, 0.35]) { const [a0, b0] = pt(a + k, 6), [a1, b1] = pt(a + k, 15); P.line(a0, b0, a1, b1, OUT, 3.6); P.line(a0, b0, a1, b1, C.steel, 1.6); } }
+    else if (wid === 'bombs') { const [bx, by] = pt(a, 10); P.disc(bx, by, 4.5, '#5a7a8a', 1); P.disc(bx - 1.4, by - 1.4, 1.3, '#cfe3f0'); }
+    void x0; void y0;
+  };
+  const front = (a) => Math.sin(a) > -0.2;
+  if (GUNS[wid]) {
+    const a = faceA, f = p.mode === 'climb' ? Math.floor(t * 10) % 4 : p.mode === 'ground' && p.walkT > 0 ? Math.floor(p.walkT) % 4 : 0;
+    if (!front(a) && p.mode !== 'climb') gun(a);
+    person(P, p.x, p.y, p.mode === 'climb' ? 'up' : p.dir, f, p.flip, { ...look, lean: -(look.shot || 0) * Math.cos(a) * 2 }, z);
+    if (front(a) && p.mode !== 'climb') gun(a);
+    return;
+  }
   if (atk) {
-    const a = swingAngle(atk, faceA), spin = atk.air || atk.step === 2;
-    const front = Math.sin(a) > 0;
+    const thrust = wid === 'spear' && !atk.air && atk.step < 2;
+    const a = thrust ? faceA + (atk.step === 0 ? 0.08 : -0.08) : swingAngle(atk, faceA), spin = atk.air || atk.step === 2;
+    const ext = thrust ? Math.sin(Math.min(1, atk.k / 0.7) * Math.PI) * 22 : 0;
+    const r1 = (WL ? WL.r1 : 36) + ext, w = WL ? WL.w : 2.4;
+    const isFront = Math.sin(a) > 0;
     // след: несколько дуг позади клинка
-    const ctx = P.ctx, tail = spin ? 2.2 : 1.6, sweep = atk.k > 0.2 && atk.k < 0.8;
+    const ctx = P.ctx, tail = spin ? 2.2 : 1.6, sweep = !thrust && atk.k > 0.2 && atk.k < 0.8;
     if (sweep) {
       const prev = swingAngle({ ...atk, k: Math.max(0, atk.k - 0.16) }, faceA);
       const from = Math.min(a, prev), to = Math.max(a, prev), span = Math.min(tail, to - from);
-      const steps = 10;
+      const steps = 10, ro = r1 + 4;
       ctx.beginPath();
-      for (let i = 0; i <= steps; i++) { const aa = (a < prev ? from : to - span) + (span * i) / steps; ctx.lineTo(cx + Math.cos(aa) * 40, cy + Math.sin(aa) * 40 * sq); }
+      for (let i = 0; i <= steps; i++) { const aa = (a < prev ? from : to - span) + (span * i) / steps; ctx.lineTo(cx + Math.cos(aa) * ro, cy + Math.sin(aa) * ro * sq); }
       for (let i = steps; i >= 0; i--) { const aa = (a < prev ? from : to - span) + (span * i) / steps; ctx.lineTo(cx + Math.cos(aa) * 14, cy + Math.sin(aa) * 14 * sq); }
       ctx.closePath();
       ctx.fillStyle = 'rgba(244,241,250,0.75)'; ctx.fill();
       ctx.strokeStyle = 'rgba(42,34,54,0.5)'; ctx.lineWidth = 1.2; ctx.stroke();
-      if (spin) { ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.ellipse(cx, cy, 44, 44 * sq, 0, 0, 7); ctx.strokeStyle = '#f4f1fa'; ctx.lineWidth = 2; ctx.stroke(); ctx.globalAlpha = 1; }
+      if (spin) { ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.ellipse(cx, cy, ro + 8, (ro + 8) * sq, 0, 0, 7); ctx.strokeStyle = '#f4f1fa'; ctx.lineWidth = 2; ctx.stroke(); ctx.globalAlpha = 1; }
     }
+    if (thrust && atk.k > 0.15 && atk.k < 0.7) { const [x1, y1] = pt(a, r1 + 12), [x0, y0] = pt(a, r1 - 18); P.line(x0, y0, x1, y1, 'rgba(244,241,250,0.7)', 5); }
+    const dual = wid === 'blades';
     const lean = Math.cos(faceA) * (atk.k > 0.2 && atk.k < 0.6 ? 3 : 1);
-    if (!front) { blade(a, 9, 36, 2.4); if (spin) blade(a + Math.PI, 9, 34, 2.2); }
+    if (!isFront) { blade(a, WL && WL.pole ? -6 + ext * 0.6 : 9, r1, w); if (spin && dual) blade(a + Math.PI, 9, 34, 2.2); }
     person(P, p.x, p.y, p.dir, 0, p.flip, { ...look, lean, flutter: 1 }, z);
-    if (front) { blade(a, 9, 36, 2.4); if (spin) blade(a + Math.PI, 9, 34, 2.2); }
+    if (isFront) { blade(a, WL && WL.pole ? -6 + ext * 0.6 : 9, r1, w); if (spin && dual) blade(a + Math.PI, 9, 34, 2.2); }
     return;
   }
   const f = p.mode === 'climb' ? Math.floor(t * 10) % 4 : p.mode === 'ground' && p.walkT > 0 ? Math.floor(p.walkT) % 4 : 0;
-  // клинки в руках: опущены назад
+  // оружие в руках: опущено назад
   const side = p.dir === 'side', s = p.flip ? -1 : 1;
   const idle = () => {
+    if (wid !== 'blades') {
+      // тяжёлое и древковое — за спиной наискосок
+      const L = WL.r1 * 0.85, x0 = cx - s * (side ? 6 : 8), y0 = cy - 12, x1 = x0 + s * (side ? -1 : 1) * L * 0.45, y1 = y0 + L * 0.8;
+      P.line(x0, y0, x1, y1, OUT, WL.w + 2.4); P.line(x0, y0, x1, y1, WL.pole ? '#7d5636' : C.steel, WL.w);
+      if (WL.head === 'scythe') P.poly([[x0, y0], [x0 + 14, y0 - 4], [x0 + 4, y0 + 3]], C.steel, 1);
+      if (WL.head === 'spear') P.poly([[x0 - (x1 - x0) * 0.12, y0 - (y1 - y0) * 0.12], [x0 - 2.5, y0 + 1], [x0 + 2.5, y0 + 1]], C.steel, 1);
+      if (WL.head === 'hammer') P.rect(x0 - 7, y0 - 4, 14, 8, C.metalDark, 1);
+      return;
+    }
     if (side) { P.line(cx - s * 2, cy + 2, cx - s * 14, cy + 9, OUT, 4.4); P.line(cx - s * 2, cy + 2, cx - s * 14, cy + 9, C.steel, 2); }
     else { for (const k of [-1, 1]) { P.line(cx + k * 7, cy + 1, cx + k * 12, cy + 12, OUT, 4.4); P.line(cx + k * 7, cy + 1, cx + k * 12, cy + 12, C.steel, 2); } }
   };
-  if (p.dir === 'up') idle();
+  const behind = wid !== 'blades' ? p.dir !== 'up' : p.dir === 'up';
+  if (behind && p.mode !== 'climb') idle();
   person(P, p.x, p.y, p.mode === 'climb' ? 'up' : p.dir, f, p.flip, look, z);
-  if (p.dir !== 'up' && p.mode !== 'climb') idle();
+  if (!behind && p.mode !== 'climb') idle();
 }
 
 // ---------- Колосс ----------

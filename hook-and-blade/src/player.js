@@ -1,26 +1,28 @@
-// Герой: ходьба по земле и крышам, лазание, плавание, рывок паром,
+// Герой: ходьба по земле и крышам, лазание (кнопка «Лезть»), плавание, рывок паром,
 // крюк (подлёт к зацепке и бросок), полёт, комбо клинками, урон и возрождение.
+// Пар в баллоне сам не восстанавливается: меняй баллон на запасной или пополняй на складе.
 import { CFG } from './config.js';
 import { resolve, floorAt, climbTarget } from './world.js';
+import { WEAPON, initGear, nextWeapon } from './gear.js';
 
 const R = 7; // радиус тела для столкновений
 
 export function createPlayer(world, save) {
   const s = save || {};
-  return {
+  const p = {
     x: world.start.x, y: world.start.y, z: 0,
     vx: 0, vy: 0, vz: 0,
     mode: 'ground',          // ground | dash | zip | air | climb | dead
     face: { x: 0, y: 1 },
     dir: 'down', flip: false, walkT: 0, swim: false,
-    steamMax: s.steamMax || CFG.steam.max, hookRange: s.hookRange || CFG.hookRange, dmgBonus: s.dmgBonus || 0,
-    maxHp: s.maxHp || CFG.hearts, hp: s.maxHp || CFG.hearts,
-    steam: s.steamMax || CFG.steam.max,
+    reloadT: 0, pumpT: 0,
     atk: null, atkAnim: null, comboStep: -1, comboT: 0, queued: false,
     inv: 0, sinceHurt: 99, regenT: 0, deadT: 0,
     dashT: 0, hook: null, climb: null,
     lastAnchor: null, lastAnchorT: 0, target: null, airTime: 0,
   };
+  initGear(p, s);
+  return p;
 }
 
 // Лучшая зацепка в секторе перед героем (статичные из сетки + движущиеся: Колоссы)
@@ -43,7 +45,7 @@ export function findTarget(world, p, dx, dy, extra) {
 }
 
 export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
-  if (p.mode === 'dead') { p.deadT += dt; input.take('hook'); input.take('steam'); input.take('attack'); return; }
+  if (p.mode === 'dead') { p.deadT += dt; for (const k of ['hook', 'steam', 'attack', 'climb', 'reload', 'swap']) input.take(k); return; }
   const mv = input.move, mag = Math.hypot(mv.x, mv.y);
   const nx = mag > 0.05 ? mv.x / mag : 0, ny = mag > 0.05 ? mv.y / mag : 0;
   if (mag > 0.2 && !(p.atk && p.mode === 'ground')) { p.face.x = nx; p.face.y = ny; }
@@ -51,25 +53,48 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
   if (p.inv > 0) p.inv -= dt;
   if (p.comboT > 0) p.comboT -= dt;
   const grounded = p.mode === 'ground' || p.mode === 'dash';
-  if (!p.swim) p.steam = Math.min(p.steamMax, p.steam + CFG.steam.regen * (grounded ? 1 : 0.35) * dt);
-  // восстановление сердец
+  // замена баллона: руки заняты, пока не защёлкнется новый
+  if (input.take('reload')) startReload(p, fx);
+  if (p.reloadT > 0) {
+    p.reloadT -= dt;
+    for (const k of ['hook', 'steam', 'attack']) input.take(k);
+    if (p.reloadT <= 0) { p.reloadT = 0; p.steam = p.steamMax; fx.sound('reload'); fx.event('reloaded'); }
+  }
+  // насос на базе: стоишь и качаешь
+  if (p.pumpT > 0) {
+    p.pumpT -= dt; p.vx = p.vy = 0;
+    for (const k of ['hook', 'steam', 'attack', 'climb']) input.take(k);
+    if (p.pumpT <= 0) { p.pumpT = 0; p.steam = p.steamMax; p.spares = p.maxSpares; p.reloadT = 0; fx.sound('refill'); fx.event('pumped'); }
+  }
+  // сам лечишься медленно и только до небольшого запаса; дальше — еда в трактире
   p.sinceHurt += dt;
-  if (p.hp < p.maxHp && p.sinceHurt > 8) { p.regenT += dt; if (p.regenT > CFG.regenEvery) { p.regenT = 0; p.hp++; fx.event('heal'); } }
+  if (p.sinceHurt > 8 && p.hp < p.maxHp * p.regenCap) p.hp = Math.min(p.maxHp * p.regenCap, p.hp + CFG.regenRate * dt);
+  // оружие: пауза между выстрелами и перезарядка
+  if (p.cd > 0) p.cd -= dt;
+  if (p.gunT > 0) { p.gunT -= dt; if (p.gunT <= 0) { p.gunT = 0; p.ammo[p.weapon] = WEAPON[p.weapon].mag; fx.sound('reload'); } }
+  if (p.shotT > 0) p.shotT -= dt;
+  if (input.take('swap') && p.mode !== 'zip') { const w = nextWeapon(p); fx.event('weapon', w); }
 
   p.target = p.mode === 'zip' || p.mode === 'climb' ? null : findTarget(world, p, p.face.x, p.face.y, extraAnchors);
 
   // ----- кнопки -----
+  if (input.take('climb')) {
+    // зацепиться за стену, дом, дерево или скалу перед собой (можно и в прыжке)
+    const t = (p.mode === 'ground' || p.mode === 'dash' || p.mode === 'air') && !p.swim && !p.pumpT ? climbTarget(world, p, p.face.x, p.face.y, p.mode === 'air' ? 40 : 34) : null;
+    if (t) startClimb(p, t, fx); else { fx.sound('miss'); fx.event('noClimb'); }
+  }
   if (input.take('hook')) {
     if (p.mode === 'zip') release(p, fx);
-    else if (p.target) { if (p.atk && p.mode !== 'air') p.atk = null; startZip(p, p.target, fx); }
+    else if (p.target && p.steam < CFG.steam.hook * p.steamMul) { fx.sound('empty'); fx.event('noSteam'); }
+    else if (p.target) { if (p.atk && p.mode !== 'air') p.atk = null; p.steam -= CFG.steam.hook * p.steamMul; startZip(p, p.target, fx); }
     else fx.sound('miss');
   }
   if (input.take('steam')) {
-    const cost = grounded ? CFG.steam.dash : CFG.steam.air;
+    const cost = (grounded ? CFG.steam.dash : CFG.steam.air) * p.steamMul;
     if (p.steam < cost) { fx.sound('empty'); fx.event('noSteam'); }
     else if (p.mode === 'ground' && !p.swim) {
       p.steam -= cost; p.mode = 'dash'; p.dashT = CFG.dashTime; p.atk = null;
-      p.vx = p.face.x * CFG.dashSpeed; p.vy = p.face.y * CFG.dashSpeed;
+      p.vx = p.face.x * CFG.dashSpeed * p.speedMul; p.vy = p.face.y * CFG.dashSpeed * p.speedMul;
       fx.sound('steam'); fx.puff(p.x, p.y, 6, p.z + 6);
     } else if (p.swim) {
       p.steam -= cost; p.mode = 'air'; p.swim = false; p.vz = 330; p.vx = p.face.x * 200; p.vy = p.face.y * 200;
@@ -83,7 +108,9 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
     }
   }
   if (input.take('attack')) {
+    const w = WEAPON[p.weapon];
     if (p.swim || p.mode === 'climb' || p.mode === 'zip') { /* нельзя */ }
+    else if (w.type === 'ranged') fire(p, w, fx);
     else if (p.atk) p.queued = true;
     else startAttack(p, p.mode === 'air' ? 'air' : p.comboT > 0 && p.comboStep < 2 ? p.comboStep + 1 : 0, fx);
   }
@@ -105,8 +132,9 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
 
   // ----- движение -----
   if (p.mode === 'ground') {
-    let sp = p.swim ? CFG.swim * Math.min(1, mag * 1.3) : mag > 0.85 ? CFG.run : CFG.walk * Math.min(1, mag * 1.3);
+    let sp = (p.swim ? CFG.swim * Math.min(1, mag * 1.3) : mag > 0.85 ? CFG.run : CFG.walk * Math.min(1, mag * 1.3)) * p.speedMul;
     if (p.atk) sp *= 0.3;
+    if (p.reloadT > 0) sp *= 0.55;
     const kk = Math.min(1, CFG.accel * dt);
     p.vx += (nx * sp - p.vx) * kk; p.vy += (ny * sp - p.vy) * kk;
     p.x += p.vx * dt; p.y += p.vy * dt;
@@ -121,7 +149,7 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
     p.x += p.vx * dt; p.y += p.vy * dt;
     p.bump = null;
     resolve(world, p, R);
-    if (parkour(p, world, p.vx / CFG.dashSpeed, p.vy / CFG.dashSpeed, 1, dt, fx)) return turn(p);
+    if (parkour(p, world, p.vx / (CFG.dashSpeed * p.speedMul), p.vy / (CFG.dashSpeed * p.speedMul), 1, dt, fx)) return turn(p);
     if (Math.random() < 0.6) fx.puff(p.x, p.y, 1, p.z + 4);
     if (p.dashT <= 0) { p.mode = 'ground'; p.vx *= 0.4; p.vy *= 0.4; }
     else settle(p, world, fx);
@@ -157,7 +185,7 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
   } else if (p.mode === 'climb') {
     const c = p.climb;
     c.t += dt;
-    p.z = Math.min(c.h, c.sz + CFG.climbSpeed * c.t);
+    p.z = Math.min(c.h, c.sz + CFG.climbSpeed * p.climbMul * c.t);
     if (p.z >= c.h) {
       const k = Math.min(1, (c.t - c.dur) / 0.15);
       p.x = c.sx + (c.tx - c.sx) * k; p.y = c.sy + (c.ty - c.sy) * k;
@@ -177,11 +205,11 @@ function turn(p) {
   else { p.dir = fyv < 0 ? 'up' : 'down'; p.flip = false; }
 }
 
-// Паркур: невысокое препятствие перепрыгиваем сами, на высокое — лезем,
-// если упираться в него чуть дольше трети секунды.
+// Паркур наверху: на стене или крыше невысокий уступ (башня, конёк) перепрыгиваем сами,
+// чтобы не застревать. На земле сами никуда не лезем — для этого кнопка «Лезть».
 function parkour(p, world, nx, ny, mag, dt, fx) {
   const b = p.bump;
-  if (!b || p.swim || mag < 0.35 || (b.t === 'circle' && b.r < 12)) { p.pushT = 0; return false; }
+  if (!b || p.swim || p.z < 20 || mag < 0.35 || (b.t === 'circle' && b.r < 12)) { p.pushT = 0; return false; }
   // упираемся ли в препятствие лицом
   let cx, cy;
   if (b.t === 'circle') { cx = b.x; cy = b.y; } else { cx = Math.max(b.x, Math.min(p.x, b.x + b.w)); cy = Math.max(b.y, Math.min(p.y, b.y + b.d)); }
@@ -195,12 +223,6 @@ function parkour(p, world, nx, ny, mag, dt, fx) {
     p.vx = nx * sp; p.vy = ny * sp;
     fx.sound('climb'); fx.puff(p.x, p.y, 3, p.z + 2);
     return true;
-  }
-  p.pushT = (p.pushT || 0) + dt;
-  if (p.pushT > 0.35) {
-    const t = climbTarget(world, p, nx, ny);
-    p.pushT = 0;
-    if (t) { startClimb(p, t, fx); return true; }
   }
   return false;
 }
@@ -222,17 +244,43 @@ function settle(p, world, fx) {
 }
 
 function startAttack(p, step, fx) {
-  const air = step === 'air';
-  const spec = air ? CFG.airAttack : CFG.combo[step];
-  p.atk = { step: air ? 2 : step, air, t: 0, dur: spec.dur, r: spec.r, arc: air ? 7 : spec.arc, dmg: spec.dmg + p.dmgBonus, hit: false };
+  const air = step === 'air', w = WEAPON[p.weapon];
+  const spec = air ? w.air : w.combo[step];
+  p.atk = { step: air ? 2 : step, air, t: 0, dur: spec.dur, r: spec.r, arc: air ? 7 : spec.arc, dmg: spec.dmg, w, hit: false };
   p.queued = false;
   fx.sound(step === 2 || air ? 'spin' : 'slash');
   if (air) p.vz = Math.max(p.vz, 60);
 }
 
+// Выстрел: снаряды создаёт игра (fx.shoot), здесь — заряды, отдача, перезарядка
+function fire(p, w, fx) {
+  if (p.gunT > 0 || p.cd > 0) return;
+  if (!p.ammo[w.id]) { p.gunT = w.reload * p.reloadMul; return; }
+  p.ammo[w.id]--; p.cd = w.cd; p.shotT = 0.18;
+  fx.shoot(p, w);
+  if (w.recoil && p.mode !== 'air') { p.vx -= p.face.x * w.recoil; p.vy -= p.face.y * w.recoil; }
+  else if (w.recoil) { p.vx -= p.face.x * w.recoil * 0.6; p.vy -= p.face.y * w.recoil * 0.6; }
+  if (!p.ammo[w.id]) { p.gunT = w.reload * p.reloadMul; fx.sound('unclip'); }
+}
+
+export function startPump(p) {
+  if (p.mode !== 'ground' || p.pumpT > 0) return false;
+  p.pumpT = 2.2; p.atk = null; p.vx = p.vy = 0;
+  return true;
+}
+
+export function startReload(p, fx) {
+  if (p.reloadT > 0 || p.mode === 'dead' || p.mode === 'zip') return false;
+  if (p.spares <= 0) { fx.sound('empty'); fx.event('noSpares'); return false; }
+  if (p.steam >= p.steamMax - 0.5) return false;
+  p.spares--; p.steam = 0; p.reloadT = CFG.steam.reload; p.atk = null;
+  fx.sound('unclip'); fx.event('reload');
+  return true;
+}
+
 export function startClimb(p, tgt, fx) {
   p.mode = 'climb'; p.atk = null; p.vx = p.vy = 0; p.vz = 0; p.swim = false;
-  p.climb = { tx: tgt.x, ty: tgt.y, h: tgt.h, t: 0, sx: p.x, sy: p.y, sz: p.z, dur: (tgt.h - p.z) / CFG.climbSpeed };
+  p.climb = { tx: tgt.x, ty: tgt.y, h: tgt.h, t: 0, sx: p.x, sy: p.y, sz: p.z, dur: (tgt.h - p.z) / (CFG.climbSpeed * p.climbMul) };
   const dx = tgt.x - p.x, dy = tgt.y - p.y, d = Math.hypot(dx, dy) || 1;
   p.face.x = dx / d; p.face.y = dy / d;
   fx.sound('climb');
@@ -242,7 +290,7 @@ function startZip(p, a, fx) {
   const sz = p.z;
   const ay = a.kind === 'wall' || a.kind === 'eave' || a.kind === 'spire' || a.kind === 'tower' ? a.y + 8 : a.y;
   const dist = Math.hypot(a.x - p.x, ay - p.y, a.h - sz);
-  p.hook = { a, ay, t: 0, shoot: CFG.hookShoot, dur: Math.max(0.12, dist / CFG.hookSpeed), sx: p.x, sy: p.y, sz };
+  p.hook = { a, ay, t: 0, shoot: CFG.hookShoot, dur: Math.max(0.12, dist / (CFG.hookSpeed * p.hookMul)), sx: p.x, sy: p.y, sz };
   p.mode = 'zip'; p.vz = 0; p.airTime = 0; p.swim = false; p.climb = null;
   p.lastAnchor = a; p.lastAnchorT = 0.5;
   fx.sound('fire'); setTimeout(() => fx.sound('attach'), CFG.hookShoot * 1000);
@@ -262,18 +310,18 @@ function release(p, fx) {
 
 export function hurtPlayer(p, dmg, fromX, fromY, fx) {
   if (p.inv > 0 || p.mode === 'dead') return false;
-  p.hp -= dmg; p.inv = CFG.invuln; p.sinceHurt = 0; p.regenT = 0;
+  p.hp = Math.max(0, p.hp - dmg); p.inv = CFG.invuln; p.sinceHurt = 0; p.pumpT = 0;
   const dx = p.x - fromX, dy = p.y - fromY, d = Math.hypot(dx, dy) || 1;
   p.vx = (dx / d) * 320; p.vy = (dy / d) * 320; p.vz = 260;
   if (p.mode !== 'air') p.mode = 'air';
   p.hook = null; p.climb = null; p.atk = null; p.swim = false;
-  fx.event('hurt');
+  fx.event('hurt', dmg);
   if (p.hp <= 0) { p.hp = 0; p.mode = 'dead'; p.deadT = 0; fx.event('dead'); }
   return true;
 }
 
 export function respawn(p, pt) {
-  Object.assign(p, { x: pt.x, y: pt.y, z: 0, vx: 0, vy: 0, vz: 0, mode: 'ground', hp: p.maxHp, steam: p.steamMax, inv: 2, hook: null, climb: null, atk: null, swim: false });
+  Object.assign(p, { x: pt.x, y: pt.y, z: 0, vx: 0, vy: 0, vz: 0, mode: 'ground', hp: p.maxHp, steam: p.steamMax, spares: Math.max(p.spares, 1), reloadT: 0, pumpT: 0, inv: 2, hook: null, climb: null, atk: null, swim: false });
 }
 
 export const PLAYER_R = R;

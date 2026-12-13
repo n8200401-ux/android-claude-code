@@ -26,11 +26,12 @@ function vnoise(x, y, s) {
 export function fbm(x, y, s) { return vnoise(x, y, s) * 0.6 + vnoise(x * 2.1, y * 2.1, s + 7) * 0.3 + vnoise(x * 4.3, y * 4.3, s + 13) * 0.1; }
 
 export const W = 8000, H = 6400;
-export const RING = { x0: 2600, y0: 1800, x1: 5400, y1: 4400, t: 80, h: 140 };
+export const RING = { x0: 2600, y0: 1800, x1: 5400, y1: 4400, t: 80, h: 240 };
 const OX = 2800, OY = 1760; // сдвиг старой схемы города
 export const SQUARE = { x: 940 + OX, y: 440 + OY, w: 520, h: 420 };
 export const RIVER = { hw: 60, y: 3020 };
-export const TOWER_H = 190;
+export const TOWER_H = 300;  // на 60 выше стены: с хода стены запрыгиваешь сам
+export const GATE_Z0 = 132; // высота прохода под аркой ворот
 export const GATES = { n: { x: 3950, w: 100 }, s: { x: 3950, w: 100 }, w: { y: 2360, w: 100 }, e: { y: 2360, w: 100 } };
 
 // ---------- пространственная сетка ----------
@@ -147,13 +148,13 @@ export function createWorld(seed = 3) {
   hwall(x0, G.s.x, y1 - WT); hwall(G.s.x + G.s.w, x1, y1 - WT);
   // ворота: проход под аркой, сверху — тот же ход по стене
   for (const [gx, gy] of [[G.n.x, y0], [G.s.x, y1 - WT]]) {
-    box(gx, gy, G.n.w, WT, WH, 'gate', { z0: 100 });
+    box(gx, gy, G.n.w, WT, WH, 'gate', { z0: GATE_Z0 });
     thing({ kind: 'gate', x: gx + G.n.w / 2, y: gy + WT, gx, gy, w: G.n.w });
   }
   vwall(x0, y0 + WT, G.w.y, true); vwall(x0, G.w.y + G.w.w, y1 - WT, false);
   vwall(x1 - WT, y0 + WT, G.e.y, true); vwall(x1 - WT, G.e.y + G.e.w, y1 - WT, false);
   for (const [gx, gy] of [[x0, G.w.y], [x1 - WT, G.e.y]]) {
-    box(gx, gy, WT, G.w.w, WH, 'gate', { z0: 100 });
+    box(gx, gy, WT, G.w.w, WH, 'gate', { z0: GATE_Z0 });
     thing({ kind: 'vgate', x: gx + WT / 2, y: gy + G.w.w, wx: gx, y0: gy, d: G.w.w });
   }
   // башни: углы, по бокам ворот и через промежутки
@@ -225,6 +226,8 @@ export function createWorld(seed = 3) {
   }
   for (let i = 0; i < 4; i++) { const [dx, dy] = T(120 + i * 90, 520); dummies.push({ x: dx, y: dy, wob: 0, hits: 0 }); }
   props.push({ kind: 'rack', x: 420 + OX, y: 420 + OY });
+  const pumps = [{ x: 300 + OX, y: 440 + OY, name: 'Двор ордена' }];
+  world.pumps = pumps;
   props.push({ kind: 'anvil', x: 470 + OX, y: 470 + OY });
   props.push({ kind: 'well', x: 1200 + OX, y: 650 + OY });
   [[985, 540], [1070, 540], [1330, 540], [1415, 540], [985, 790], [1415, 790]].forEach(([x, y], i) =>
@@ -268,6 +271,15 @@ export function createWorld(seed = 3) {
   for (let x = 3300; x < 4800; x += 340) lanterns.push([x, lane.y + 64]);
 
   // ---------- ЗДАНИЯ: столкновения, зацепки, отрисовка ----------
+  // трактир «Тёплый котёл»: дом с широким фасадом у торговой улицы, вход посередине
+  let tav = null, tavS = Infinity;
+  for (const b of buildings) if (b.kind === 'house' && b.w >= 100) {
+    const sc = Math.abs(b.y + b.d - (586 + OY)) + Math.abs(b.x + b.w / 2 - (760 + OX)) * 0.6;
+    if (sc < tavS) { tavS = sc; tav = b; }
+  }
+  tav.tavern = true; tav.h = Math.max(tav.h, 96);
+  world.tavern = { b: tav, door: { x: tav.x + tav.w / 2, y: tav.y + tav.d + 10 } };
+  lights.push({ x: tav.x + tav.w / 2, y: tav.y + tav.d, z: 40, r: 70 });
   for (const b of buildings) {
     box(b.x, b.y, b.w, b.d, b.h, b.kind);
     thing(Object.assign(b, { x: b.x, sortY: b.y + b.d, cx: b.x + b.w / 2 }));
@@ -294,6 +306,7 @@ export function createWorld(seed = 3) {
   const hut = site(1840, 1640, 110, 'Хижина отшельника');
   const finger = site(7200, 900, 120, 'Палец великана');
   site(1150, 1250, 140, 'Остров с часовней');
+  const post = site(2420, 3300, 150, 'Лесной пост', { safe: true });
   world.sites = sites; world.camp = camp;
   const inSite = (x, y, m = 0) => sites.some((s) => Math.hypot(x - s.x, y - s.y) < s.r + m);
 
@@ -307,6 +320,13 @@ export function createWorld(seed = 3) {
   thing({ kind: 'bannerpole', x: camp.x + 30, y: camp.y - 120 }); disc(camp.x + 30, camp.y - 120, 5, 120, 'pole');
   anchor(camp.x + 30, camp.y - 120, 115, 'pole');
   props.push({ kind: 'crates', x: camp.x + 170, y: camp.y + 10 }, { kind: 'barrels', x: camp.x - 180, y: camp.y - 10 }, { kind: 'rack', x: camp.x - 40, y: camp.y + 130 });
+  pumps.push({ x: camp.x + 60, y: camp.y + 120, name: 'Застава Стрижей' });
+  // лесной пост у Леса великанов: насос и палатка
+  thing({ kind: 'tent', x: post.x - 50, y: post.y - 40, c: C.tent }); box(post.x - 84, post.y - 66, 68, 30, 50, 'tent');
+  thing({ kind: 'campfire', x: post.x + 30, y: post.y + 10 }); disc(post.x + 30, post.y + 10, 14, 14, 'fire');
+  lights.push({ x: post.x + 30, y: post.y + 10, z: 10, r: 130, fire: true });
+  pumps.push({ x: post.x - 40, y: post.y + 50, name: 'Лесной пост' });
+  for (const pm of pumps) props.push(Object.assign(pm, { kind: 'pump' }));
   // дозорная башня
   disc(watch.x, watch.y, 46, 300, 'watchtower', { topR: 40 });
   thing({ kind: 'watchtower', x: watch.x, y: watch.y });
@@ -494,7 +514,7 @@ export function createWorld(seed = 3) {
     disc(x, y, 4, 46, 'lantern'); thing({ kind: 'lantern', x, y }); anchor(x, y, 50, 'lantern');
     lights.push({ x: x + 9, y, z: 32, r: 80 });
   }
-  const PROPH = { well: [24, 60, 'c'], stall: [[64, 18], 56], cart: [[56, 16], 34], barrels: [[36, 14], 30], crates: [[36, 14], 34], crane: [22, 110, 'c'], windmill: [34, 132, 'c'], hay: [18, 30, 'c'], rack: [[40, 10], 30], anvil: [[24, 12], 22] };
+  const PROPH = { well: [24, 60, 'c'], stall: [[64, 18], 56], cart: [[56, 16], 34], barrels: [[36, 14], 30], crates: [[36, 14], 34], crane: [22, 110, 'c'], windmill: [34, 132, 'c'], hay: [18, 30, 'c'], rack: [[40, 10], 30], anvil: [[24, 12], 22], pump: [[34, 14], 40] };
   for (const p of props) {
     thing(p);
     const s = PROPH[p.kind];
@@ -537,7 +557,7 @@ export function createWorld(seed = 3) {
   // ---------- финальные структуры ----------
   world.solidsG = solids; world.anchorsG = anchorsG; world.thingsG = thingsG;
   world.start = { x: 2960, y: 2240 }; // двор ордена
-  world.safePoints = [{ x: 2960, y: 2240, name: 'двор ордена' }, { x: camp.x - 60, y: camp.y + 40, name: 'застава' }];
+  world.safePoints = [{ x: 2960, y: 2240, name: 'двор ордена' }, { x: camp.x - 60, y: camp.y + 40, name: 'застава' }, { x: post.x + 60, y: post.y + 60, name: 'лесной пост' }];
   world.inRing = (x, y) => x > x0 && x < x1 && y > y0 && y < y1;
   return world;
 }
@@ -582,8 +602,8 @@ export function resolve(world, p, r) {
 }
 
 // Ближайшая опора, на которую можно залезть: стена дома, дерево, скала, стена города.
-export function climbTarget(world, p, fx, fy) {
-  let best = null, bd = 26;
+export function climbTarget(world, p, fx, fy, reach = 26) {
+  let best = null, bd = reach;
   for (const s of world.solidsG.query(p.x - 40, p.y - 40, p.x + 40, p.y + 40)) {
     if (s.noCollide || s.h <= p.z + CFG.stepUp || s.h > p.z + 600 || s.kind === 'lantern' || s.kind === 'fire' || s.kind === 'pole' || s.kind === 'dummy') continue;
     let d, tx, ty, h = s.h;

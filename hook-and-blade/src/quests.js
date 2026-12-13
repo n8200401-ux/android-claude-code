@@ -1,5 +1,6 @@
 // Задания и прогресс. Сюжет не торопит: задания можно делать когда угодно,
 // между ними — свободная игра. Всё сохраняется в браузере.
+import { recompute, WEAPON } from './gear.js';
 
 export const QUESTS = [
   {
@@ -8,11 +9,11 @@ export const QUESTS = [
       { text: 'Поговори с капитаном Ведой во дворе ордена', talk: 'Капитан Веда',
         say: ['А, проснулся. Город сам себя не охраняет, Стриж.', 'Разомнись на манекенах. Удар, удар, разворот — три нажатия подряд.'] },
       { text: 'Нанеси манекенам 12 ударов', count: 'dummyHits', n: 12 },
-      { text: 'Залезь на крышу: подойди к стене дома и нажми «Действие»', flag: 'roof' },
+      { text: 'Залезь на крышу: подойди к стене дома и нажми «Лезть»', flag: 'roof' },
       { text: 'Вернись к капитану Веде', talk: 'Капитан Веда',
         say: ['Видела тебя на крыше. Прачка тоже видела. Она в ярости.', 'Держи. Баллон побольше — пара хватит на лишний рывок.'] },
     ],
-    reward: { text: 'Баллон: +20 пара', apply: (p) => { p.steamMax += 20; } },
+    reward: { text: 'Арбалет ордена (смена оружия — кнопка над «Лезть»)', apply: (p) => { if (p.weapons.crossbow === undefined) { p.weapons.crossbow = 0; p.ammo.crossbow = WEAPON.crossbow.mag; } } },
   },
   {
     id: 'q2', title: 'За ворота',
@@ -23,7 +24,7 @@ export const QUESTS = [
       { text: 'Поговори с разведчицей Ольхой', talk: 'Ольха',
         say: ['С башни всё видно, правда? Даже то, чего видеть не хочется.', 'Вот, трос подлиннее. Снаружи цепляться далеко.'] },
     ],
-    reward: { text: 'Длинный трос: +80 к дальности', apply: (p) => { p.hookRange += 80; } },
+    reward: { text: 'Длинный трос: +80 к дальности', apply: (p) => { p.ropeBonus += 80; recompute(p); } },
   },
   {
     id: 'q3', title: 'Первый Колосс',
@@ -31,9 +32,9 @@ export const QUESTS = [
       { text: 'Срази Колосса: подрежь ноги или бей в ядро на загривке', count: 'kills', n: 1 },
       { text: 'Собери 6 осколков ядра', count: 'shards', n: 6 },
       { text: 'Покажи осколки кузнецу Грому в ордене', talk: 'Кузнец Гром',
-        say: ['Ого. Тёплые ещё. Говорят, ядро помнит, кем был Колосс.', 'Неси ещё — сделаю тебе железо получше. А это сердце — от ордена.'] },
+        say: ['Ого. Тёплые ещё. Говорят, ядро помнит, кем был Колосс.', 'Неси ещё — сделаю тебе железо получше. А это — от ордена, чтоб дольше жил.'] },
     ],
-    reward: { text: 'Ещё одно сердце', apply: (p) => { p.maxHp += 1; p.hp = p.maxHp; } },
+    reward: { text: '+20 к здоровью и очко навыка', apply: (p) => { p.hpBonus += 20; p.pts++; recompute(p); p.hp = p.maxHp; } },
   },
   {
     id: 'q4', title: 'Тайны округи',
@@ -45,13 +46,6 @@ export const QUESTS = [
     ],
     reward: { text: '10 осколков', apply: (p, st) => { st.shards += 10; } },
   },
-];
-
-export const UPGRADES = [
-  { id: 'tank', title: 'Баллон побольше', text: '+25 пара', cost: 6, max: 3, apply: (p) => { p.steamMax += 25; p.steam = p.steamMax; } },
-  { id: 'rope', title: 'Длинный трос', text: '+60 к дальности крюка', cost: 8, max: 3, apply: (p) => { p.hookRange += 60; } },
-  { id: 'blade', title: 'Закалённые клинки', text: '+1 урон', cost: 10, max: 2, apply: (p) => { p.dmgBonus += 1; } },
-  { id: 'heart', title: 'Сердце', text: '+1 сердце', cost: 12, max: 2, apply: (p) => { p.maxHp += 1; p.hp = p.maxHp; } },
 ];
 
 const KEY = 'hook-and-blade.save.v3';
@@ -109,12 +103,8 @@ export function createQuests(save) {
     },
     add(key, n = 1) { st.stats[key] = (st.stats[key] || 0) + n; },
     flag(key) { if (!st.flags[key]) { st.flags[key] = true; return true; } return false; },
-    buy(u, p) {
-      const lvl = st.ups[u.id] || 0;
-      if (lvl >= u.max || st.stats.shards < u.cost) return false;
-      st.stats.shards -= u.cost; st.ups[u.id] = lvl + 1; u.apply(p);
-      return true;
-    },
+    // покупка за осколки ядра
+    spend(n) { if (st.stats.shards < n) return false; st.stats.shards -= n; return true; },
     serialize() { return { qi: st.qi, si: st.si, stats: st.stats, flags: st.flags, ups: st.ups, base: st.base }; },
   };
 }

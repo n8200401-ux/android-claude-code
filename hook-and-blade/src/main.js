@@ -6,7 +6,9 @@ import { createWorld, floorAt, climbTarget, RING } from './world.js';
 import * as D from './draw.js';
 import * as R25 from './r25.js';
 import { pr, billboard } from './r25.js';
-import { createPlayer, updatePlayer, startClimb, hurtPlayer, respawn } from './player.js';
+import { createPlayer, updatePlayer, hurtPlayer, respawn, startReload, startPump } from './player.js';
+import { WEAPON, RANGED_CORE, XP, addXp, weaponDamage, gearSave } from './gear.js';
+import { createTavern, MENU } from './interior.js';
 import { createColossi, updateColossi, hurtColossus, corePos, bodyR, snapshot, applySnapshot, smoothColossi } from './colossus.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
@@ -22,6 +24,8 @@ const world = createWorld(3);
 const player = createPlayer(world, save && save.player);
 if (save && save.pos) { player.x = save.pos.x; player.y = save.pos.y; }
 const quests = createQuests(save && save.quests);
+// первое задание дарит арбалет — и тем, кто прошёл его до появления оружия
+if (quests.st.qi >= 1 && player.weapons.crossbow === undefined) { player.weapons.crossbow = 0; player.ammo.crossbow = WEAPON.crossbow.mag; }
 if (save && save.chests) for (const c of world.chests) if (save.chests.includes(c.id)) c.opened = true;
 const colossi = createColossi(world);
 for (const c of colossi) c.anchor = { x: c.x, y: c.y, h: 100, kind: 'colossus', c };
@@ -35,7 +39,10 @@ const ui = createUI(world, settings, {
   pause(on) { paused = on; if (!on) last = performance.now(); },
   settings() { q = qualityParams(settings); audio.setVolume(settings.volume); resize(); if (ready) render(); },
   reset() { clearSave(); saveOff = true; location.reload(); },
-  bought(u) { audio.chest(); ui.toast(`${u.title}: ${u.text}`); doSave(); },
+  bought(text) { audio.chest(); ui.toast(text); doSave(); },
+  skill(k) { audio.pickup(); ui.toast(`${k.name}: ${k.text}`, 1.6); doSave(); },
+  weapon(w) { fx.event('weapon', w); doSave(); },
+  openHero() { ui.openHero(player); },
   net(cmd, arg) { if (cmd === 'host') net.host(); else if (cmd === 'join') net.join(arg); else { net.leave(); friend = null; ui.netState('idle'); } },
 });
 ui.loadExplored(save && save.explored);
@@ -46,7 +53,7 @@ const input = createInput({
   zone: document.getElementById('stickZone'),
   stick: document.getElementById('stick'),
   knob: document.getElementById('knob'),
-  buttons: { attack: document.getElementById('bAttack'), hook: document.getElementById('bHook'), steam: document.getElementById('bSteam'), action: document.getElementById('bAction') },
+  buttons: { attack: document.getElementById('bAttack'), hook: document.getElementById('bHook'), steam: document.getElementById('bSteam'), action: document.getElementById('bAction'), climb: document.getElementById('bClimb'), swap: document.getElementById('bSwap') },
   onFirst() { audio.unlock(); if (!hint.classList.contains('hide')) { hint.classList.add('hide'); markSeen('hint3'); } },
 });
 if (seen('hint3')) hint.classList.add('hide');
@@ -80,14 +87,30 @@ const fx = {
   puff(x, y, n, z) { if (!q.fx) return; for (let i = 0; i < n; i++) addPart({ x: x + rnd(-4, 4), y: y + rnd(-3, 3), z: z + rnd(0, 6), vx: rnd(-40, 40), vy: rnd(-25, 25), vz: rnd(10, 50), life: rnd(0.35, 0.7), r: rnd(3, 6), grow: 14, c: '#f4f1fa', g: -20 }); },
   splash(x, y) { audio.splash(); if (q.fx) for (let i = 0; i < 12; i++) addPart({ x, y, z: 2, vx: rnd(-70, 70), vy: rnd(-40, 40), vz: rnd(80, 200), life: rnd(0.4, 0.7), r: rnd(1.5, 3), c: C.waterLight, g: 600 }); },
   attack(p, a) { doAttack(p, a, true); },
+  shoot(p, w) { shoot(p, w, true); },
   event(name, a) {
-    if (name === 'noSteam') ui.flashSteam();
-    if (name === 'hurt') { audio.hurt(); hurtFlash = 0.5; cam.shake = Math.max(cam.shake, 6); if (navigator.vibrate) try { navigator.vibrate(60); } catch (_) {} }
+    if (name === 'noSteam') {
+      ui.flashSteam();
+      if (time - tipT > 4) { tipT = time; ui.toast(player.spares > 0 ? 'Баллон пуст — смени его кнопкой «Рука»' : 'Баллонов нет — накачай на базе: двор ордена, застава, лесной пост', 2.8); }
+    }
+    if (name === 'noSpares' && time - tipT > 2) { tipT = time; ui.toast('Запасных нет — накачай баллоны на базе', 2.4); }
+    if (name === 'reload') ui.toast('Меняю баллон…', 1.1);
+    if (name === 'pumped') ui.toast(`Баллоны накачаны: пар полон, запасных ${player.spares}`, 2.2);
+    if (name === 'noClimb' && time - tipT > 3) { tipT = time; ui.toast('Не за что зацепиться — подойди вплотную к стене, дому или дереву', 2.2); }
+    if (name === 'weapon') ui.toast(a.name + (a.type === 'ranged' ? ` · заряды ${player.ammo[a.id] ?? a.mag}/${a.mag}` : ''), 1.4);
+    if (name === 'hurt') { addNum(player.x, player.y, player.z + 44, a, '#ff6a5a', 'me'); audio.hurt(); hurtFlash = 0.5; cam.shake = Math.max(cam.shake, 6); if (navigator.vibrate) try { navigator.vibrate(60); } catch (_) {} }
     if (name === 'dead') { ui.showDeath(true, nearestSafe().name); }
-    if (name === 'heal') ui.toast('♥ Сердце восстановилось', 1.4);
     if (name === 'climbed' && a && a.h >= 40) checkRoof();
   },
 };
+let tipT = -99;
+// ---------- цифры урона ----------
+const nums = [];
+function addNum(x, y, z, v, c, key) {
+  const old = key && nums.find((n) => n.key === key && n.t < 0.15);
+  if (old) { old.v += v; old.t = 0; return; }
+  nums.push({ x: x + rnd(-8, 8), y, z, v, c, key, t: 0 });
+}
 function sparks(x, y, z, color, n = 8) { if (!q.fx) return; for (let i = 0; i < n; i++) { const a = rnd(0, 6.28), s = rnd(120, 260); addPart({ x, y, z, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.6, vz: 0, life: rnd(0.15, 0.3), r: 1.6, c: color, spark: true }); } }
 
 // ---------- удар: попадания ----------
@@ -101,6 +124,7 @@ function inArc(p, a, tx, ty, r) {
 }
 function doAttack(p, a) {
   let hit = false;
+  const w = a.w || WEAPON.blades, base = weaponDamage(p, a.dmg, w);
   for (const d of world.dummies) if (p.z < 40 && inArc(p, a, d.x, d.y, a.r + 10)) {
     d.wob = 1; d.hits++; quests.add('dummyHits'); hit = true;
     if (q.fx) for (let i = 0; i < 8; i++) addPart({ x: d.x, y: d.y, z: 30, vx: rnd(-90, 90), vy: rnd(-60, 60), vz: rnd(40, 160), life: rnd(0.5, 0.9), r: rnd(1.5, 2.5), c: C.hay, g: 500, straw: true });
@@ -114,10 +138,11 @@ function doAttack(p, a) {
     if (Math.abs(p.z - cz) < 70 && cdist < 56 + c.H * 0.1) part = 'core';
     else if (p.z < 70 && inArc(p, a, c.x, c.y, a.r + bodyR(c))) part = 'leg';
     if (!part) continue;
-    const dmg = part === 'core' ? a.dmg + (speed > 380 ? 1 : 0) : a.dmg;
+    const fast = part === 'core' && speed > 380;
+    const dmg = Math.round(part === 'core' ? base * w.core * (fast ? 1.5 : 1) : base * w.leg);
     hit = true; c.hitT = 0.15;
-    if (part === 'core') { audio.core(); sparks(cp.x, cp.y, cz, C.core, 14); ui.toast(dmg > a.dmg ? 'Удар на скорости по ядру!' : 'Попал в ядро!', 1.2); }
-    else { audio.hit(); sparks(c.x, c.y, 30, '#e6e2f0', 8); }
+    if (part === 'core') { audio.core(); sparks(cp.x, cp.y, cz, C.core, 14); addNum(cp.x, cp.y, cz + 20, dmg, C.core, 'c' + c.id); if (fast) ui.toast('Удар на скорости по ядру!', 1.2); }
+    else { audio.hit(); sparks(c.x, c.y, 30, '#e6e2f0', 8); addNum(c.x, c.y, 60, dmg, '#fff3c4', 'l' + c.id); }
     if (net.role === 'guest') net.send({ t: 'hitc', id: c.id, part, dmg });
     else if (hurtColossus(c, part, dmg)) killColossus(c, true);
     else if (c.state === 'stagger' && c.st < 0.05) ui.toast('Колосс рухнул на колено — бей в ядро!', 2);
@@ -135,7 +160,7 @@ function killColossus(c, mine) {
   const n = c.big ? 6 : 4;
   for (let i = 0; i < n; i++) pickups.push({ x: c.x + rnd(-30, 30), y: c.y + rnd(-20, 20), z: c.H * 0.6, vx: rnd(-90, 90), vy: rnd(-60, 60), vz: rnd(100, 220), t: 0 });
   if (q.fx) for (let i = 0; i < 26; i++) addPart({ x: c.x + rnd(-30, 30), y: c.y + rnd(-10, 10), z: rnd(10, c.H), vx: rnd(-120, 120), vy: rnd(-60, 60), vz: rnd(0, 200), life: rnd(0.8, 1.5), r: rnd(3, 7), c: pickOne([C.colossus, C.colossusDark, C.colossusLight]), g: 700, rock: true });
-  if (Math.hypot(c.x - player.x, c.y - player.y) < 1000) { quests.add('kills'); ui.toast(mine ? 'Колосс повержен!' : 'Вы вместе свалили Колосса!', 2.6); }
+  if (Math.hypot(c.x - player.x, c.y - player.y) < 1000) { quests.add('kills'); ui.toast(mine ? 'Колосс повержен!' : 'Вы вместе свалили Колосса!', 2.6); gainXp(c.big ? XP.big : XP.small); }
   if (net.role === 'host') net.send({ t: 'ev', e: [{ type: 'kill', id: c.id }] });
 }
 
@@ -147,10 +172,10 @@ function colossusEvent(e) {
     if (d < 900) { audio.stomp(); cam.shake = Math.max(cam.shake, Math.max(2, 14 - d / 60)); }
     if (q.fx && d < 900) for (let i = 0; i < 18; i++) { const a = (i / 18) * 6.28; addPart({ x: e.x + Math.cos(a) * e.r * 0.6, y: e.y + Math.sin(a) * e.r * 0.33, z: 2, vx: Math.cos(a) * 160, vy: Math.sin(a) * 90, vz: rnd(20, 60), life: 0.6, r: rnd(4, 8), grow: 14, c: '#d8cbb0', g: 0 }); }
     const k = (player.x - e.x) / e.r, m = (player.y - e.y) / (e.r * 0.75);
-    if (k * k + m * m < 1 && player.z < 40) hurtPlayer(player, 1, e.x, e.y, fx);
+    if (!inside && k * k + m * m < 1 && player.z < 40) hurtPlayer(player, e.dmg || 25, e.x, e.y, fx);
   } else if (e.type === 'swipe') {
     let da = Math.atan2(player.y - e.y, player.x - e.x) - e.a; da = Math.atan2(Math.sin(da), Math.cos(da));
-    if (d < e.r && Math.abs(da) < 1.3 && player.z < e.h) hurtPlayer(player, 1, e.x, e.y, fx);
+    if (!inside && d < e.r && Math.abs(da) < 1.3 && player.z < e.h) hurtPlayer(player, e.dmg || 20, e.x, e.y, fx);
     if (d < 700) audio.slash();
   } else if (e.type === 'roar') {
     if (d < 800) { audio.roar(); if (!roarSeen) { roarSeen = true; ui.toast('Колосс тебя заметил! Беги, лезь повыше — или руби ноги.', 3.2); } }
@@ -184,20 +209,28 @@ function updateNPC(n, dt) {
 }
 function face(n, dx, dy) { if (Math.abs(dx) > Math.abs(dy)) { n.dir = 'side'; n.flip = dx < 0; } else { n.dir = dy < 0 ? 'up' : 'down'; n.flip = false; } }
 
-// ---------- контекстное «Действие» ----------
+// ---------- кнопка «Использовать»: что можно сделать рядом ----------
+const tavern = createTavern();
+let inside = false, soupDay = (save && save.soupDay) ?? -1;
 function findAction() {
-  if (player.mode !== 'ground') return null;
-  for (const n of world.npcs) if (Math.abs(player.z - n.z) < 20 && Math.hypot(n.x - player.x, n.y - player.y) < 60) return { kind: 'talk', n, label: 'Говорить' };
-  for (const c of world.chests) if (!c.opened && Math.abs(player.z - c.z) < 26 && Math.hypot(c.x - player.x, c.y - player.y) < 36) return { kind: 'chest', c, label: 'Открыть' };
-  for (const b of world.berries) if (b.ready && player.z < 10 && Math.hypot(b.x - player.x, b.y - player.y) < 32) return { kind: 'berry', b, label: 'Съесть' };
-  if (player.swim) return null;
-  const t = climbTarget(world, player, player.face.x, player.face.y);
-  if (t) return { kind: 'climb', t, label: 'Залезть' };
+  const p = player;
+  if (inside) return tavern.action();
+  if (p.mode === 'dead' || p.mode === 'zip' || p.pumpT > 0) return null;
+  if (p.mode === 'ground') {
+    for (const n of world.npcs) if (Math.abs(p.z - n.z) < 20 && Math.hypot(n.x - p.x, n.y - p.y) < 60) return { kind: 'talk', n, label: 'Говорить' };
+    for (const c of world.chests) if (!c.opened && Math.abs(p.z - c.z) < 26 && Math.hypot(c.x - p.x, c.y - p.y) < 36) return { kind: 'chest', c, label: 'Открыть' };
+    for (const b of world.berries) if (b.ready && p.z < 10 && Math.hypot(b.x - p.x, b.y - p.y) < 32) return { kind: 'berry', b, label: 'Съесть' };
+    const d = world.tavern.door;
+    if (p.z < 4 && Math.hypot(d.x - p.x, d.y - p.y) < 34) return { kind: 'enter', label: 'Войти' };
+    for (const pm of world.pumps) if (p.z < 4 && Math.hypot(pm.x - p.x, pm.y + 8 - p.y) < 44) return { kind: 'pump', pm, label: 'Накачать' };
+  }
+  if (p.reloadT <= 0 && p.spares > 0 && p.steam < p.steamMax * 0.6 && p.mode !== 'climb') return { kind: 'reload', label: 'Сменить' };
   return null;
 }
 function doAction(a) {
   if (a.kind === 'talk') {
     const n = a.n;
+    if (inside) { audio.talk(); tavern.say(n, n.lines[(n.li = (n.li || 0) + 1) % n.lines.length]); return; }
     n.ambient = false; audio.talk();
     const res = quests.talk(n.name, player);
     if (res) {
@@ -210,13 +243,150 @@ function doAction(a) {
     a.c.opened = true; const n = 3 + Math.floor(Math.random() * 3);
     quests.add('chests'); quests.add('shards', n); audio.chest();
     sparks(a.c.x, a.c.y, a.c.z + 10, C.lantern, 14);
-    ui.toast(`Тайник! +${n} осколков`, 2.2); doSave();
+    ui.toast(`Тайник! +${n} осколков`, 2.2); gainXp(XP.chest); doSave();
   } else if (a.kind === 'berry') {
     a.b.ready = false; a.b.t = 90; audio.eat();
-    if (player.hp < player.maxHp) { player.hp++; ui.toast('Ягоды. Кисло, но полезно: +♥', 1.8); } else ui.toast('Ягоды. Вкусно и бесполезно.', 1.6);
-  } else if (a.kind === 'climb') startClimb(player, a.t, fx);
+    if (player.hp < player.maxHp) { const h = Math.min(15, player.maxHp - player.hp); player.hp += h; addNum(player.x, player.y, player.z + 44, '+' + Math.round(h), '#8fe07a'); ui.toast('Ягоды. Кисло, но полезно', 1.8); } else ui.toast('Ягоды. Вкусно и бесполезно.', 1.6);
+  } else if (a.kind === 'reload') startReload(player, fx);
+  else if (a.kind === 'pump') {
+    if (player.steam >= player.steamMax && player.spares >= player.maxSpares) { ui.toast('Баллоны и так полные', 1.4); return; }
+    if (startPump(player)) { a.pm.active = true; audio.steam(); ui.toast('Качаю баллоны…', 1.6); }
+  } else if (a.kind === 'enter') {
+    inside = true; tavern.enter(); player.vx = player.vy = 0; player.atk = null; audio.chest();
+    ui.toast('Трактир «Тёплый котёл»', 1.8);
+  } else if (a.kind === 'exit') {
+    inside = false; const d = world.tavern.door; player.x = d.x; player.y = d.y + 6; player.face.x = 0; player.face.y = 1; audio.step();
+  } else if (a.kind === 'order') {
+    audio.talk(); tavern.say(a.n, a.n.lines[Math.floor(Math.random() * a.n.lines.length)], 3);
+    ui.openTavern(MENU, player, quests, eat);
+  }
+}
+function eat(f) {
+  const day = Math.floor(clockT / CFG.day);
+  if (f.daily && soupDay === day) { ui.toast('Похлёбку в долг — только раз в сутки', 1.8); return false; }
+  if (player.hp >= player.maxHp || !quests.spend(f.cost)) return false;
+  if (f.daily) soupDay = day;
+  const h = Math.min(f.heal, player.maxHp - player.hp);
+  player.hp += h; audio.eat(); ui.toast(`${f.name}: +${Math.round(h)} здоровья`, 1.8); doSave();
+  return true;
+}
+
+// ---------- снаряды: каждая дробина, болт, пуля, нож и склянка — отдельная сущность ----------
+const shots = [];
+function aimAt(p, range) {
+  // мягкое автонаведение: ближайший Колосс впереди; целимся в ядро
+  let best = null, bs = Infinity;
+  for (const c of colossi) {
+    if (!c.alive || c.state === 'dying') continue;
+    const cp = corePos(c), dx = cp.x - p.x, dy = cp.y - p.y, d = Math.hypot(dx, dy);
+    if (d > range || d < 1) continue;
+    const dot = (dx * p.face.x + dy * p.face.y) / d;
+    if (dot < 0.82) continue;
+    const sc = d * (2 - dot);
+    if (sc < bs) { bs = sc; best = { c, cp, d }; }
+  }
+  return best;
+}
+function shoot(p, w, mine, seed) {
+  const sh = w.shot, z0 = p.z + 18;
+  const range = sh.speed * sh.life;
+  const tg = mine ? aimAt(p, range) : null;
+  let ax = p.face.x, ay = p.face.y, slope = 0;
+  if (tg) { const dx = tg.cp.x - p.x, dy = tg.cp.y - p.y; ax = dx / tg.d; ay = dy / tg.d; slope = (tg.cp.z - z0) / tg.d; }
+  const base = Math.atan2(ay, ax), list = seed || [];
+  if (!seed) for (let i = 0; i < sh.n; i++) {
+    const a = base + (sh.n > 1 && !sh.speedVar ? (i / (sh.n - 1) - 0.5) * sh.spread : (Math.random() - 0.5) * sh.spread);
+    const v = sh.speed * (1 + (sh.speedVar ? (Math.random() - 0.5) * sh.speedVar : 0));
+    const vz = sh.vz ? sh.vz : (slope + (sh.speedVar ? (Math.random() - 0.5) * sh.spread * 0.5 : 0)) * v;
+    list.push([Math.cos(a) * v, Math.sin(a) * v, vz]);
+  }
+  for (const [vx, vy, vz] of list) shots.push({ x: p.x + p.face.x * 10, y: p.y + p.face.y * 10, z: z0, vx, vy, vz, w, sh, t: 0, mine, hits: new Set(), pierce: sh.pierce || 0, px: p.x, py: p.y, pz: z0 });
+  if (mine && net.connected) net.send({ t: 'sh', w: w.id, x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), fx: p.face.x, fy: p.face.y, v: list.map((q2) => q2.map(Math.round)) });
+  // вспышка и звук
+  const mx = p.x + p.face.x * 16, my = p.y + p.face.y * 16;
+  if (w.id === 'shotgun' || w.id === 'musket') { audio.gun(w.id === 'shotgun'); cam.shake = Math.max(cam.shake, w.id === 'shotgun' ? 5 : 3); if (q.fx) for (let i = 0; i < 8; i++) addPart({ x: mx, y: my, z: z0, vx: p.face.x * rnd(20, 90) + rnd(-20, 20), vy: p.face.y * rnd(20, 90) + rnd(-20, 20), vz: rnd(10, 40), life: rnd(0.4, 0.9), r: rnd(3, 6), grow: 16, c: '#d9d4e2', g: -10, smoke: true }); sparks(mx, my, z0, '#ffe08a', 6); }
+  else if (w.id === 'bombs') audio.miss(); else audio.fire();
+}
+function shotHit(s, c, part, dmg) {
+  const cp = corePos(c);
+  if (part === 'core') { sparks(cp.x, cp.y, cp.z, C.core, 4); addNum(cp.x, cp.y, cp.z + 20, dmg, C.core, 'c' + c.id); audio.core(); }
+  else { sparks(s.x, s.y, s.z, '#e6e2f0', 3); addNum(c.x, c.y, 60, dmg, '#fff3c4', 'l' + c.id); audio.hit(); }
+  c.hitT = 0.15;
+  if (net.role === 'guest') net.send({ t: 'hitc', id: c.id, part, dmg });
+  else if (hurtColossus(c, part, dmg)) killColossus(c, true);
+  else if (c.state === 'stagger' && c.st < 0.05) ui.toast('Колосс рухнул на колено — бей в ядро!', 2);
+}
+function explode(s) {
+  const r = s.sh.aoe;
+  audio.stomp(); cam.shake = Math.max(cam.shake, 7);
+  if (q.fx) { for (let i = 0; i < 20; i++) { const a = rnd(0, 6.28), v = rnd(60, 220); addPart({ x: s.x, y: s.y, z: s.z + 4, vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.6, vz: rnd(40, 200), life: rnd(0.3, 0.7), r: rnd(2, 4), c: pickOne([C.fire, C.fireHot, '#ff7a3a']), g: 300 }); }
+    for (let i = 0; i < 10; i++) addPart({ x: s.x + rnd(-20, 20), y: s.y + rnd(-14, 14), z: s.z + rnd(0, 20), vx: rnd(-30, 30), vy: rnd(-20, 20), vz: rnd(20, 60), life: rnd(0.8, 1.4), r: rnd(6, 10), grow: 20, c: '#a9a2b9', g: -10, smoke: true }); }
+  if (!s.mine) return;
+  const dmg = Math.round(weaponDamage(player, s.sh.dmg, s.w));
+  for (const c of colossi) {
+    if (!c.alive || c.state === 'dying') continue;
+    const cp = corePos(c);
+    if (Math.hypot(cp.x - s.x, cp.y - s.y, cp.z - s.z) < r + 20) shotHit(s, c, 'core', Math.round(dmg * RANGED_CORE));
+    else if (Math.hypot(c.x - s.x, c.y - s.y) < r + bodyR(c) && s.z < c.H * 0.6) shotHit(s, c, 'leg', dmg);
+  }
+  for (const d of world.dummies) if (Math.hypot(d.x - s.x, d.y - s.y) < r) { d.wob = 1; d.hits++; quests.add('dummyHits'); }
+}
+function updateShots(dt) {
+  for (let i = shots.length - 1; i >= 0; i--) {
+    const s = shots[i], sh = s.sh;
+    s.t += dt; s.px = s.x; s.py = s.y; s.pz = s.z;
+    // быстрые снаряды двигаем мелкими шагами, чтобы не пролетали сквозь цель
+    const n = Math.max(1, Math.ceil(Math.hypot(s.vx, s.vy, s.vz) * dt / 8)), h = dt / n;
+    let dead = false;
+    for (let k = 0; k < n && !dead; k++) {
+    s.x += s.vx * h; s.y += s.vy * h; s.z += s.vz * h;
+    if (sh.grav) s.vz -= sh.grav * h;
+    dead = s.t > sh.life;
+    // стены, дома, стволы
+    if (!dead) for (const o of world.solidsG.query(s.x, s.y, s.x, s.y)) {
+      if (o.noCollide || o.h < s.z || (o.z0 && s.z < o.z0)) continue;
+      const inside2 = o.t === 'circle' ? (s.x - o.x) ** 2 + (s.y - o.y) ** 2 < o.r * o.r : s.x >= o.x && s.x <= o.x + o.w && s.y >= o.y && s.y <= o.y + o.d;
+      if (inside2) { dead = true; break; }
+    }
+    if (s.z <= 0) { s.z = 0; dead = true; }
+    if (!dead && s.mine) {
+      for (const c of colossi) {
+        if (!c.alive || c.state === 'dying' || s.hits.has(c)) continue;
+        const cp = corePos(c);
+        const coreR = 22 + c.H * 0.05;
+        if (Math.hypot(cp.x - s.x, cp.y - s.y, cp.z - s.z) < coreR) {
+          if (sh.aoe) { dead = true; break; }
+          s.hits.add(c); shotHit(s, c, 'core', Math.max(1, Math.round(weaponDamage(player, sh.dmg, s.w) * RANGED_CORE)));
+          if (s.pierce-- <= 0) { dead = true; break; }
+        } else if (Math.hypot(c.x - s.x, c.y - s.y) < bodyR(c) && s.z < c.H * 0.8) {
+          if (sh.aoe) { dead = true; break; }
+          s.hits.add(c); shotHit(s, c, 'leg', Math.max(1, Math.round(weaponDamage(player, sh.dmg, s.w))));
+          if (s.pierce-- <= 0) { dead = true; break; }
+        }
+      }
+      if (!dead) for (const d of world.dummies) if (!s.hits.has(d) && Math.hypot(d.x - s.x, d.y - s.y) < 12 && s.z < 52) { if (sh.aoe) { dead = true; break; } s.hits.add(d); d.wob = 1; d.hits++; quests.add('dummyHits'); sparks(d.x, d.y, 30, '#fff8d0', 2); if (s.pierce-- <= 0) { dead = true; break; } }
+    }
+    }
+    if (dead) {
+      if (sh.aoe) explode(s);
+      else if (q.fx && s.z <= 1) addPart({ x: s.x, y: s.y, z: 1, vx: 0, vy: 0, vz: 20, life: 0.3, r: 2, grow: 8, c: '#d8cbb0', g: 0 });
+      shots.splice(i, 1);
+    }
+  }
+  for (let i = nums.length - 1; i >= 0; i--) if ((nums[i].t += dt) > 1.1) nums.splice(i, 1);
+}
+
+function nextOwned() {
+  const own = Object.keys(WEAPON).filter((id) => player.weapons[id] !== undefined);
+  return own[(own.indexOf(player.weapon) + 1) % own.length];
+}
+function gainXp(n) {
+  addNum(player.x, player.y, player.z + 60, n, '#ffe08a', 'xp');
+  const ups = addXp(player, n);
+  if (ups) { audio.quest(); setTimeout(() => ui.toast(`Новый уровень: ${player.lvl}! Очко навыка — кнопка «Герой» вверху`, 3.2), 900); doSave(); }
 }
 function celebrate(reward) {
+  gainXp(XP.quest);
   audio.quest(); ui.toast(`Задание выполнено! ${reward}`, 3.4);
   if (q.fx) for (let i = 0; i < 24; i++) { const a = rnd(0, 6.28); addPart({ x: player.x, y: player.y, z: player.z + 20, vx: Math.cos(a) * 160, vy: Math.sin(a) * 90, vz: rnd(80, 260), life: 1, r: 2.5, c: pickOne(['#ffe08a', C.core, '#f4f1fa']), g: 500 }); }
 }
@@ -235,7 +405,7 @@ function scan() {
   if (!world.inRing(p.x, p.y) && quests.flag('outside')) ui.toast('За стеной. Здесь бродят Колоссы. Не шуми.', 3);
   if (Math.hypot(p.x - world.camp.x, p.y - world.camp.y) < 260) quests.flag('camp');
   if (night() && Math.hypot(p.x - circleSite.x, p.y - circleSite.y) < 180 && quests.flag('circleNight')) { audio.whisper(); ui.toast('Камни шепчут. Ты не разбираешь слов. Пока.', 3.4); }
-  for (const s of world.sites) if (Math.hypot(p.x - s.x, p.y - s.y) < s.r + 40 && quests.flag('site:' + s.name)) ui.toast(s.name, 2);
+  for (const s of world.sites) if (Math.hypot(p.x - s.x, p.y - s.y) < s.r + 40 && quests.flag('site:' + s.name)) { ui.toast(s.name, 2); gainXp(XP.site); }
   for (const f of world.forests) if (((p.x - f.x) / f.rx) ** 2 + ((p.y - f.y) / f.ry) ** 2 < 0.7 && quests.flag('site:' + f.name)) ui.toast(f.name + ' — деревья выше колоссов', 2.6);
   // разведка: чем выше стоишь, тем больше видно
   let r = 360 + Math.max(0, p.z) * 3.2;
@@ -289,13 +459,16 @@ const net = createNet({
   onMessage(m) {
     if (m.t === 'p') {
       if (!friend) friend = { x: m.x, y: m.y, z: m.z, face: { x: 0, y: 1 }, inv: 0 };
-      Object.assign(friend, { dir: m.dir, flip: m.flip, mode: m.mode, walkT: m.walkT, atkAnim: m.atk, swim: m.swim, hook: m.hook, hp: m.hp, tx: m.x, ty: m.y, tz: m.z, seen: 0 });
+      if (!!m.in !== !!friend.in) { friend.x = m.x; friend.y = m.y; friend.z = m.z; }
+      Object.assign(friend, { dir: m.dir, flip: m.flip, mode: m.mode, walkT: m.walkT, atkAnim: m.atk, swim: m.swim, hook: m.hook, hp: m.hp, tx: m.x, ty: m.y, tz: m.z, seen: 0, in: !!m.in, weapon: m.wp });
       friend.face.x = m.fx; friend.face.y = m.fy;
     } else if (m.t === 'w' && net.role === 'guest') { clockT = m.clock; applySnapshot(colossi, m.col, world); }
     else if (m.t === 'ev') for (const e of m.e) colossusEvent(e);
     else if (m.t === 'hitc' && net.role === 'host') {
       const c = colossi.find((q2) => q2.id === m.id);
       if (c && hurtColossus(c, m.part, m.dmg)) killColossus(c, false);
+    } else if (m.t === 'sh' && WEAPON[m.w]) {
+      if (!friend || !friend.in) shoot({ x: m.x, y: m.y, z: m.z, face: { x: m.fx, y: m.fy } }, WEAPON[m.w], false, m.v);
     } else if (m.t === 'hello') ui.toast(`${m.name} с тобой в одном мире`, 2.4);
   },
 });
@@ -304,8 +477,8 @@ function sendNet(dt) {
   netT += dt; worldT += dt;
   if (netT > 1 / 15) {
     netT = 0;
-    const p = player, h = p.hook;
-    net.send({ t: 'p', x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), dir: p.dir, flip: p.flip, mode: p.mode, walkT: +p.walkT.toFixed(2), fx: +p.face.x.toFixed(2), fy: +p.face.y.toFixed(2), atk: p.atkAnim, swim: p.swim, hook: h ? { x: Math.round(h.a.x), y: Math.round(h.a.y), h: Math.round(h.a.h), k: Math.min(1, h.t / h.shoot) } : null, hp: p.hp });
+    const p = inside ? { ...player, ...tavern.me, z: 0, mode: 'ground', atkAnim: null, hook: null, swim: false } : player, h = p.hook;
+    net.send({ t: 'p', x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), dir: p.dir, flip: p.flip, mode: p.mode, walkT: +p.walkT.toFixed(2), fx: +p.face.x.toFixed(2), fy: +p.face.y.toFixed(2), atk: p.atkAnim, swim: p.swim, hook: h ? { x: Math.round(h.a.x), y: Math.round(h.a.y), h: Math.round(h.a.h), k: Math.min(1, h.t / h.shoot) } : null, hp: Math.round(p.hp), in: inside ? 1 : 0, wp: p.weapon });
   }
   if (net.role === 'host' && worldT > 0.1) { worldT = 0; net.send({ t: 'w', clock: clockT, col: snapshot(colossi) }); }
 }
@@ -325,11 +498,18 @@ function update(dt) {
   // действие
   const act = findAction();
   if (input.take('action') && act) doAction(act);
+  if (input.take('reload')) startReload(player, fx);
 
   // зацепки на Колоссах двигаются вместе с ними
   const dyn = [];
   for (const c of colossi) if (c.alive && c.state !== 'dying') { const cp = corePos(c); c.anchor.x = cp.x; c.anchor.y = cp.y; c.anchor.h = cp.z + 8; dyn.push(c.anchor); }
-  updatePlayer(player, input, world, dt, fx, dyn);
+  if (inside) {
+    for (const k of ['hook', 'steam', 'attack', 'climb']) input.take(k);
+    if (input.take('swap')) fx.event('weapon', WEAPON[(player.weapon = nextOwned())]);
+    tavern.update(dt, input, player.speedMul, (n) => fx.sound(n));
+  } else updatePlayer(player, input, world, dt, fx, dyn);
+  for (const pm of world.pumps) if (pm.active && player.pumpT <= 0) pm.active = false;
+  updateShots(dt);
   // нельзя пройти сквозь Колосса
   if (player.mode !== 'zip') for (const c of colossi) if (c.alive && player.z < c.H * 0.7) {
     const dx = player.x - c.x, dy = player.y - c.y, d = Math.hypot(dx, dy), m = bodyR(c);
@@ -340,8 +520,8 @@ function update(dt) {
   // Колоссы
   if (net.role === 'guest') smoothColossi(colossi, dt);
   else {
-    const players = [{ x: player.x, y: player.y, z: player.z, id: 'me', dead: player.mode === 'dead' }];
-    if (friend) players.push({ x: friend.x, y: friend.y, z: friend.z, id: 'f' });
+    const players = [{ x: player.x, y: player.y, z: player.z, id: 'me', dead: player.mode === 'dead' || inside }];
+    if (friend) players.push({ x: friend.x, y: friend.y, z: friend.z, id: 'f', dead: !!friend.in });
     const ev = updateColossi(colossi, players, world, dt, night());
     for (const e of ev) colossusEvent(e);
     if (ev.length && net.role === 'host') net.send({ t: 'ev', e: ev.filter((e) => e.type !== 'kill') });
@@ -365,7 +545,7 @@ function update(dt) {
     s.t += dt;
     if (s.z > 0 || s.vz > 0) { s.x += s.vx * dt; s.y += s.vy * dt; s.vz -= 700 * dt; s.z = Math.max(0, s.z + s.vz * dt); if (s.z === 0) { s.vx *= 0.5; s.vy *= 0.5; s.vz = 0; } }
     const dx = player.x - s.x, dy = player.y - s.y, d = Math.hypot(dx, dy);
-    if (s.t > 0.6 && d < 160 && player.mode !== 'dead') { s.x += (dx / d) * 380 * dt; s.y += (dy / d) * 380 * dt; s.z += (player.z - s.z) * Math.min(1, dt * 6); }
+    if (s.t > 0.6 && d < 160 && player.mode !== 'dead' && !inside) { s.x += (dx / d) * 380 * dt; s.y += (dy / d) * 380 * dt; s.z += (player.z - s.z) * Math.min(1, dt * 6); }
     if (s.t > 0.6 && d < 18) { pickups.splice(i, 1); quests.add('shards'); audio.pickup(); }
     else if (s.t > 90) pickups.splice(i, 1);
   }
@@ -381,7 +561,7 @@ function update(dt) {
   }
   if (hurtFlash > 0) hurtFlash -= dt;
 
-  if ((scanT += dt) > 0.25) { scanT = 0; scan(); }
+  if ((scanT += dt) > 0.25 && !inside) { scanT = 0; scan(); }
   sendNet(dt);
   if ((saveT += dt) > 8) { saveT = 0; doSave(); }
 
@@ -397,7 +577,8 @@ function update(dt) {
 
   audio.wind(player.mode === 'air' || player.mode === 'zip' ? Math.hypot(player.vx, player.vy) : 0);
   const a = findAction();
-  ui.hud({ p: player, shards: quests.st.stats.shards, quest: quests.current(), night: night(), clock: clockStr(), action: a && a.label, friend, target: questTarget(), colossi });
+  const canClimb = !inside && (player.mode === 'ground' || player.mode === 'air') && !player.swim && !!climbTarget(world, player, player.face.x, player.face.y, player.mode === 'air' ? 40 : 34);
+  ui.hud({ p: player, shards: quests.st.stats.shards, quest: quests.current(), night: night(), clock: clockStr(), action: a && a.label, canClimb, friend, target: questTarget(), colossi });
   ui.tick(dt);
 }
 
@@ -408,7 +589,7 @@ let visibleThings = [];
 function drawPlayerAt(p, look, alpha = 1) {
   ctx.save(); billboard(ctx, p.x, p.y);
   ctx.globalAlpha = alpha * (p.inv > 0 && Math.floor(time * 20) % 2 ? 0.45 : 1);
-  const L = { ...look, shadow: false, air: p.mode === 'air' || p.mode === 'zip', blink: (time % 4) < 0.12 };
+  const L = { ...look, shadow: false, air: p.mode === 'air' || p.mode === 'zip', blink: (time % 4) < 0.12, weapon: p.weapon || 'blades', shot: p.shotT > 0 ? p.shotT / 0.18 : 0, pump: p.pumpT > 0 };
   if (p.swim) {
     ctx.save(); ctx.beginPath(); ctx.rect(p.x - 30, p.y - 60, 60, 52); ctx.clip();
     D.drawHero(P, { ...p, y: p.y + 10 }, L, time);
@@ -440,7 +621,53 @@ function drawReticle(a) {
 
 const lightC = document.createElement('canvas'), lg = lightC.getContext('2d');
 let forestK = 0;
+// внутри трактира: своя комната, камера по герою
+const icam = { x: 300, y: 220 };
+function renderInside() {
+  // комната видна целиком, если влезает; иначе камера идёт за героем
+  const s = q.scale * dynScale, z = Math.max(Math.min(cw / (tavern.W + 30), ch / (tavern.D + 150)), baseZoom * 0.8), me = tavern.me;
+  const vw = cw / z, vh = ch / z;
+  const tx = vw >= tavern.W ? tavern.W / 2 : Math.max(vw / 2, Math.min(tavern.W - vw / 2, me.x));
+  const ty = vh >= tavern.D + 140 ? tavern.D / 2 - 30 : Math.max(vh / 2 - 60, Math.min(tavern.D + 30 - vh / 2, me.y - 30));
+  icam.x += (tx - icam.x) * 0.15; icam.y += (ty - icam.y) * 0.15;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#1c1418'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(s * z, 0, 0, s * z, s * (cw / 2 - icam.x * z), s * (ch / 2 - icam.y * z));
+  P.lw = 1.7 / z;
+  R25.setView(icam.x, icam.y, 0);
+  const hero = { ...player, ...tavern.me, z: 0, mode: 'ground', atkAnim: null, swim: false, inv: 0 };
+  const fr = friend && friend.in ? { y: friend.y, draw: () => { drawPlayerAt(friend, FRIEND); const t2 = [friend.x, friend.y - 46]; D.nameTag(P, t2[0], t2[1], '♦ друг'); } } : null;
+  tavern.draw(P, time, () => drawPlayerAt(hero, HERO), fr);
+  drawNums();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  const W2 = canvas.width, H2 = canvas.height, g = ctx.createRadialGradient(W2 / 2, H2 / 2, Math.min(W2, H2) * 0.35, W2 / 2, H2 / 2, Math.max(W2, H2) * 0.75);
+  g.addColorStop(0, 'rgba(20,10,10,0)'); g.addColorStop(1, 'rgba(20,10,10,0.55)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W2, H2);
+}
+function drawNums() {
+  const ctx2 = P.ctx;
+  ctx2.textAlign = 'center'; ctx2.textBaseline = 'middle';
+  for (const n of nums) {
+    const k = n.t / 1.1, [x, y] = pr(n.x, n.y, n.z + k * 30);
+    const big = typeof n.v === 'number' && n.v >= 30;
+    ctx2.font = `900 ${big ? 15 : 12}px Inter, system-ui, sans-serif`;
+    ctx2.globalAlpha = Math.min(1, (1 - k) * 2.5);
+    const txt = typeof n.v === 'number' ? String(Math.round(n.v)) : n.v;
+    ctx2.lineWidth = 3; ctx2.strokeStyle = C.outline; ctx2.strokeText(txt, x, y); ctx2.fillStyle = n.c; ctx2.fillText(txt, x, y);
+  }
+  ctx2.globalAlpha = 1; ctx2.textAlign = 'left';
+}
+function drawShots() {
+  for (const s2 of shots) {
+    const [x, y] = pr(s2.x, s2.y, s2.z), k = s2.sh.kind;
+    if (k === 'pellet') { const [x0, y0] = pr(s2.x - s2.vx * 0.03, s2.y - s2.vy * 0.03, s2.z - s2.vz * 0.03); P.line(x0, y0, x, y, 'rgba(255,226,140,0.8)', 1.8); P.disc(x, y, 2, '#2a2236'); }
+    else if (k === 'bolt' || k === 'ball') { const a = Math.atan2(s2.vy, s2.vx), l = k === 'bolt' ? 14 : 4; const [x0, y0] = pr(s2.px, s2.py, s2.pz); if (k === 'ball') P.line(x0, y0, x, y, 'rgba(255,240,190,0.6)', 2); P.line(x - Math.cos(a) * l, y - Math.sin(a) * l, x, y, k === 'bolt' ? '#7d5636' : '#3c3f48', k === 'bolt' ? 2.2 : 4); }
+    else if (k === 'knife') { const a = s2.t * 30; P.line(x - Math.cos(a) * 5, y - Math.sin(a) * 5, x + Math.cos(a) * 5, y + Math.sin(a) * 5, C.steel, 2); }
+    else if (k === 'bomb') { const g = pr(s2.x, s2.y, Math.max(0, floorAt(world, s2.x, s2.y, s2.z))); P.ellipse(g[0], g[1], 5, 2, C.shadow); P.disc(x, y, 4.5, '#5a7a8a', 1); P.disc(x - 1.5, y - 1.5, 1.4, '#cfe3f0'); if (Math.floor(time * 12) % 2) P.disc(x, y - 6, 1.6, C.fireHot); }
+  }
+}
 function render() {
+  if (inside) { renderInside(); return; }
   const s = q.scale * dynScale;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = C.fogDark; ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -470,8 +697,9 @@ function render() {
   for (const c of colossi) if (c.alive && c.x > v.x0 - 300 && c.x < v.x1 + 300 && c.y > v.y0 - 120 && c.y < v.y1 + c.H * 1.3 + 120) list.push({ k: c.y, col: c });
   const hiMe = player.z > 26 || player.mode === 'zip';
   if (!hiMe) list.push({ k: player.y, me: true });
-  const hiF = friend && (friend.z > 26 || friend.mode === 'zip');
-  if (friend && !hiF) list.push({ k: friend.y, fr: true });
+  const fOut = friend && !friend.in ? friend : null;
+  const hiF = fOut && (fOut.z > 26 || fOut.mode === 'zip');
+  if (fOut && !hiF) list.push({ k: fOut.y, fr: true });
   list.sort((a, b) => a.k - b.k);
   const look = { x: player.x, y: player.y };
   for (const it of list) {
@@ -505,8 +733,9 @@ function render() {
   if (hiMe) drawPlayerAt(player, HERO);
   else drawPlayerAt(player, HERO, 0.28); // силуэт сквозь дома
   if (player.hook) drawRope(player, { x: player.hook.a.x, y: player.hook.a.y, h: player.hook.a.h }, Math.min(1, player.hook.t / player.hook.shoot));
-  if (friend && friend.hook) drawRope(friend, friend.hook, friend.hook.k);
-  if (friend) { const t2 = pr(friend.x, friend.y, friend.z + 40); D.nameTag(P, t2[0], t2[1], '♦ друг'); }
+  if (fOut && fOut.hook) drawRope(fOut, fOut.hook, fOut.hook.k);
+  if (fOut) { const t2 = pr(fOut.x, fOut.y, fOut.z + 40); D.nameTag(P, t2[0], t2[1], '♦ друг'); }
+  drawShots();
 
   // осколки ядра
   for (const sd of pickups) {
@@ -525,6 +754,7 @@ function render() {
     else P.disc(X, Y, s2.r, s2.c);
   }
   ctx.globalAlpha = 1;
+  drawNums();
   if (player.target) drawReticle(player.target);
   // стрелка к цели задания
   const tgt = questTarget();
@@ -655,8 +885,8 @@ function doSave() {
   const p = player;
   writeSave({
     v: 3,
-    player: { steamMax: p.steamMax, hookRange: p.hookRange, dmgBonus: p.dmgBonus, maxHp: p.maxHp },
-    pos: p.mode === 'ground' && p.z === 0 && !p.swim ? { x: Math.round(p.x), y: Math.round(p.y) } : (save && save.pos) || null,
+    player: gearSave(p), soupDay,
+    pos: p.mode === 'ground' && p.z === 0 && !p.swim && !inside ? { x: Math.round(p.x), y: Math.round(p.y) } : (save && save.pos) || null,
     quests: quests.serialize(),
     chests: world.chests.filter((c) => c.opened).map((c) => c.id),
     explored: ui.saveExplored(),
@@ -695,4 +925,4 @@ addEventListener('pagehide', doSave);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-window.__hb = { world, player, input, colossi, cam, settings, quests, net, get friend() { return friend; }, get zoom() { return zoom; }, get q() { return q; }, get dynScale() { return dynScale; }, setClock(h) { clockT = (CFG.day * h) / 24; } };
+window.__hb = { world, player, input, colossi, cam, settings, quests, net, get friend() { return friend; }, get zoom() { return zoom; }, get q() { return q; }, get dynScale() { return dynScale; }, setClock(h) { clockT = (CFG.day * h) / 24; }, tavern, shots, nums, get inside() { return inside; }, shoot: (w) => shoot(player, WEAPON[w], true) };

@@ -1,8 +1,8 @@
-// Интерфейс поверх холста: сердца, пар, осколки, задание, время суток, миникарта
-// с туманом разведки, большая карта, настройки, кузнец, игра вдвоём, экран гибели.
+// Интерфейс поверх холста: здоровье, пар и запасные баллоны, осколки, задание, время суток, миникарта
+// с туманом разведки, большая карта, настройки, кузнец, герой (навыки), трактир, игра вдвоём, экран гибели.
 import { C } from './config.js';
 import { RING, RIVER, SQUARE, W, H } from './world.js';
-import { UPGRADES } from './quests.js';
+import { UPM, WEAPONS, WEAPON, SKILLS, xpNeed, weaponUpCost, recompute } from './gear.js';
 
 const KEY = 'hook-and-blade.settings.v2';
 export const DEFAULTS = { quality: 'med', fps: 60, shadows: true, light: true, fx: true, btn: 'm', left: false, showFps: false, volume: 0.6, name: '', depth: true };
@@ -25,9 +25,9 @@ const FOG = 100, FW = Math.ceil(W / FOG), FH = Math.ceil(H / FOG);
 
 export function createUI(world, settings, hooks) {
   const $ = (id) => document.getElementById(id);
-  const hearts = $('hearts'), steamFill = $('steamFill'), steamBar = $('steamBar'), toastEl = $('toast'), fpsEl = $('fps');
+  const hpFill = $('hpFill'), hpText = $('hpText'), sparesEl = $('spares'), steamFill = $('steamFill'), steamBar = $('steamBar'), toastEl = $('toast'), fpsEl = $('fps');
   const panel = $('settings'), mini = $('minimap');
-  const modals = [panel, $('mapView'), $('smith'), $('netPanel')];
+  const modals = [panel, $('mapView'), $('smith'), $('netPanel'), $('heroPanel'), $('tavern')];
   const anyOpen = () => modals.some((m) => !m.hidden);
   const open = (m) => { m.hidden = false; hooks.pause(true); };
   const close = (m) => { m.hidden = true; if (!anyOpen()) hooks.pause(false); };
@@ -179,21 +179,69 @@ export function createUI(world, settings, hooks) {
   }
 
   // ---------- кузнец ----------
+  const btn = (title, text, price, ok, onClick, on) => {
+    const b = document.createElement('button');
+    b.className = 'upg' + (on ? ' on' : ''); b.disabled = !ok;
+    b.innerHTML = `<b>${title}</b><span>${text}</span><i>${price}</i>`;
+    if (onClick) b.addEventListener('click', onClick);
+    return b;
+  };
+  // ---------- кузница: УПМ и оружие за осколки ----------
   function openSmith(quests, p) {
-    const list = $('smithList');
     const render = () => {
-      list.innerHTML = '';
-      $('smithShards').textContent = quests.st.stats.shards;
-      for (const u of UPGRADES) {
-        const lvl = quests.st.ups[u.id] || 0, maxed = lvl >= u.max;
-        const b = document.createElement('button');
-        b.className = 'upg'; b.disabled = maxed || quests.st.stats.shards < u.cost;
-        b.innerHTML = `<b>${u.title}</b><span>${u.text}${u.max > 1 ? ` · ${lvl}/${u.max}` : ''}</span><i>${maxed ? 'готово' : u.cost + ' ◆'}</i>`;
-        b.addEventListener('click', () => { if (quests.buy(u, p)) { hooks.bought(u); render(); } });
-        list.appendChild(b);
+      const sh = quests.st.stats.shards, list = $('smithList'), arms = $('armsList');
+      list.innerHTML = ''; arms.innerHTML = '';
+      $('smithShards').textContent = sh;
+      for (const u of UPM) {
+        const lvl = p.upm[u.id] || 0, maxed = lvl >= u.max, cost = u.cost[lvl];
+        list.appendChild(btn(u.title, `${u.text} · ${lvl}/${u.max}`, maxed ? 'готово' : cost + ' ◆', !maxed && sh >= cost,
+          () => { if (quests.spend(cost)) { p.upm[u.id] = lvl + 1; recompute(p); hooks.bought(u.title + ': ' + u.text); render(); } }));
+      }
+      for (const w of WEAPONS) {
+        const own = p.weapons[w.id] !== undefined, lvl = p.weapons[w.id] || 0;
+        const kind = w.type === 'ranged' ? 'дальний бой' : 'ближний бой';
+        if (!own) arms.appendChild(btn(w.name, `${kind} · ${w.desc}`, w.cost + ' ◆', sh >= w.cost,
+          () => { if (quests.spend(w.cost)) { p.weapons[w.id] = 0; if (w.type === 'ranged') p.ammo[w.id] = w.mag; hooks.bought(w.name + ' — твоё. Смена оружия — кнопка ⇄'); render(); } }));
+        else { const c = weaponUpCost(lvl), maxed = lvl >= 3;
+          arms.appendChild(btn(w.name + (lvl ? ' +' + lvl : ''), maxed ? 'Доведено до предела' : `Заточка и доводка: +20% урона · ${lvl}/3`, maxed ? 'готово' : c + ' ◆', !maxed && sh >= c,
+            () => { if (quests.spend(c)) { p.weapons[w.id] = lvl + 1; hooks.bought(w.name + ' +' + (lvl + 1)); render(); } })); }
       }
     };
     render(); open($('smith'));
+  }
+
+  // ---------- герой: уровень, навыки, выбор оружия ----------
+  function openHero(p) {
+    const render = () => {
+      $('heroLvl').textContent = p.lvl; $('heroPts').textContent = p.pts;
+      const need = xpNeed(p.lvl);
+      $('xpFill').style.transform = `scaleX(${(p.xp / need).toFixed(3)})`; $('xpText').textContent = `${Math.floor(p.xp)} / ${need} опыта`;
+      $('heroStats').textContent = `Здоровье ${Math.round(p.hp)}/${p.maxHp} · пар ${p.steamMax} · запасных баллонов ${p.maxSpares} · трос ${p.hookRange}`;
+      const sl = $('skillList'), ol = $('ownList'); sl.innerHTML = ''; ol.innerHTML = '';
+      for (const k of SKILLS) {
+        const lvl = p.skills[k.id] || 0, maxed = lvl >= k.max;
+        sl.appendChild(btn(k.name, `${k.text} · ${lvl}/${k.max}`, maxed ? 'макс.' : '+1', !maxed && p.pts > 0,
+          () => { if (p.pts > 0) { p.pts--; p.skills[k.id] = lvl + 1; recompute(p); hooks.skill(k); render(); } }));
+      }
+      for (const w of WEAPONS) if (p.weapons[w.id] !== undefined) {
+        const lvl = p.weapons[w.id];
+        ol.appendChild(btn(w.name + (lvl ? ' +' + lvl : ''), w.desc, p.weapon === w.id ? 'в руках' : 'взять', true,
+          () => { p.weapon = w.id; p.atk = null; p.gunT = 0; if (w.type === 'ranged' && p.ammo[w.id] === undefined) p.ammo[w.id] = w.mag; hooks.weapon(w); render(); }, p.weapon === w.id));
+      }
+    };
+    render(); open($('heroPanel'));
+  }
+  $('heroBtn').addEventListener('click', () => hooks.openHero());
+
+  // ---------- трактир ----------
+  function openTavern(menu, p, quests, onEat) {
+    const render = () => {
+      $('foodHp').textContent = `${Math.round(p.hp)}/${p.maxHp}`; $('foodShards').textContent = quests.st.stats.shards;
+      const l = $('foodList'); l.innerHTML = '';
+      for (const f of menu) l.appendChild(btn(f.name, f.text, f.cost ? f.cost + ' ◆' : 'даром', quests.st.stats.shards >= f.cost && p.hp < p.maxHp,
+        () => { if (onEat(f)) render(); }));
+    };
+    render(); open($('tavern'));
   }
 
   // ---------- игра вдвоём ----------
@@ -226,25 +274,40 @@ export function createUI(world, settings, hooks) {
 
   // ---------- HUD ----------
   let toastT = 0, heartsN = -1, heartsHp = -1;
-  const heartSvg = '<svg viewBox="0 0 22 20"><path d="M11 18.5 2.6 10.4A5 5 0 0 1 11 3.6a5 5 0 0 1 8.4 6.8Z" fill="#e2423b" stroke="#2a2236" stroke-width="2" stroke-linejoin="round"/></svg>';
-  const actionLabel = $('actionLabel'), actBtn = $('bAction');
+  const actionLabel = $('actionLabel'), actBtn = $('bAction'), climbBtn = $('bClimb'), weapName = $('weapName'), weapAmmo = $('weapAmmo'), ptsDot = $('ptsDot');
   return {
-    reveal, loadExplored, saveExplored, exploredPct, openSmith, netState, showDeath,
+    reveal, loadExplored, saveExplored, exploredPct, openSmith, openHero, openTavern, netState, showDeath,
+    closeAll() { for (const m of modals) if (!m.hidden) close(m); },
     hud(s) {
       state = s;
       const p = s.p;
-      if (heartsN !== p.maxHp) { heartsN = p.maxHp; hearts.innerHTML = heartSvg.repeat(p.maxHp); heartsHp = -1; }
-      if (heartsHp !== p.hp) { heartsHp = p.hp; hearts.querySelectorAll('svg').forEach((v, i) => v.classList.toggle('empty', i >= p.hp)); }
+      const hp = Math.ceil(p.hp);
+      if (heartsHp !== hp || heartsN !== p.maxHp) {
+        heartsHp = hp; heartsN = p.maxHp;
+        $('hpBar').style.width = Math.round(90 + p.maxHp * 0.3) + 'px';
+        hpFill.style.transform = `scaleX(${(hp / p.maxHp).toFixed(3)})`; hpText.textContent = `${hp} / ${p.maxHp}`;
+        hpFill.classList.toggle('low', hp / p.maxHp < 0.25);
+      }
       steamBar.style.width = Math.round(p.steamMax * 1.04) + 'px';
-      steamFill.style.transform = `scaleX(${(p.steam / p.steamMax).toFixed(3)})`;
-      steamFill.classList.toggle('low', p.steam / p.steamMax < 0.25);
+      // во время смены баллона или накачки полоска заполняется заново
+      const fill = p.pumpT > 0 ? 1 - p.pumpT / 2.2 : p.reloadT > 0 ? 1 - p.reloadT / 1.2 : p.steam / p.steamMax;
+      steamFill.style.transform = `scaleX(${fill.toFixed(3)})`;
+      steamFill.classList.toggle('reload', p.reloadT > 0 || p.pumpT > 0);
+      steamFill.classList.toggle('low', !(p.reloadT > 0 || p.pumpT > 0) && p.steam / p.steamMax < 0.25);
+      const sk = p.spares + '/' + p.maxSpares;
+      if (sparesEl.dataset.k !== sk) { sparesEl.dataset.k = sk; sparesEl.innerHTML = Array.from({ length: p.maxSpares }, (_, i) => `<i${i < p.spares ? '' : ' class="off"'}></i>`).join(''); }
+      const w = WEAPON[p.weapon];
+      weapName.textContent = w.short;
+      weapAmmo.textContent = w.type === 'ranged' ? (p.gunT > 0 ? 'заряжаю' : `${p.ammo[w.id] ?? 0}/${w.mag}`) : (p.weapons[w.id] ? '+' + p.weapons[w.id] : '');
+      ptsDot.hidden = !(p.pts > 0);
+      climbBtn.classList.toggle('ready', !!s.canClimb);
       $('shards').textContent = s.shards;
       const q = s.quest;
       $('questBox').hidden = !q;
       if (q) { $('questTitle').textContent = q.title; $('questText').textContent = q.text; }
       $('clock').dataset.phase = s.night ? 'night' : 'day';
       $('clockTime').textContent = s.clock;
-      actionLabel.textContent = s.action || '';
+      actionLabel.textContent = s.action || 'ИСПОЛЬЗ.';
       actBtn.classList.toggle('ready', !!s.action);
       drawMini();
     },

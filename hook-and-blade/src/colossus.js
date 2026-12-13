@@ -14,10 +14,10 @@ function spawn(z, id, world) {
   const c = {
     id, zone: z, big, alive: true, respawn: 0,
     x: z.x + rnd(-200, 200), y: z.y + rnd(-200, 200), a: rnd(0, 6.28),
-    H: big ? 270 : 200, maxHp: big ? 5 : 3, hp: big ? 5 : 3,
+    H: big ? 270 : 200, maxHp: big ? 150 : 90, hp: big ? 150 : 90,
     speed: big ? 30 : 38, chaseSpeed: big ? 66 : 80,
     state: 'wander', st: 0, walk: 0, tx: 0, ty: 0, wx: z.x, wy: z.y,
-    stompR: big ? 120 : 95, stagger: 0, staggerMax: big ? 6 : 4, hitT: 0, cd: 2, seed: Math.random() * 10, target: null,
+    stompR: big ? 120 : 95, stagger: 0, staggerMax: big ? 80 : 50, hitT: 0, cd: 2, seed: Math.random() * 10, target: null,
   };
   keepOut(c, world);
   return c;
@@ -54,7 +54,7 @@ export function updateColossi(list, players, world, dt, night) {
     }
     c.st += dt; c.cd -= dt;
     if (c.hitT > 0) c.hitT -= dt;
-    if (c.stagger > 0 && c.state !== 'stagger') c.stagger = Math.max(0, c.stagger - dt * 0.4);
+    if (c.stagger > 0 && c.state !== 'stagger') c.stagger = Math.max(0, c.stagger - dt * c.staggerMax * 0.1);
     const sp = night ? 1.25 : 1;
     // ближайший заметный герой
     let tgt = null, td = night ? 620 : 500;
@@ -94,10 +94,10 @@ export function updateColossi(list, players, world, dt, night) {
         break;
       }
       case 'windup':
-        if (c.st > 0.9 / sp) { ev.push({ type: 'stomp', x: c.tx, y: c.ty, r: c.stompR, id: c.id }); c.state = 'recover'; c.st = 0; }
+        if (c.st > 0.9 / sp) { ev.push({ type: 'stomp', x: c.tx, y: c.ty, r: c.stompR, id: c.id, dmg: c.big ? 42 : 28 }); c.state = 'recover'; c.st = 0; }
         break;
       case 'swipe':
-        if (c.st > 0.35 && !c.swung) { c.swung = true; ev.push({ type: 'swipe', x: c.x, y: c.y, a: c.a, r: c.H * 0.85, h: c.H * 1.1, id: c.id }); }
+        if (c.st > 0.35 && !c.swung) { c.swung = true; ev.push({ type: 'swipe', x: c.x, y: c.y, a: c.a, r: c.H * 0.85, h: c.H * 1.1, id: c.id, dmg: c.big ? 30 : 20 }); }
         if (c.st > 0.75) { c.swung = false; c.state = 'recover'; c.st = 0; }
         break;
       case 'recover':

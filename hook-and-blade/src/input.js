@@ -63,7 +63,7 @@ export function createInput({ zone, stick, knob, buttons, onFirst }) {
   }
 
   // ---------- клавиатура ----------
-  const KEYMAP = { KeyJ: 'attack', KeyK: 'hook', Space: 'steam', KeyL: 'steam', KeyE: 'action', Enter: 'action' };
+  const KEYMAP = { KeyJ: 'attack', KeyK: 'hook', Space: 'steam', KeyL: 'steam', KeyE: 'action', Enter: 'action', KeyF: 'climb', KeyR: 'reload', KeyQ: 'swap' };
   window.addEventListener('keydown', (e) => {
     if (e.target && e.target.tagName === 'INPUT') return;
     first();

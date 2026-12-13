@@ -5,7 +5,7 @@
 // Горизонтальная плоскость на высоте z — это просто увеличенная в (1 + z/L) карта,
 // поэтому стены, крыши и кроны остаются прямыми и не «ломаются».
 import { C } from './config.js';
-import { rng, RING } from './world.js';
+import { rng, RING, TOWER_H, GATE_Z0 } from './world.js';
 import { createPainter } from './painter.js';
 
 const OUT = C.outline, TAU = Math.PI * 2;
@@ -97,6 +97,22 @@ function door(P, u, lit) {
   if (lit) { const g = F(u, 31); P.glow(g[0], g[1], 14, C.lantern, 0.25); }
 }
 
+// Фасад трактира: широкая дверь посередине, вывеска с кружкой, фонари
+function tavernFront(P, w, fh, lit) {
+  const u = w / 2;
+  fp(P, [[u - 13, 0], [u - 13, 28], [u - 8, 34], [u, 36], [u + 8, 34], [u + 13, 28], [u + 13, 0]], C.door, 1);
+  fl(P, u, 0, u, 35, C.doorDark, 1.4);
+  for (const k of [-1, 1]) { const q = F(u + k * 4, 15); P.disc(q[0], q[1], 1.4, C.metal); }
+  for (const lu of [u - 34, u + 34]) windowF(P, lu, 10, true, null);
+  fr(P, u - 30, fh - 4, u + 30, fh + 12, C.woodDark, 1);
+  fr(P, u - 27, fh - 1, u + 27, fh + 9, '#e8c890', 1);
+  const m = F(u - 14, fh + 4); P.rrect(m[0] - 3, m[1] - 4, 6, 7, 1, '#e8a33a', 1); P.disc(m[0], m[1] - 4.5, 2.6, '#fffaf0');
+  const ctx = P.ctx, t = F(u + 6, fh + 4);
+  ctx.font = '900 6px Inter, system-ui, sans-serif'; ctx.fillStyle = '#5a3b2a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('КОТЁЛ', t[0], t[1]); ctx.textAlign = 'left';
+  for (const lu of [u - 18, u + 18]) { const q = F(lu, 40); P.disc(q[0], q[1], 2.6, C.lantern, 1); P.glow(q[0], q[1], 16, C.lantern, lit ? 0.5 : 0.25); }
+}
+
 // =================== ЗДАНИЯ ===================
 export function drawBuilding(P, b, t) {
   switch (b.kind) {
@@ -167,6 +183,7 @@ function house(P, b) {
       for (let i = 0; i < posts; i += 2) for (let f = 0; f < floors; f++) fl(P, -1 + i * step, fh + fhU * f + 2, -1 + (i + 1) * step, fh + fhU * (f + 1) - 2, C.timber, 2);
       fl(P, -3, h - 1, w + 3, h - 1, C.timber, 2.6);
       for (let f = 0; f < floors; f++) for (let i = 0; i < nw; i++) windowF(P, (w / nw) * (i + 0.5), fh + fhU * f + fhU * 0.5 - 8, lit && (i + f) % 2 === 0, shutter, fr0[(i + f * 2) % 6]);
+      if (b.tavern) { tavernFront(P, w, fh, lit); return; }
       door(P, dU, lit);
       const lu = dU > w / 2 ? 18 : w - 18;
       if (Math.abs(lu - dU) > 28) windowF(P, lu, fh - 22, lit, null);
@@ -304,7 +321,7 @@ export function emblem(P, x, y, s) {
 
 // =================== СТЕНЫ ===================
 const WT = RING.t, WH = RING.h;
-export const TOWER_H = 190;
+export { TOWER_H };
 function merlonsX(P, x0, x1, y, z) { for (let x = x0 + 6; x < x1 - 14; x += 30) box3(P, x, y, 16, 10, z, z + 12, C.stoneLight, C.stone); }
 function merlonsY(P, x, y0, y1, z) { for (let y = y0 + 6; y < y1 - 14; y += 30) box3(P, x, y, 10, 16, z, z + 12, C.stoneLight, C.stone); }
 function bricksF(P, l, h) {
@@ -329,7 +346,7 @@ export function drawHWall(P, o, t) {
   if (o.eR) fl(P, o.w, 0, o.w, WH, OUT, P.lw);
   merlonsX(P, x0, x1, y1 - 10, WH);
   const ctx = P.ctx;
-  for (let bx = Math.ceil((x0 + 120) / 500) * 500 - 120; bx < x1 - 30; bx += 500) if (bx > x0 + 30) { ctx.save(); billboard(ctx, bx, y1); banner(P, bx, y1 - WH + 22, 34, 70, t); ctx.restore(); }
+  for (let bx = Math.ceil((x0 + 120) / 500) * 500 - 120; bx < x1 - 30; bx += 500) if (bx > x0 + 30) { ctx.save(); billboard(ctx, bx, y1); banner(P, bx, y1 - WH + 26, 46, 110, t); ctx.restore(); }
 }
 export function drawVWall(P, o) {
   const x0 = o.wx, x1 = x0 + WT, y0 = o.y0, y1 = y0 + o.d;
@@ -340,17 +357,24 @@ export function drawVWall(P, o) {
   merlonsY(P, x0, y0, y1, WH); merlonsY(P, x1 - 10, y0, y1, WH);
   if (o.face) { face(x0, y1, x1, y1); fr(P, 0, 0, WT, WH, C.stone, 1); bricksF(P, WT, WH); }
 }
+// арка ворот с опущенной наполовину решёткой; AH — верх свода
+const AH = GATE_Z0 - 8;
+function arch(P, w, bar) {
+  fp(P, [[2, 0], [2, AH - 30], [15, AH - 6], [w / 2, AH + 8], [w - 15, AH - 6], [w - 2, AH - 30], [w - 2, 0]], C.stoneDark, 1);
+  fp(P, [[8, 0], [8, AH - 30], [20, AH - 12], [w / 2, AH], [w - 20, AH - 12], [w - 8, AH - 30], [w - 8, 0]], '#2a2430', 1);
+  for (let u = 16; u < w - 10; u += 12) fl(P, u, AH - 44, u, AH - 6, C.metal, 2.5);
+  if (bar) fl(P, 12, AH - 44, w - 12, AH - 44, C.metal, 2.5);
+  for (let u = 16; u < w - 10; u += 12) fl(P, u - 2, AH - 44, u + 2, AH - 52, C.metal, 2);
+}
 export function drawGate(P, o) {
   const x0 = o.gx, w = o.w, y0 = o.gy, y1 = y0 + WT;
   P3(P, [[x0, y0, WH], [x0 + w, y0, WH], [x0 + w, y1, WH], [x0, y1, WH]], C.stoneLight, 1);
   face(x0, y1, x0 + w, y1);
   fr(P, 0, 0, w, WH, C.stone, 1);
   bricksF(P, w, WH);
-  fp(P, [[10, 0], [10, 66], [22, 82], [w / 2, 88], [w - 22, 82], [w - 10, 66], [w - 10, 0]], '#2a2430', 1);
-  for (let u = 18; u < w - 12; u += 12) fl(P, u, 58, u, 84, C.metal, 2.5);
-  fl(P, 14, 58, w - 14, 58, C.metal, 2.5);
+  arch(P, w, true);
   merlonsX(P, x0 - 4, x0 + w + 4, y1 - 10, WH);
-  const ctx = P.ctx; ctx.save(); billboard(ctx, x0 + w / 2, y1); emblem(P, x0 + w / 2, y1 - 108, 10); ctx.restore();
+  const ctx = P.ctx; ctx.save(); billboard(ctx, x0 + w / 2, y1); emblem(P, x0 + w / 2, y1 - (AH + WH) / 2 - 6, 15); ctx.restore();
 }
 export function drawVGate(P, o) {
   const x0 = o.wx, x1 = x0 + WT, y0 = o.y0, y1 = y0 + o.d;
@@ -358,8 +382,7 @@ export function drawVGate(P, o) {
   if (side >= 0) {
     const sx = side ? x1 : x0, l = face(sx, side ? y1 : y0, sx, side ? y0 : y1);
     fr(P, 0, 0, l, WH, mix(C.stone, side ? DARK : LIT), 1); bricksF(P, l, WH);
-    fp(P, [[10, 0], [10, 66], [22, 82], [l / 2, 88], [l - 22, 82], [l - 10, 66], [l - 10, 0]], '#2a2430', 1);
-    for (let u = 18; u < l - 12; u += 12) fl(P, u, 58, u, 84, C.metal, 2.5);
+    arch(P, l, false);
   }
   P3(P, [[x0, y0, WH], [x1, y0, WH], [x1, y1, WH], [x0, y1, WH]], C.stoneLight, 1);
 }
@@ -386,7 +409,7 @@ export function drawTower(P, x, y, t) {
   const h = TOWER_H, r = 54;
   const { T, rt } = cylinder(P, x, y, r, h, C.stone, C.stoneLight, C.stoneLine);
   P.disc(T[0], T[1], rt - 9 * sc(h), C.stone);
-  for (const z of [60, 120]) { const q = pr(x, y + r, z), s = sc(z); P.rect(q[0] - 3 * s, q[1] - 18 * s, 6 * s, 18 * s, '#2e2a2b', 1); }
+  for (const z of [70, 150, 230]) { const q = pr(x, y + r, z), s = sc(z); P.rect(q[0] - 3.5 * s, q[1] - 20 * s, 7 * s, 20 * s, '#2e2a2b', 1); }
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * TAU, mx = x + Math.cos(a) * (r - 6), my = y + Math.sin(a) * (r - 6);
     if (Math.sin(a) < 0) box3(P, mx - 5, my - 5, 10, 10, h, h + 11, C.stoneLight, C.stone);
