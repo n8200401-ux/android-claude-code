@@ -9,6 +9,16 @@ const LAT = 'ABVGDEJIKLMNPRSTUFHCQWXYZ'; // id в PeerJS — латиница, �
 
 function toId(code) { return PREFIX + [...code.toUpperCase()].map((ch) => { const i = ABC.indexOf(ch); return i >= 0 ? LAT[i] : ch; }).join(''); }
 
+// Внутри чужой страницы (например, ссылка на claude.ai) прямая связь между
+// телефонами закрыта: там нет RTCPeerConnection и нельзя достучаться до сервера комнат.
+const framed = (() => { try { return window.top !== window; } catch (_) { return true; } })();
+function noRtcText() {
+  return framed
+    ? 'По этой ссылке игра открыта внутри другой страницы, а она запрещает связь между телефонами. Одиночная игра работает, а для игры вдвоём открой игру по прямой ссылке на её сайт (например, GitHub Pages), не через claude.ai.'
+    : 'Этот браузер не умеет WebRTC (прямую связь между телефонами). Обнови Chrome или открой игру в Chrome/Firefox, а не во встроенном браузере приложения.';
+}
+export const rtcOk = () => typeof window.RTCPeerConnection === 'function';
+
 let libPromise = null;
 function loadLib() {
   if (window.Peer) return Promise.resolve();
@@ -36,12 +46,13 @@ export function createNet({ onMessage, onStatus }) {
     const t = e && e.type;
     if (t === 'peer-unavailable') return 'Комната не найдена. Проверь буквы и что друг её открыл.';
     if (t === 'network' || t === 'server-error' || t === 'socket-error') return 'Нет связи с сервером комнат. Нужен интернет на обоих телефонах.';
-    if (t === 'browser-incompatible') return 'Этот браузер не умеет WebRTC.';
+    if (t === 'browser-incompatible') return noRtcText();
     return 'Не получилось подключиться.';
   }
 
   net.host = async function () {
     net.leave();
+    if (!rtcOk()) { status('error', noRtcText()); return; }
     status('loading');
     try { await loadLib(); } catch (_) { status('error', 'Не загрузилась сетевая библиотека.'); return; }
     net.role = 'host';
@@ -63,6 +74,7 @@ export function createNet({ onMessage, onStatus }) {
     net.leave();
     code = (code || '').trim().toUpperCase();
     if (code.length !== 4) { status('error', 'Код — 4 буквы.'); return; }
+    if (!rtcOk()) { status('error', noRtcText()); return; }
     status('loading');
     try { await loadLib(); } catch (_) { status('error', 'Не загрузилась сетевая библиотека.'); return; }
     net.role = 'guest'; net.code = code;

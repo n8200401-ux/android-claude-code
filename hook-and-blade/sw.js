@@ -1,6 +1,6 @@
 // Сначала сеть, кэш — запасной вариант. Так при разработке всегда грузится свежая версия,
 // а без интернета игра открывается из кэша.
-const CACHE = 'hook-and-blade-v6';
+const CACHE = 'hook-and-blade-v7';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => {
