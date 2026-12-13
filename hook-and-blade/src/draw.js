@@ -1,5 +1,5 @@
-// Рисование всего, что есть в мире. Вид сверху в перспективе 3/4:
-// у предмета на земле точка (x, y), а всё, что выше земли, рисуется со сдвигом вверх.
+// Земля, тени и всё мелкое: камни, кусты, реквизит, люди, герой, клинки, реплики.
+// Дома, стены, башни, деревья и Колоссы в объёме рисует r25.js.
 import { C } from './config.js';
 import { createPainter } from './painter.js';
 import { rng, fbm, W, H, RING, RIVER, SQUARE } from './world.js';
@@ -67,10 +67,14 @@ export function makePatterns(ctx, world) {
   for (let j = 0; j < th; j++) for (let i = 0; i < tw; i++) {
     const x = i * S, y = j * S, o = (j * tw + i) * 4;
     if (world.inRing(x, y)) continue;
-    const edge = Math.max(0, 1 - Math.min(x, W - x, y, H - y) / 700);
-    const d = fbm(x / 1100, y / 1100, 1) + (y < 1700 ? 0.16 : 0) + edge * 0.7;
-    if (d > 0.5) { img.data[o] = 52; img.data[o + 1] = 84; img.data[o + 2] = 56; img.data[o + 3] = Math.min(150, (d - 0.5) * 420); }
-    else { img.data[o] = 214; img.data[o + 1] = 224; img.data[o + 2] = 150; img.data[o + 3] = Math.min(90, (0.5 - d) * 260); }
+    const fa = world.forestAt(x, y), d = fbm(x / 1100, y / 1100, 1);
+    if (fa > 0) {
+      // лесная подстилка: тёмный мох и солнечные пятна на полянах
+      const sun = fbm(x / 240, y / 240, 23);
+      if (sun > 0.64 && fa > 0.3) { img.data[o] = 196; img.data[o + 1] = 204; img.data[o + 2] = 120; img.data[o + 3] = 60 + (sun - 0.64) * 300; }
+      else { img.data[o] = 40 + sun * 20; img.data[o + 1] = 66 + sun * 16; img.data[o + 2] = 50; img.data[o + 3] = 70 + fa * 120; }
+    } else if (d > 0.58) { img.data[o] = 52; img.data[o + 1] = 84; img.data[o + 2] = 56; img.data[o + 3] = Math.min(70, (d - 0.58) * 300); }
+    else { img.data[o] = 214; img.data[o + 1] = 224; img.data[o + 2] = 150; img.data[o + 3] = Math.min(90, (0.58 - d) * 220); }
   }
   g.putImageData(img, 0, 0);
 }
@@ -150,148 +154,13 @@ export function drawShadows(P, list) {
     } else if (k === 'tree') { const r = o.type === 'pine' ? 22 : o.r; P.ellipse(o.x + 10, o.y + 4, r + 6, 8, C.shadow); }
     else if (k === 'rock') P.ellipse(o.x + 8, o.y + 4, o.r + 4, o.r * 0.35, C.shadow);
     else if (k === 'tower' || k === 'watchtower') P.ellipse(o.x + 30, o.y + 10, 70, 22, C.shadow);
+    else if (k === 'giant') { P.ellipse(o.x + o.h * 0.28, o.y + o.h * 0.12, o.cr * 1.25, o.cr * 0.7, 'rgba(42,34,54,0.13)'); P.ellipse(o.x + 14, o.y + 6, o.r * 2.4, o.r * 0.8, C.shadow); }
   }
 }
 
 // ---------- Дома ----------
-export function drawHouse(P, b) {
-  const R = rng(Math.floor(b.seed * 1e6) + 1);
-  const pick = (a) => a[Math.floor(R() * a.length)];
-  const { x, w, h } = b, yb = b.y + b.d, top = yb - h;
-  const plaster = pick(C.plaster), [roof, roofDark] = pick(C.roofs), shutter = pick(C.shutters);
-  const stoneBase = R() < 0.5, fh = h * 0.42, jet = 3;
-  const rh = b.d * 0.95, ridge = top - rh * 0.62;
-  P.poly([[x - 5, ridge], [x + w + 5, ridge], [x + w + 2, top - rh], [x - 2, top - rh]], roofDark, 1);
-  const chx = x + w * (0.25 + R() * 0.5);
-  P.rect(chx, ridge - 18, 10, 22, C.stoneDark, 1); P.rect(chx - 2, ridge - 21, 14, 4, C.metalDark, 1);
-  b.chimney = { x: chx + 5, y: ridge - 22 };
-  P.rect(x, yb - fh, w, fh, stoneBase ? C.stone : plaster, 1);
-  if (stoneBase) for (let yy = yb - fh + 8; yy < yb; yy += 8) P.line(x + 1, yy, x + w - 1, yy, C.stoneLine, 0.8);
-  P.rect(x - jet, top, w + jet * 2, h - fh, plaster, 1);
-  P.rect(x - jet, yb - fh - 3, w + jet * 2, 4, C.timber, 1);
-  const posts = Math.max(2, Math.round(w / 26));
-  for (let i = 0; i <= posts; i++) { const px = x - jet + 2 + i * ((w + jet * 2 - 4) / posts); P.line(px, top + 1, px, yb - fh - 2, C.timber, 2.6); }
-  const floors = h > 95 ? 2 : 1, fhU = (h - fh) / floors;
-  for (let f = 1; f < floors; f++) P.line(x - jet, top + fhU * f, x + w + jet, top + fhU * f, C.timber, 2.6);
-  for (let i = 0; i < posts; i += 2) {
-    const a = x - jet + 2 + i * ((w + jet * 2 - 4) / posts), c = a + (w + jet * 2 - 4) / posts;
-    for (let f = 0; f < floors; f++) { const y0 = top + fhU * f + 2, y1 = top + fhU * (f + 1) - 2; P.line(a, y1, c, y0, C.timber, 2); }
-  }
-  const nw = Math.max(1, Math.floor(w / 40));
-  const lit = b.lit;
-  for (let f = 0; f < floors; f++) for (let i = 0; i < nw; i++) {
-    const cx = x + (w / nw) * (i + 0.5), cy = top + fhU * f + fhU * 0.5;
-    P.rect(cx - 9, cy - 8, 6, 16, shutter, 1); P.rect(cx + 3, cy - 8, 6, 16, shutter, 1);
-    P.rect(cx - 5, cy - 8, 10, 16, lit && (i + f) % 2 === 0 ? C.windowLit : C.glass, 1);
-    if (!lit) P.line(cx - 3, cy - 5, cx + 1, cy - 5, C.glassLight, 1.5);
-    P.line(cx, cy - 8, cx, cy + 8, C.timber, 1.2);
-    if (R() < 0.4) { P.rect(cx - 8, cy + 8, 16, 4, C.wood, 1); for (let k = 0; k < 4; k++) P.disc(cx - 6 + k * 4, cy + 7, 1.8, pick(['#e2423b', '#f6c47c', '#e98bb0', '#f4efe6'])); }
-  }
-  const dx = x + w * (0.2 + R() * 0.55);
-  P.poly([[dx - 9, yb], [dx - 9, yb - 24], [dx - 6, yb - 29], [dx, yb - 31], [dx + 6, yb - 29], [dx + 9, yb - 24], [dx + 9, yb]], C.door, 1);
-  P.line(dx, yb - 30, dx, yb, C.doorDark, 1.2); P.disc(dx + 4, yb - 13, 1.2, C.metal);
-  const lw = dx > x + w / 2 ? x + 18 : x + w - 18;
-  if (Math.abs(lw - dx) > 28) { P.rect(lw - 8, yb - fh + 8, 16, 13, lit ? C.windowLit : C.glass, 1); P.line(lw, yb - fh + 8, lw, yb - fh + 21, C.timber, 1.2); }
-  if (R() < 0.3) {
-    const sx = dx + (dx > x + w / 2 ? -22 : 22);
-    P.line(sx - 8, yb - fh - 2, sx + 8, yb - fh - 2, C.metalDark, 1.6);
-    P.rect(sx - 8, yb - fh + 1, 16, 11, C.woodLight, 1); P.disc(sx, yb - fh + 6.5, 3, pick(['#c43c3c', '#e8a33a', '#3d5878']));
-  }
-  P.poly([[x - 8, top + 2], [x + w + 8, top + 2], [x + w + 5, ridge], [x - 5, ridge]], roof, 1);
-  for (let yy = ridge + 6; yy < top; yy += 6) P.line(x - 6, yy, x + w + 6, yy, roofDark, 1);
-  P.line(x - 5, ridge, x + w + 5, ridge, roofDark, 2.5);
-  if (w > 120) {
-    const mx = x + w / 2;
-    P.poly([[mx - 12, top - 2], [mx - 12, ridge + 14], [mx, ridge + 4], [mx + 12, ridge + 14], [mx + 12, top - 2]], plaster, 1);
-    P.rect(mx - 5, ridge + 14, 10, 10, lit ? C.windowLit : C.glass, 1);
-  }
-}
-
 // Деревенский домик под соломой
-export function drawCottage(P, b) {
-  const R = rng(Math.floor(b.seed * 1e6) + 3);
-  const { x, w, h } = b, yb = b.y + b.d, top = yb - h, rh = b.d * 1.05, ridge = top - rh * 0.6;
-  const wall = b.mossy ? '#cfc6b0' : C.plaster[Math.floor(R() * C.plaster.length)];
-  P.poly([[x - 6, ridge], [x + w + 6, ridge], [x + w, top - rh], [x, top - rh]], C.thatchDark, 1);
-  P.rect(x, top, w, h, wall, 1);
-  P.line(x, top + 2, x, yb, C.timber, 3); P.line(x + w, top + 2, x + w, yb, C.timber, 3); P.line(x, top + h * 0.5, x + w, top + h * 0.5, C.timber, 2);
-  const dx = x + w * (0.3 + R() * 0.4);
-  P.rrect(dx - 8, yb - 24, 16, 24, 6, C.door, 1);
-  const wx = dx > x + w / 2 ? x + 18 : x + w - 18;
-  P.rect(wx - 7, top + 10, 14, 12, b.lit ? C.windowLit : C.glass, 1); P.line(wx, top + 10, wx, top + 22, C.timber, 1.2);
-  P.ctx.beginPath();
-  P.ctx.moveTo(x - 10, top + 6); P.ctx.quadraticCurveTo(x - 12, ridge, x - 2, ridge - 2);
-  P.ctx.lineTo(x + w + 2, ridge - 2); P.ctx.quadraticCurveTo(x + w + 12, ridge, x + w + 10, top + 6); P.ctx.closePath();
-  P.finish(C.thatch, 1);
-  for (let i = 0; i < w / 7; i++) P.line(x - 4 + i * 7, top + 4, x - 2 + i * 7, ridge + 4, C.thatchDark, 1);
-  if (b.mossy) { P.ellipse(x + w * 0.3, ridge + 8, 14, 5, C.moss); P.ellipse(x + w * 0.7, top, 10, 4, C.moss); }
-  if (R() < 0.6) { const cx = x + w * 0.75; P.rect(cx, ridge - 14, 8, 16, C.stoneDark, 1); b.chimney = { x: cx + 4, y: ridge - 16 }; }
-}
-
-export function drawChurch(P, b, t) {
-  const { x, w, h } = b, yb = b.y + b.d, top = yb - h, rh = b.d * 0.95;
-  P.poly([[x - 6, top + 2], [x + w + 6, top + 2], [x + w + 2, top - rh], [x - 2, top - rh]], '#5d6579', 1);
-  for (let yy = top - rh + 8; yy < top; yy += 8) P.line(x - 4, yy, x + w + 4, yy, '#474e60', 1);
-  P.rect(x, top, w, h, C.stoneLight, 1);
-  for (let yy = top + 10; yy < yb; yy += 10) P.line(x + 1, yy, x + w - 1, yy, C.stoneLine, 0.7);
-  for (const wx of [x + 20, x + w - 34]) { P.poly([[wx, top + 70], [wx, top + 34], [wx + 7, top + 26], [wx + 14, top + 34], [wx + 14, top + 70]], b.lit ? C.windowLit : C.glass, 1); P.line(wx + 7, top + 28, wx + 7, top + 70, C.stoneLine, 1); }
-  const cx = x + w / 2, tw = 54, th = 230;
-  P.rect(cx - tw / 2, yb - th, tw, th, C.stone, 1);
-  for (let yy = yb - th + 12; yy < yb; yy += 12) P.line(cx - tw / 2 + 1, yy, cx + tw / 2 - 1, yy, C.stoneLine, 0.7);
-  P.disc(cx, yb - th + 34, 15, '#f4efe6', 1); P.disc(cx, yb - th + 34, 1.8, OUT);
-  const a = t * 0.05;
-  P.line(cx, yb - th + 34, cx + Math.cos(a) * 11, yb - th + 34 + Math.sin(a) * 11, OUT, 1.6);
-  P.line(cx, yb - th + 34, cx + Math.cos(a * 12) * 7, yb - th + 34 + Math.sin(a * 12) * 7, OUT, 1.6);
-  P.poly([[cx - 10, yb - th + 82], [cx - 10, yb - th + 62], [cx, yb - th + 54], [cx + 10, yb - th + 62], [cx + 10, yb - th + 82]], C.metalDark, 1);
-  // площадка колокольни (на неё можно встать) и шпиль над ней
-  P.ellipse(cx, yb - th, tw / 2 + 4, 10, C.stoneLight, 1);
-  for (let i = -2; i <= 2; i++) P.rect(cx + i * 10 - 3, yb - th - 10, 6, 8, C.stoneLight, 1);
-  P.line(cx - 22, yb - th - 4, cx - 18, yb - th - 50, OUT, 2); P.line(cx + 22, yb - th - 4, cx + 18, yb - th - 50, OUT, 2);
-  P.poly([[cx - tw / 2 - 2, yb - th - 46], [cx, yb - th - 120], [cx + tw / 2 + 2, yb - th - 46]], '#5d6579', 1);
-  P.line(cx, yb - th - 120, cx, yb - th - 134, OUT, 2); P.line(cx - 5, yb - th - 129, cx + 5, yb - th - 129, OUT, 2);
-  P.poly([[cx - 16, yb], [cx - 16, yb - 34], [cx - 10, yb - 44], [cx, yb - 48], [cx + 10, yb - 44], [cx + 16, yb - 34], [cx + 16, yb]], C.door, 1);
-  P.line(cx, yb - 47, cx, yb, C.doorDark, 1.4);
-  P.rect(cx - 24, yb, 48, 8, C.stone, 1);
-}
-
-export function drawBarracks(P, b, t) {
-  const { x, w, h } = b, yb = b.y + b.d, top = yb - h, rh = b.d * 0.9;
-  P.poly([[x - 8, top + 2], [x + w + 8, top + 2], [x + w + 4, top - rh], [x - 4, top - rh]], '#5d6579', 1);
-  for (let yy = top - rh + 7; yy < top; yy += 7) P.line(x - 6, yy, x + w + 6, yy, '#474e60', 1);
-  P.rect(x, top, w, h, C.stone, 1);
-  for (let yy = top + 10; yy < yb; yy += 10) P.line(x + 1, yy, x + w - 1, yy, C.stoneLine, 0.7);
-  for (let i = 0; i < 6; i++) { const wx = x + 30 + i * 62; if (Math.abs(wx - (x + w / 2)) < 40) continue; P.rect(wx - 7, top + 22, 14, 22, b.lit ? C.windowLit : C.glass, 1); P.rect(wx - 9, top + 20, 18, 4, C.stoneDark, 1); }
-  const cx = x + w / 2;
-  P.poly([[cx - 20, yb], [cx - 20, yb - 40], [cx, yb - 54], [cx + 20, yb - 40], [cx + 20, yb]], C.doorDark, 1);
-  for (const bx of [cx - 70, cx + 70]) banner(P, bx, top + 6, 26, 52, t);
-}
-
-export function drawCrypt(P, b) {
-  const { x, w, h } = b, yb = b.y + b.d, top = yb - h;
-  P.rect(x, top - b.d * 0.5, w, b.d * 0.5, C.stoneDark, 1);
-  P.rect(x, top, w, h, C.stone, 1);
-  for (let yy = top + 10; yy < yb; yy += 10) P.line(x + 1, yy, x + w - 1, yy, C.stoneLine, 0.7);
-  P.poly([[x - 6, top + 2], [x + w / 2, top - 26], [x + w + 6, top + 2]], C.stoneLight, 1);
-  P.poly([[x + w / 2 - 14, yb], [x + w / 2 - 14, yb - 34], [x + w / 2, yb - 44], [x + w / 2 + 14, yb - 34], [x + w / 2 + 14, yb]], '#1e1a24', 1);
-  P.ellipse(x + 14, top + 6, 12, 5, C.moss); P.ellipse(x + w - 20, yb - 6, 10, 4, C.moss);
-}
-
 // Обгоревшие стены (пепелище) или старые камни (остров)
-export function drawRuin(P, b) {
-  const R = rng(Math.floor(b.seed * 1e6) + 5);
-  const { x, w, d, h } = b, yb = b.y + d, top = b.y - h;
-  const wall = b.plain ? C.stone : '#8a7f72', dark = b.plain ? C.stoneDark : '#4a403a';
-  P.rect(x, top, w, d, b.plain ? C.stoneLight : '#5b5048', 1);
-  if (!b.plain) { P.rect(x + 6, top + 6, w - 12, d - 12, '#3a322e'); for (let i = 0; i < 4; i++) P.line(x + 10 + R() * (w - 20), top + 10 + R() * (d - 20), x + 10 + R() * (w - 20), top + 10 + R() * (d - 20), '#6a5446', 3); }
-  const pts = [[x, yb], [x, yb - h]];
-  for (let i = 1; i < 7; i++) pts.push([x + (w * i) / 7, yb - h + (i % 2 ? R() * 14 : R() * 5)]);
-  pts.push([x + w, yb - h + 4], [x + w, yb]);
-  P.poly(pts, wall, 1);
-  for (let yy = yb - h + 12; yy < yb; yy += 9) P.line(x + 2, yy, x + w - 2, yy, dark, 0.8);
-  if (!b.plain) { P.ellipse(x + w * 0.3, yb - h * 0.5, 8, 10, '#2e2622'); P.ellipse(x + w * 0.7, yb - h * 0.7, 6, 8, '#2e2622'); }
-  else P.ellipse(x + w * 0.4, yb - h + 6, 10, 4, C.moss);
-}
-
 export function banner(P, x, y, w, h, t) {
   const s = Math.sin(t * 2 + x) * 2;
   P.poly([[x - w / 2, y], [x + w / 2, y], [x + w / 2 + s, y + h], [x, y + h - 9], [x - w / 2 + s, y + h]], C.banner, 1);
@@ -305,65 +174,6 @@ export function emblem(P, x, y, s) {
 }
 
 // ---------- Стены-кольцо ----------
-function bricks(P, x, y, w, h) {
-  for (let r = 0, yy = y + 14; yy < y + h - 4; r++, yy += 14) {
-    P.line(x, yy, x + w, yy, C.stoneLine, 1);
-    for (let xx = x + (r % 2) * 20; xx < x + w; xx += 40) P.line(xx, yy, xx, Math.min(yy + 14, y + h), C.stoneLine, 1);
-  }
-}
-export function drawHWall(P, o, t) {
-  const x = o.x0, w = o.w, y = o.wy, top = y - WH, face = y + WT - WH;
-  P.rect(x, top, w, WT, C.stoneLight);
-  for (let xx = x + 4; xx < x + w - 10; xx += 30) P.rect(xx, top - 12, 16, 12, C.stoneLight, 1);
-  for (let xx = x + 4; xx < x + w - 10; xx += 30) P.rect(xx, face - 10, 16, 10, C.stone, 1);
-  P.rect(x, face, w, WH, C.stone);
-  bricks(P, x, face, w, WH);
-  P.rect(x, y + WT - 8, w, 8, C.stoneDark);
-  P.line(x, top, x + w, top, OUT, P.lw); P.line(x, face, x + w, face, OUT, P.lw); P.line(x, y + WT, x + w, y + WT, OUT, P.lw);
-  if (o.eL) P.line(x, top, x, y + WT, OUT, P.lw);
-  if (o.eR) P.line(x + w, top, x + w, y + WT, OUT, P.lw);
-  for (let bx = Math.ceil((x + 120) / 500) * 500 - 120; bx < x + w - 30; bx += 500) if (bx > x + 30) banner(P, bx, face + 8, 34, 70, t);
-}
-export function drawVWall(P, o) {
-  const x = o.wx, y0 = o.y0, d = o.d, top = y0 - WH;
-  P.rect(x, top, WT, d, C.stoneLight);
-  for (let yy = top + 6; yy < top + d - 4; yy += 30) { P.rect(x, yy - 10, 12, 10, C.stoneLight, 1); P.rect(x + WT - 12, yy - 10, 12, 10, C.stone, 1); }
-  P.line(x, top, x, top + d, OUT, P.lw); P.line(x + WT, top, x + WT, top + d, OUT, P.lw);
-  if (o.face) { P.rect(x, y0 + d - WH, WT, WH, C.stone, 1); bricks(P, x, y0 + d - WH, WT, WH); }
-}
-export function drawGate(P, o) {
-  const x = o.gx, w = o.w, y = o.gy, top = y - WH, face = y + WT - WH;
-  P.rect(x, top, w, WT, C.stoneLight);
-  P.rect(x - 2, top - 14, w + 4, 14, C.stone, 1);
-  P.rect(x, face, w, WH, C.stone);
-  bricks(P, x, face, w, WH);
-  P.poly([[x + 8, y + WT], [x + 8, face + 50], [x + 22, face + 32], [x + w / 2, face + 26], [x + w - 22, face + 32], [x + w - 8, face + 50], [x + w - 8, y + WT]], '#2a2430', 1);
-  for (let xx = x + 16; xx < x + w - 10; xx += 12) P.line(xx, face + 34, xx, face + 58, C.metal, 2.5);
-  P.line(x + 12, face + 58, x + w - 12, face + 58, C.metal, 2.5);
-  P.line(x, top, x + w, top, OUT, P.lw); P.line(x, face, x + w, face, OUT, P.lw);
-  emblem(P, x + w / 2, face + 12, 10);
-}
-export function drawVGate(P, o) {
-  const x = o.wx, top = o.y0 - WH;
-  P.rect(x, top, WT, o.d, C.stone, 1);
-  for (let yy = top + 8; yy < top + o.d; yy += 12) P.line(x + 8, yy, x + WT - 8, yy, C.woodDark, 2);
-  emblem(P, x + WT / 2, top + o.d / 2, 12);
-}
-export function drawTower(P, x, y, t) {
-  const r = 54, hgt = 250, topY = y - hgt;
-  P.rect(x - r, topY, r * 2, hgt, C.stone);
-  P.ellipse(x, y, r, 17, C.stone);
-  P.line(x - r, topY, x - r, y, OUT, P.lw); P.line(x + r, topY, x + r, y, OUT, P.lw);
-  P.ctx.beginPath(); P.ctx.ellipse(x, y, r, 17, 0, 0, Math.PI); P.ctx.strokeStyle = OUT; P.ctx.lineWidth = P.lw; P.ctx.stroke();
-  P.rect(x + r * 0.35, topY, r * 0.65, hgt, 'rgba(42,34,54,0.12)');
-  for (let yy = topY + 16; yy < y; yy += 16) { P.ctx.beginPath(); P.ctx.ellipse(x, yy, r, 6, 0, 0, Math.PI); P.ctx.strokeStyle = C.stoneLine; P.ctx.lineWidth = 0.8; P.ctx.stroke(); }
-  for (const dy of [70, 150]) P.rect(x - 3, topY + dy, 6, 18, '#2e2a2b', 1);
-  P.ellipse(x, topY, r + 4, 18, C.stoneLight, 1);
-  P.ellipse(x, topY, r - 8, 12, C.stone);
-  for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; const mx = x + Math.cos(a) * (r - 1), my = topY + Math.sin(a) * 17; if (Math.sin(a) > -0.2) P.rect(mx - 6, my - 10, 12, 10, C.stoneLight, 1); }
-  P.line(x, topY - 4, x, topY - 54, OUT, 2);
-  P.poly([[x, topY - 54], [x + 22 + Math.sin(t * 3 + x) * 3, topY - 48], [x, topY - 40]], C.banner, 1);
-}
 export function drawCannon(P, x, y) {
   P.ellipse(x, y - 6, 16, 6, C.woodDark, 1);
   P.rrect(x - 5, y - 40, 10, 32, 4, C.metalDark, 1);
@@ -371,41 +181,6 @@ export function drawCannon(P, x, y) {
 }
 
 // ---------- Деревья ----------
-function treeShape(P, type, r, s, autumn) {
-  if (type === 'pine') {
-    const H = [96, 116, 136][s], w = H * 0.32;
-    P.rect(-4, -18, 8, 18, C.trunk, 1);
-    for (let i = 0; i < 3; i++) {
-      const yb = -12 - i * H * 0.24, ww = w * (1 - i * 0.22);
-      P.poly([[-ww, yb], [0, yb - H * 0.42], [ww, yb]], i % 2 ? C.pineDark : C.pine, 1);
-      P.poly([[-ww * 0.2, yb - 4], [0, yb - H * 0.36], [ww * 0.35, yb - 6]], C.pineLight);
-    }
-    return;
-  }
-  if (type === 'dead') {
-    P.rect(-4, -50, 8, 50, '#5a4a40', 1);
-    for (const [a, l, y] of [[-0.9, 26, -40], [0.8, 30, -46], [-0.4, 20, -60], [0.3, 22, -66]]) { P.line(0, y, Math.sin(a) * l, y - Math.cos(a) * l, OUT, 5); P.line(0, y, Math.sin(a) * l, y - Math.cos(a) * l, '#5a4a40', 2.5); }
-    return;
-  }
-  const birch = type === 'birch';
-  const [c, cd, cl] = birch ? [C.birch, C.birchDark, C.leafLight] : autumn ? [C.leafAutumn, C.leafAutumnDark, C.leafAutumnLight] : [C.leaf, C.leafDark, C.leafLight];
-  P.rect(-4.5, -34, 9, 34, birch ? C.birchBark : C.trunk, 1);
-  if (birch) for (let y = -30; y < -4; y += 8) P.line(-4, y, 0, y + 1, OUT, 1.2);
-  P.disc(0, -40 - r * 0.6, r, c, 1);
-  P.disc(r * 0.4, -34 - r * 0.4, r * 0.62, cd, 1);
-  P.disc(-r * 0.45, -36 - r * 0.5, r * 0.6, c, 1);
-  P.disc(-r * 0.15, -46 - r * 0.9, r * 0.55, c, 1);
-  P.disc(-r * 0.3, -48 - r * 0.85, r * 0.28, cl);
-  if (type === 'fruit') for (let i = 0; i < 7; i++) P.disc(Math.cos(i * 2.4) * r * 0.6, -40 - r * 0.6 + Math.sin(i * 2.4) * r * 0.5, 2.4, i % 2 ? '#e2423b' : '#f0b25a', 1);
-}
-export function drawTree(P, o) {
-  const r = o.r || 24, s = o.s || 0;
-  if (o.type === 'pine') { const Hh = [96, 116, 136][s], w = Hh * 0.32 + 4; cached(P, `pine|${s}`, -w, -Hh - 8, w, 6, (Q) => treeShape(Q, 'pine', r, s), o.x, o.y); return; }
-  if (o.type === 'dead') { cached(P, 'dead', -36, -96, 36, 6, (Q) => treeShape(Q, 'dead', r, 0), o.x, o.y); return; }
-  const w = r * 1.5 + 6;
-  cached(P, `${o.type}|${r}|${o.autumn ? 1 : 0}`, -w, -(52 + r * 2.4), w, 6, (Q) => treeShape(Q, o.type, r, 0, o.autumn), o.x, o.y);
-}
-
 // ---------- Камни и природа ----------
 function rockShape(P, r, h, v) {
   const R = rng(v * 97 + 11);
@@ -434,20 +209,6 @@ export function drawFlowers(P, o) { for (let i = 0; i < 6; i++) { const a = i * 
 export function drawReeds(P, o, t) { for (let i = 0; i < 5; i++) { const x = o.x - 8 + i * 4, s = Math.sin(t * 1.5 + x) * 2; P.line(x, o.y, x + s, o.y - 18 - (i % 2) * 6, C.reed, 2); if (i % 2) P.ellipse(x + s, o.y - 22, 1.8, 4, C.woodDark); } }
 
 // ---------- Особые места ----------
-export function drawWatchtower(P, x, y) {
-  const r = 46, hgt = 300, topY = y - hgt;
-  P.rect(x - r, topY, r * 2, hgt, C.stoneDark);
-  P.ellipse(x, y, r, 15, C.stoneDark);
-  P.line(x - r, topY, x - r, y, OUT, P.lw); P.line(x + r, topY, x + r, y, OUT, P.lw);
-  P.ctx.beginPath(); P.ctx.ellipse(x, y, r, 15, 0, 0, Math.PI); P.ctx.strokeStyle = OUT; P.ctx.lineWidth = P.lw; P.ctx.stroke();
-  for (let yy = topY + 16; yy < y; yy += 16) P.line(x - r + 2, yy, x + r - 2, yy, '#7a7262', 0.8);
-  P.rect(x + r * 0.3, topY, r * 0.7, hgt, 'rgba(42,34,54,0.14)');
-  for (const dy of [60, 140, 220]) P.rect(x - 4, topY + dy, 8, 22, '#2a2430', 1);
-  P.poly([[x - 30, topY + 120], [x - 14, topY + 180], [x - 26, topY + 240]], C.moss);
-  P.ellipse(x, topY, r + 2, 15, C.stone, 1); P.ellipse(x, topY, r - 8, 10, '#7a7262');
-  P.poly([[x - r - 2, topY], [x - r, topY - 20], [x - r + 14, topY - 12], [x - r + 24, topY - 26], [x - r + 34, topY - 6], [x - 6, topY - 4]], C.stone, 1);
-  P.poly([[x + 10, topY - 4], [x + 22, topY - 18], [x + 32, topY - 8], [x + r + 2, topY - 30], [x + r + 2, topY]], C.stone, 1);
-}
 export function drawPillar(P, x, y) {
   cached(P, 'pillar', -44, -236, 44, 8, (Q) => {
     Q.poly([[-34, 0], [-28, -80], [-22, -170], [-14, -222], [6, -230], [18, -200], [26, -120], [36, 0]], C.rock, 1);
@@ -772,88 +533,6 @@ export function drawHero(P, p, look, t) {
 
 // ---------- Колосс ----------
 // Каменный великан. В покое ~H пикселей ростом. Ядро — бирюзовый камень на загривке.
-export function drawColossus(P, c, t, q, night) {
-  const k = c.H / 100, ctx = P.ctx, lw = P.lw, A0 = ctx.globalAlpha;
-  const dirA = c.a, fx = Math.cos(dirA), fy = Math.sin(dirA);
-  const view = Math.abs(fx) > Math.abs(fy) * 0.9 ? 'side' : fy < 0 ? 'up' : 'down';
-  const flip = view === 'side' && fx < 0;
-  const ph = Math.sin(c.walk), bob = Math.abs(Math.cos(c.walk)) * 1.5;
-  const st = c.state, kneel = st === 'stagger' ? Math.min(1, c.st / 0.4) : 0;
-  const lift = st === 'windup' ? Math.min(1, c.st / 0.7) : 0;
-  const swipe = st === 'swipe' ? Math.min(1, c.st / 0.35) : 0;
-  const dying = st === 'dying' ? Math.min(1, c.st / 2) : 0;
-  // тень и круг удара
-  P.ellipse(c.x, c.y, 34 * k, 9 * k, C.shadow);
-  if (st === 'windup') {
-    const tr = c.stompR * (0.4 + 0.6 * lift);
-    ctx.globalAlpha = A0 * (0.35 + 0.3 * Math.sin(t * 20));
-    P.ellipse(c.tx, c.ty, tr, tr * 0.55, 'rgba(200,50,43,0.35)'); ctx.strokeStyle = C.banner; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(c.tx, c.ty, c.stompR, c.stompR * 0.55, 0, 0, 7); ctx.stroke();
-    ctx.globalAlpha = A0;
-  }
-  ctx.save();
-  ctx.translate(c.x, c.y + dying * 10);
-  if (dying) { ctx.globalAlpha = A0 * (1 - dying * 0.85); ctx.rotate(dying * 0.25 * (flip ? -1 : 1)); }
-  ctx.scale(flip ? -k : k, k);
-  P.lw = lw / k;
-  const body = c.hitT > 0 ? C.colossusLight : C.colossus, dark = C.colossusDark;
-  const dy = kneel * 50, by = -bob + dy, lh = Math.max(10, 42 - dy);
-  const legs = () => {
-    if (view === 'side') {
-      P.rrect(-9 + ph * 8 * (1 - kneel), -lh, 14, lh - Math.max(0, ph) * 4 * (1 - kneel), 5, dark, 1);
-      P.rrect(-5 - ph * 8 * (1 - kneel), -lh, 14, Math.max(6, lh - Math.max(0, -ph) * 4 - lift * 14), 5, body, 1);
-    } else {
-      P.rrect(-18, -lh, 14, lh - Math.max(0, ph) * 5 * (1 - kneel), 5, body, 1);
-      P.rrect(4, -lh, 14, Math.max(6, lh - Math.max(0, -ph) * 5 * (1 - kneel) - lift * 16), 5, body, 1);
-      P.line(-14, -lh * 0.5, -8, -lh * 0.45, dark, 1.5);
-    }
-  };
-  const torso = () => {
-    P.poly([[-26, -84 + by], [26, -84 + by], [21, -40 + by], [-21, -40 + by]], body, 1);
-    P.poly([[6, -84 + by], [26, -84 + by], [21, -40 + by], [8, -40 + by]], dark);
-    P.line(-12, -76 + by, -4, -60 + by, C.core, 1.4); P.line(-4, -60 + by, -10, -48 + by, C.core, 1.4);
-    P.ellipse(-18, -82 + by, 9, 4, C.moss);
-  };
-  const arm = (side, back) => {
-    const sx = side * 26, swing = view === 'side' ? -ph * 10 * side : ph * 4;
-    const sw = side === 1 ? swipe : 0;
-    const ex = sx + side * (4 + sw * 30), ey = -40 + by + swing - sw * 26;
-    P.poly([[sx - 6, -82 + by], [sx + 6, -82 + by], [ex + 7, ey], [ex - 7, ey]], back ? dark : body, 1);
-    P.disc(ex, ey + 4, 8, back ? dark : body, 1);
-  };
-  const head = () => {
-    const hy = -100 + by;
-    P.rrect(-12, hy, 24, 20, 6, body, 1);
-    if (view === 'up') return;
-    const blink = (t + c.seed) % 5 < 0.15;
-    if (!blink) {
-      const ex = view === 'side' ? [4] : [-6, 6];
-      for (const e of ex) { P.rect(e - 3, hy + 8, 6, 3, C.core); if (q.light) P.glow(e, hy + 9, 10, C.core, night ? 0.7 : 0.4); }
-    }
-    P.line(-7, hy + 15, 7, hy + 15, dark, 1.6);
-  };
-  const core = () => {
-    const pulse = 0.6 + 0.4 * Math.sin(t * 4);
-    const x = view === 'side' ? -10 : 0, y = -84 + by;
-    P.disc(x, y, 5.5, C.core, 1); P.disc(x - 1.5, y - 1.5, 1.8, '#e6fffb');
-    if (q.light) P.glow(x, y, 18, C.core, 0.45 * pulse);
-    for (let i = 0; i < c.maxHp - c.hp; i++) P.line(x - 4 + i * 3, y - 5, x - 2 + i * 3, y + 4, OUT, 1.2);
-  };
-  if (view === 'up') { legs(); arm(-1); arm(1); torso(); head(); core(); }
-  else if (view === 'side') { arm(-1, true); legs(); torso(); core(); head(); arm(1); }
-  else { core(); legs(); arm(-1); arm(1); torso(); head(); }
-  P.lw = lw;
-  ctx.restore();
-  // полоска ядра над головой
-  if (c.hp < c.maxHp && !dying) {
-    const w = 46, x0 = c.x - w / 2, y0 = c.y - c.H * 1.08 - 6;
-    P.rrect(x0 - 1, y0 - 1, w + 2, 6, 3, OUT); P.rrect(x0, y0, (w * c.hp) / c.maxHp, 4, 2, C.core);
-  }
-  if (c.stagger > 0 && !dying) {
-    const w = 46, x0 = c.x - w / 2, y0 = c.y - c.H * 1.08 + 2;
-    P.rrect(x0, y0, w * Math.min(1, c.stagger / c.staggerMax), 3, 1.5, '#ffe08a');
-  }
-}
-
 // ---------- Пузырь с репликой ----------
 export function bubble(P, x, y, text, a, name) {
   const ctx = P.ctx;

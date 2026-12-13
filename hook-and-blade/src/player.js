@@ -1,7 +1,7 @@
 // Герой: ходьба по земле и крышам, лазание, плавание, рывок паром,
 // крюк (подлёт к зацепке и бросок), полёт, комбо клинками, урон и возрождение.
 import { CFG } from './config.js';
-import { resolve, floorAt } from './world.js';
+import { resolve, floorAt, climbTarget } from './world.js';
 
 const R = 7; // радиус тела для столкновений
 
@@ -110,14 +110,18 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
     const kk = Math.min(1, CFG.accel * dt);
     p.vx += (nx * sp - p.vx) * kk; p.vy += (ny * sp - p.vy) * kk;
     p.x += p.vx * dt; p.y += p.vy * dt;
+    p.bump = null;
     resolve(world, p, R);
+    if (parkour(p, world, nx, ny, mag, dt, fx)) return turn(p);
     settle(p, world, fx);
     const s = Math.hypot(p.vx, p.vy);
     if (s > 10) { const prev = p.walkT; p.walkT += dt * s / 9; if (Math.floor(prev / 2) !== Math.floor(p.walkT / 2)) fx.sound(p.swim ? 'paddle' : 'step'); } else p.walkT = 0;
   } else if (p.mode === 'dash') {
     p.dashT -= dt;
     p.x += p.vx * dt; p.y += p.vy * dt;
+    p.bump = null;
     resolve(world, p, R);
+    if (parkour(p, world, p.vx / CFG.dashSpeed, p.vy / CFG.dashSpeed, 1, dt, fx)) return turn(p);
     if (Math.random() < 0.6) fx.puff(p.x, p.y, 1, p.z + 4);
     if (p.dashT <= 0) { p.mode = 'ground'; p.vx *= 0.4; p.vy *= 0.4; }
     else settle(p, world, fx);
@@ -162,18 +166,55 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
     if (Math.floor(c.t * 6) !== Math.floor((c.t - dt) * 6)) fx.sound('climb');
   }
 
-  // поворот спрайта
+  turn(p);
+}
+
+// поворот спрайта
+function turn(p) {
   const fxv = p.face.x, fyv = p.face.y;
   if (p.mode === 'climb') { p.dir = 'up'; p.flip = false; }
   else if (Math.abs(fxv) > Math.abs(fyv) * 1.1) { p.dir = 'side'; p.flip = fxv < 0; }
   else { p.dir = fyv < 0 ? 'up' : 'down'; p.flip = false; }
 }
 
-// Опора под ногами: шаг вверх на ступеньку или падение с края
+// Паркур: невысокое препятствие перепрыгиваем сами, на высокое — лезем,
+// если упираться в него чуть дольше трети секунды.
+function parkour(p, world, nx, ny, mag, dt, fx) {
+  const b = p.bump;
+  if (!b || p.swim || mag < 0.35 || (b.t === 'circle' && b.r < 12)) { p.pushT = 0; return false; }
+  // упираемся ли в препятствие лицом
+  let cx, cy;
+  if (b.t === 'circle') { cx = b.x; cy = b.y; } else { cx = Math.max(b.x, Math.min(p.x, b.x + b.w)); cy = Math.max(b.y, Math.min(p.y, b.y + b.d)); }
+  const dx = cx - p.x, dy = cy - p.y, d = Math.hypot(dx, dy) || 1;
+  if ((dx * nx + dy * ny) / d < 0.45) { p.pushT = 0; return false; }
+  const dh = b.h - p.z;
+  if (dh <= 64 && !(b.z0 && p.z + 30 < b.z0)) {
+    p.mode = 'air'; p.atk = null; p.pushT = 0;
+    p.vz = Math.sqrt(2 * CFG.gravity * (dh + 16));
+    const sp = Math.max(130, Math.hypot(p.vx, p.vy));
+    p.vx = nx * sp; p.vy = ny * sp;
+    fx.sound('climb'); fx.puff(p.x, p.y, 3, p.z + 2);
+    return true;
+  }
+  p.pushT = (p.pushT || 0) + dt;
+  if (p.pushT > 0.35) {
+    const t = climbTarget(world, p, nx, ny);
+    p.pushT = 0;
+    if (t) { startClimb(p, t, fx); return true; }
+  }
+  return false;
+}
+
+// Опора под ногами: шаг вверх на ступеньку или падение с края (на бегу — прыжок)
 function settle(p, world, fx) {
   const f = floorAt(world, p.x, p.y, p.z);
   if (f > p.z) p.z = f;
-  else if (f < p.z - 1) { p.mode = 'air'; p.vz = 0; p.atk = null; return; }
+  else if (f < p.z - 1) {
+    p.mode = 'air'; p.atk = null;
+    p.vz = p.z > 30 && Math.hypot(p.vx, p.vy) > 140 ? 230 : 0;
+    if (p.vz) { const s = Math.hypot(p.vx, p.vy); p.vx *= 210 / s; p.vy *= 210 / s; }
+    return;
+  }
   const was = p.swim;
   p.swim = p.z <= 0 && world.waterAt(p.x, p.y);
   if (p.swim && !was) fx.splash(p.x, p.y);

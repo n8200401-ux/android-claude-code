@@ -4,8 +4,10 @@ import { CFG, C } from './config.js';
 import { createPainter } from './painter.js';
 import { createWorld, floorAt, climbTarget, RING } from './world.js';
 import * as D from './draw.js';
+import * as R25 from './r25.js';
+import { pr, billboard } from './r25.js';
 import { createPlayer, updatePlayer, startClimb, hurtPlayer, respawn } from './player.js';
-import { createColossi, updateColossi, hurtColossus, coreZ, bodyR, snapshot, applySnapshot, smoothColossi } from './colossus.js';
+import { createColossi, updateColossi, hurtColossus, corePos, bodyR, snapshot, applySnapshot, smoothColossi } from './colossus.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createQuests, QUESTS, loadSave, writeSave, clearSave } from './quests.js';
@@ -52,14 +54,18 @@ D.makePatterns(ctx, world);
 
 // ---------- размер холста и камера ----------
 let cw = 0, ch = 0, baseZoom = 1, zoom = 1, zoomMul = 1;
+// авто-разрешение: если кадров мало, холст становится чуть мельче, потом возвращается
+let dynScale = 1, slowT = 0, fastT = 0;
 const cam = { x: player.x, y: player.y, shake: 0 };
 function resize() {
   cw = innerWidth; ch = innerHeight;
-  canvas.width = Math.round(cw * q.scale); canvas.height = Math.round(ch * q.scale);
+  const qs = q.scale * dynScale;
+  canvas.width = Math.round(cw * qs); canvas.height = Math.round(ch * qs);
   canvas.style.width = cw + 'px'; canvas.style.height = ch + 'px';
   baseZoom = Math.min(cw, ch) / CFG.viewMin;
   if (Math.max(cw, ch) / baseZoom > 900) baseZoom = Math.max(cw, ch) / 900;
-  D.setCacheScale(q.scale * baseZoom, 1.7 / baseZoom);
+  D.setCacheScale(qs * baseZoom, 1.7 / baseZoom);
+  R25.setSpriteScale(qs * baseZoom, 1.7 / baseZoom);
 }
 addEventListener('resize', resize);
 resize();
@@ -82,7 +88,7 @@ const fx = {
     if (name === 'climbed' && a && a.h >= 40) checkRoof();
   },
 };
-function sparks(x, y, color, n = 8) { if (!q.fx) return; for (let i = 0; i < n; i++) { const a = rnd(0, 6.28), s = rnd(120, 260); addPart({ x, y, z: 0, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.6, vz: 0, life: rnd(0.15, 0.3), r: 1.6, c: color, spark: true }); } }
+function sparks(x, y, z, color, n = 8) { if (!q.fx) return; for (let i = 0; i < n; i++) { const a = rnd(0, 6.28), s = rnd(120, 260); addPart({ x, y, z, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.6, vz: 0, life: rnd(0.15, 0.3), r: 1.6, c: color, spark: true }); } }
 
 // ---------- удар: попадания ----------
 function inArc(p, a, tx, ty, r) {
@@ -98,20 +104,20 @@ function doAttack(p, a) {
   for (const d of world.dummies) if (p.z < 40 && inArc(p, a, d.x, d.y, a.r + 10)) {
     d.wob = 1; d.hits++; quests.add('dummyHits'); hit = true;
     if (q.fx) for (let i = 0; i < 8; i++) addPart({ x: d.x, y: d.y, z: 30, vx: rnd(-90, 90), vy: rnd(-60, 60), vz: rnd(40, 160), life: rnd(0.5, 0.9), r: rnd(1.5, 2.5), c: C.hay, g: 500, straw: true });
-    sparks(d.x, d.y - 30, '#fff8d0', 5);
+    sparks(d.x, d.y, 30, '#fff8d0', 5);
   }
   const speed = Math.hypot(p.vx, p.vy);
   for (const c of colossi) {
     if (!c.alive || c.state === 'dying') continue;
-    const dist = Math.hypot(c.x - p.x, c.y - p.y), cz = coreZ(c);
+    const cp = corePos(c), cz = cp.z, cdist = Math.hypot(cp.x - p.x, cp.y - p.y);
     let part = null;
-    if (Math.abs(p.z - cz) < 60 && dist < 64 + c.H * 0.12) part = 'core';
+    if (Math.abs(p.z - cz) < 70 && cdist < 56 + c.H * 0.1) part = 'core';
     else if (p.z < 70 && inArc(p, a, c.x, c.y, a.r + bodyR(c))) part = 'leg';
     if (!part) continue;
     const dmg = part === 'core' ? a.dmg + (speed > 380 ? 1 : 0) : a.dmg;
     hit = true; c.hitT = 0.15;
-    if (part === 'core') { audio.core(); sparks(c.x, c.y - cz, C.core, 14); ui.toast(dmg > a.dmg ? 'Удар на скорости по ядру!' : 'Попал в ядро!', 1.2); }
-    else { audio.hit(); sparks(c.x, c.y - 30, '#e6e2f0', 8); }
+    if (part === 'core') { audio.core(); sparks(cp.x, cp.y, cz, C.core, 14); ui.toast(dmg > a.dmg ? 'Удар на скорости по ядру!' : 'Попал в ядро!', 1.2); }
+    else { audio.hit(); sparks(c.x, c.y, 30, '#e6e2f0', 8); }
     if (net.role === 'guest') net.send({ t: 'hitc', id: c.id, part, dmg });
     else if (hurtColossus(c, part, dmg)) killColossus(c, true);
     else if (c.state === 'stagger' && c.st < 0.05) ui.toast('Колосс рухнул на колено — бей в ядро!', 2);
@@ -203,7 +209,7 @@ function doAction(a) {
   } else if (a.kind === 'chest') {
     a.c.opened = true; const n = 3 + Math.floor(Math.random() * 3);
     quests.add('chests'); quests.add('shards', n); audio.chest();
-    sparks(a.c.x, a.c.y - a.c.z - 10, C.lantern, 14);
+    sparks(a.c.x, a.c.y, a.c.z + 10, C.lantern, 14);
     ui.toast(`Тайник! +${n} осколков`, 2.2); doSave();
   } else if (a.kind === 'berry') {
     a.b.ready = false; a.b.t = 90; audio.eat();
@@ -230,6 +236,7 @@ function scan() {
   if (Math.hypot(p.x - world.camp.x, p.y - world.camp.y) < 260) quests.flag('camp');
   if (night() && Math.hypot(p.x - circleSite.x, p.y - circleSite.y) < 180 && quests.flag('circleNight')) { audio.whisper(); ui.toast('Камни шепчут. Ты не разбираешь слов. Пока.', 3.4); }
   for (const s of world.sites) if (Math.hypot(p.x - s.x, p.y - s.y) < s.r + 40 && quests.flag('site:' + s.name)) ui.toast(s.name, 2);
+  for (const f of world.forests) if (((p.x - f.x) / f.rx) ** 2 + ((p.y - f.y) / f.ry) ** 2 < 0.7 && quests.flag('site:' + f.name)) ui.toast(f.name + ' — деревья выше колоссов', 2.6);
   // разведка: чем выше стоишь, тем больше видно
   let r = 360 + Math.max(0, p.z) * 3.2;
   for (const sp of world.scoutPoints) if (Math.hypot(p.x - sp.x, p.y - sp.y) < 60 && p.z >= sp.z - 12) {
@@ -321,7 +328,7 @@ function update(dt) {
 
   // зацепки на Колоссах двигаются вместе с ними
   const dyn = [];
-  for (const c of colossi) if (c.alive && c.state !== 'dying') { c.anchor.x = c.x; c.anchor.y = c.y; c.anchor.h = coreZ(c) + 8; dyn.push(c.anchor); }
+  for (const c of colossi) if (c.alive && c.state !== 'dying') { const cp = corePos(c); c.anchor.x = cp.x; c.anchor.y = cp.y; c.anchor.h = cp.z + 8; dyn.push(c.anchor); }
   updatePlayer(player, input, world, dt, fx, dyn);
   // нельзя пройти сквозь Колосса
   if (player.mode !== 'zip') for (const c of colossi) if (c.alive && player.z < c.H * 0.7) {
@@ -365,7 +372,7 @@ function update(dt) {
 
   // дым из труб и частицы
   if (q.fx) for (const b of visibleThings) if (b.chimney && Math.random() < dt * 1.2)
-    addPart({ x: b.chimney.x, y: b.chimney.y, z: 0, vx: rnd(6, 14), vy: 0, vz: rnd(14, 22), life: rnd(2, 3), r: 4, grow: 6, c: '#d9d4e2', g: 0, smoke: true });
+    addPart({ x: b.chimney.x, y: b.chimney.y, z: b.chimney.z, vx: rnd(6, 14), vy: 0, vz: rnd(14, 22), life: rnd(2, 3), r: 4, grow: 6, c: '#d9d4e2', g: 0, smoke: true });
   for (let i = parts.length - 1; i >= 0; i--) {
     const s = parts[i];
     s.life -= dt; if (s.life <= 0) { parts.splice(i, 1); continue; }
@@ -399,6 +406,7 @@ const HERO = { skin: C.skin[0], hair: '#3b2a26', cloth: '#9c6b44', pants: '#ece4
 const FRIEND = { skin: C.skin[1], hair: '#a8643a', cloth: '#5a6f8f', pants: '#ece4d4', cloak: '#8a3b34', hero: true };
 let visibleThings = [];
 function drawPlayerAt(p, look, alpha = 1) {
+  ctx.save(); billboard(ctx, p.x, p.y);
   ctx.globalAlpha = alpha * (p.inv > 0 && Math.floor(time * 20) % 2 ? 0.45 : 1);
   const L = { ...look, shadow: false, air: p.mode === 'air' || p.mode === 'zip', blink: (time % 4) < 0.12 };
   if (p.swim) {
@@ -407,21 +415,21 @@ function drawPlayerAt(p, look, alpha = 1) {
     ctx.restore();
     ctx.globalAlpha = 0.8; P.ellipse(p.x, p.y + 1, 12 + Math.sin(time * 4) * 1.5, 4, null, 0); ctx.strokeStyle = C.waterLight; ctx.lineWidth = 1.5; ctx.stroke();
   } else D.drawHero(P, p, L, time);
-  ctx.globalAlpha = 1;
+  ctx.restore();
 }
 function groundShadow(p) {
-  const f = floorAt(world, p.x, p.y, p.z), dz = Math.max(0, p.z - f);
-  P.ellipse(p.x, p.y - f, Math.max(4, 9 - dz * 0.02), Math.max(1.5, 3 - dz * 0.006), C.shadow);
+  const f = floorAt(world, p.x, p.y, p.z), dz = Math.max(0, p.z - f), s = R25.sc(f), q2 = pr(p.x, p.y, f);
+  P.ellipse(q2[0], q2[1], Math.max(4, 9 - dz * 0.02) * s, Math.max(1.5, 3 - dz * 0.006) * s, C.shadow);
 }
 function drawRope(p, hook, k) {
   if (!hook) return;
-  const ax = hook.x, ay = hook.y - hook.h, sx = p.x, sy = p.y - p.z - 16;
+  const [ax, ay] = pr(hook.x, hook.y, hook.h), [sx, sy] = pr(p.x, p.y, p.z + 16);
   const ex = sx + (ax - sx) * k, ey = sy + (ay - sy) * k;
   P.line(sx, sy, ex, ey, C.outline, 2.6); P.line(sx, sy, ex, ey, '#d9d4e2', 1.2);
   if (k >= 1) P.disc(ax, ay, 3.5, C.metal, 1);
 }
 function drawReticle(a) {
-  const x = a.x, y = a.y - a.h, r = 9 + Math.sin(time * 6) * 1.5;
+  const [x, y] = pr(a.x, a.y, a.h), r = 9 + Math.sin(time * 6) * 1.5;
   ctx.save(); ctx.translate(x, y); ctx.rotate(time * 1.5);
   for (const [col, w] of [['rgba(42,34,54,.75)', 4], [a.kind === 'colossus' ? '#ff6a5a' : player.mode === 'air' ? '#4ff0d1' : '#ffe08a', 2]]) {
     ctx.strokeStyle = col; ctx.lineWidth = w;
@@ -431,8 +439,9 @@ function drawReticle(a) {
 }
 
 const lightC = document.createElement('canvas'), lg = lightC.getContext('2d');
+let forestK = 0;
 function render() {
-  const s = q.scale;
+  const s = q.scale * dynScale;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = C.fogDark; ctx.fillRect(0, 0, canvas.width, canvas.height);
   const sh = cam.shake > 0.2 ? cam.shake : 0;
@@ -442,9 +451,11 @@ function render() {
   const vw = cw / zoom, vh = ch / zoom;
   const v = { x0: cam.x - vw / 2, x1: cam.x + vw / 2, y0: cam.y - vh / 2, y1: cam.y + vh / 2 };
   const isNight = night();
+  R25.setView(cam.x, cam.y, settings.depth ? CFG.lean : 0);
+  R25.setFocus(player.x, player.y, player.z);
 
   D.drawGround(P, world, v, time, q);
-  visibleThings = world.thingsG.query(v.x0 - 280, v.y0 - 120, v.x1 + 280, v.y1 + 480);
+  visibleThings = world.thingsG.query(v.x0 - 280, v.y0 - 150, v.x1 + 280, v.y1 + 650);
   if (q.shadows) D.drawShadows(P, visibleThings);
 
   // всё, что стоит на земле, — по глубине
@@ -456,23 +467,37 @@ function render() {
   const inV = (x, y) => x > v.x0 - 120 && x < v.x1 + 120 && y > v.y0 - 60 && y < v.y1 + 300;
   for (const n of world.npcs) if (inV(n.x, n.y)) list.push({ k: n.y, npc: n });
   for (const g of world.guards) if (inV(g.x, g.y)) list.push({ k: g.y + 41, guard: g });
-  for (const c of colossi) if (c.alive && inV(c.x, c.y - 200)) list.push({ k: c.y, col: c });
+  for (const c of colossi) if (c.alive && c.x > v.x0 - 300 && c.x < v.x1 + 300 && c.y > v.y0 - 120 && c.y < v.y1 + c.H * 1.3 + 120) list.push({ k: c.y, col: c });
   const hiMe = player.z > 26 || player.mode === 'zip';
   if (!hiMe) list.push({ k: player.y, me: true });
   const hiF = friend && (friend.z > 26 || friend.mode === 'zip');
   if (friend && !hiF) list.push({ k: friend.y, fr: true });
   list.sort((a, b) => a.k - b.k);
+  const look = { x: player.x, y: player.y };
   for (const it of list) {
     if (it.me) { groundShadow(player); drawPlayerAt(player, HERO); continue; }
     if (it.fr) { groundShadow(friend); drawPlayerAt(friend, FRIEND); continue; }
-    if (it.npc) { const n = it.npc; if (n.scarecrow) D.drawScarecrow(P, n, time, n.look); else D.person(P, n.x, n.y, n.dir, n.walkT ? Math.floor(n.walkT) % 4 : 0, n.flip, { ...n.look, kid: n.kid, spear: n.guard }, n.z); continue; }
-    if (it.guard) { const g = it.guard; P.ellipse(g.x, g.y - g.z, 9, 3, C.shadow); D.person(P, g.x, g.y, 'side', Math.floor(g.walkT) % 4, g.dir < 0, { skin: C.skin[0], hair: C.hair[1], cloth: '#7a7f8a', pants: '#3d4a5a', hat: 'helmet', spear: true, shadow: false }, g.z); continue; }
-    if (it.col) { D.drawColossus(P, it.col, time, q, isNight); continue; }
+    if (it.npc) {
+      const n = it.npc;
+      ctx.save(); billboard(ctx, n.x, n.y);
+      if (n.scarecrow) D.drawScarecrow(P, n, time, n.look); else D.person(P, n.x, n.y, n.dir, n.walkT ? Math.floor(n.walkT) % 4 : 0, n.flip, { ...n.look, kid: n.kid, spear: n.guard }, n.z);
+      ctx.restore(); continue;
+    }
+    if (it.guard) {
+      const g = it.guard, gs = pr(g.x, g.y, g.z);
+      P.ellipse(gs[0], gs[1], 9, 3, C.shadow);
+      ctx.save(); billboard(ctx, g.x, g.y);
+      D.person(P, g.x, g.y, 'side', Math.floor(g.walkT) % 4, g.dir < 0, { skin: C.skin[0], hair: C.hair[1], cloth: '#7a7f8a', pants: '#3d4a5a', hat: 'helmet', spear: true, shadow: false }, g.z);
+      ctx.restore(); continue;
+    }
+    if (it.col) { R25.drawColossus(P, it.col, time, q, isNight, look); continue; }
     drawThing(it.o, isNight);
   }
 
   // Колоссы просвечивают сквозь кроны, чтобы бой не терялся в лесу
-  for (const it of list) if (it.col && Math.hypot(it.col.x - player.x, it.col.y - player.y) < 700) { ctx.globalAlpha = 0.22; D.drawColossus(P, it.col, time, q, isNight); ctx.globalAlpha = 1; }
+  const TALL = new Set(['giant', 'house', 'church', 'barracks', 'cottage', 'tower', 'watchtower', 'hwall', 'gate']);
+  const hidden = (c) => visibleThings.some((o) => TALL.has(o.kind) && (o.sortY !== undefined ? o.sortY : o.y) > c.y && (o.sortY !== undefined ? o.sortY : o.y) < c.y + 700 && Math.abs((o.cx !== undefined ? o.cx : o.x) - c.x) < 260);
+  for (const it of list) if (it.col && Math.hypot(it.col.x - player.x, it.col.y - player.y) < 700 && hidden(it.col)) { ctx.globalAlpha = 0.22; R25.drawColossus(P, it.col, time, q, isNight, look); ctx.globalAlpha = 1; }
   // герой и друг в воздухе — поверх всего
   if (hiMe) { groundShadow(player); }
   if (hiF) groundShadow(friend);
@@ -481,22 +506,23 @@ function render() {
   else drawPlayerAt(player, HERO, 0.28); // силуэт сквозь дома
   if (player.hook) drawRope(player, { x: player.hook.a.x, y: player.hook.a.y, h: player.hook.a.h }, Math.min(1, player.hook.t / player.hook.shoot));
   if (friend && friend.hook) drawRope(friend, friend.hook, friend.hook.k);
-  if (friend) D.nameTag(P, friend.x, friend.y - friend.z - 40, '♦ друг');
+  if (friend) { const t2 = pr(friend.x, friend.y, friend.z + 40); D.nameTag(P, t2[0], t2[1], '♦ друг'); }
 
   // осколки ядра
   for (const sd of pickups) {
-    const x = sd.x, y = sd.y - sd.z;
+    const [x, y] = pr(sd.x, sd.y, sd.z);
     if (q.light) P.glow(x, y - 4, 16, C.core, 0.4);
     P.poly([[x, y - 10], [x + 4, y - 4], [x, y + 1], [x - 4, y - 4]], C.core, 1);
   }
   // частицы
   for (const s2 of parts) {
-    if (s2.x < v.x0 - 50 || s2.x > v.x1 + 50 || s2.y < v.y0 - 50 || s2.y > v.y1 + 300) continue;
+    if (s2.x < v.x0 - 200 || s2.x > v.x1 + 200 || s2.y < v.y0 - 50 || s2.y > v.y1 + 600) continue;
     ctx.globalAlpha = Math.min(1, s2.life / s2.max * 1.4) * (s2.smoke ? 0.55 : 0.9);
-    if (s2.straw) P.line(s2.x - 2, s2.y - s2.z, s2.x + 2, s2.y - s2.z - 1, s2.c, s2.r);
-    else if (s2.spark) P.line(s2.x, s2.y - s2.z, s2.x - s2.vx * 0.03, s2.y - s2.z - s2.vy * 0.03, s2.c, 2);
-    else if (s2.rock) P.rect(s2.x - s2.r / 2, s2.y - s2.z - s2.r / 2, s2.r, s2.r, s2.c, 1);
-    else P.disc(s2.x, s2.y - s2.z, s2.r, s2.c);
+    const [X, Y] = pr(s2.x, s2.y, s2.z);
+    if (s2.straw) P.line(X - 2, Y, X + 2, Y - 1, s2.c, s2.r);
+    else if (s2.spark) P.line(X, Y, X - s2.vx * 0.03, Y - s2.vy * 0.03, s2.c, 2);
+    else if (s2.rock) P.rect(X - s2.r / 2, Y - s2.r / 2, s2.r, s2.r, s2.c, 1);
+    else P.disc(X, Y, s2.r, s2.c);
   }
   ctx.globalAlpha = 1;
   if (player.target) drawReticle(player.target);
@@ -505,20 +531,40 @@ function render() {
   if (tgt && player.mode !== 'dead') {
     const dx = tgt.x - player.x, dy = tgt.y - player.y, d = Math.hypot(dx, dy);
     if (d > 260) {
-      const a = Math.atan2(dy, dx), r = 34, x = player.x + Math.cos(a) * r, y = player.y - player.z - 8 + Math.sin(a) * r * 0.6;
+      const [bx, by] = pr(player.x, player.y, player.z + 8);
+      const a = Math.atan2(dy, dx), r = 34, x = bx + Math.cos(a) * r, y = by + Math.sin(a) * r * 0.6;
       ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.globalAlpha = 0.75 + 0.2 * Math.sin(time * 4);
       P.poly([[8, 0], [-4, -6], [-1, 0], [-4, 6]], '#ffe08a', 1); ctx.restore(); ctx.globalAlpha = 1;
     }
   }
   // реплики поверх всего
   for (const n of world.npcs) if (n.bubble && inV(n.x, n.y)) {
-    const b = n.bubble, a = Math.min(1, b.t * 3, (b.max - b.t) * 6);
-    D.bubble(P, n.x, n.y - n.z - (n.kid ? 30 : n.scarecrow ? 62 : 38), b.text, a, b.name);
+    const b = n.bubble, a = Math.min(1, b.t * 3, (b.max - b.t) * 6), [bx, by] = pr(n.x, n.y, n.z + (n.kid ? 30 : n.scarecrow ? 62 : 38));
+    D.bubble(P, bx, by, b.text, a, b.name);
   }
 
-  // ---------- свет: ночь, фонари, виньетка ----------
+  // ---------- лес: лучи солнца и дымка; ночь, фонари, виньетка ----------
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   const W2 = canvas.width, H2 = canvas.height, dk = darkness();
+  forestK += (world.forestAt(player.x, player.y) - forestK) * 0.05;
+  if (q.light && forestK > 0.02) {
+    ctx.fillStyle = `rgba(34,58,46,${0.16 * forestK})`; ctx.fillRect(0, 0, W2, H2);
+    if (dk < 0.9) {
+      const sun = (1 - dk) * forestK, zz = s * zoom;
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 6; i++) {
+        const span = W2 + H2, x = (((i * 613 + 211) - cam.x * zz * 0.9) % span + span) % span - H2 * 0.4, w = (40 + (i % 3) * 36) * zz;
+        const a = 0.05 + 0.035 * Math.sin(time * 0.4 + i * 1.7);
+        const g = ctx.createLinearGradient(0, 0, 0, H2);
+        g.addColorStop(0, `rgba(255,236,190,${a * sun})`); g.addColorStop(1, 'rgba(255,236,190,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + w, 0); ctx.lineTo(x + w + H2 * 0.45, H2); ctx.lineTo(x + H2 * 0.45, H2); ctx.fill();
+      }
+      ctx.restore();
+    }
+    const mg = ctx.createLinearGradient(0, H2 * 0.45, 0, H2);
+    mg.addColorStop(0, 'rgba(214,226,214,0)'); mg.addColorStop(1, `rgba(214,226,214,${0.2 * forestK})`);
+    ctx.fillStyle = mg; ctx.fillRect(0, 0, W2, H2);
+  }
   if (dk > 0.01) {
     const ls = 0.25, lw2 = Math.ceil(W2 * ls), lh2 = Math.ceil(H2 * ls);
     if (lightC.width !== lw2 || lightC.height !== lh2) { lightC.width = lw2; lightC.height = lh2; }
@@ -527,21 +573,21 @@ function render() {
     lg.fillStyle = `rgba(16,20,52,${0.74 * dk})`; lg.fillRect(0, 0, lw2, lh2);
     lg.globalCompositeOperation = 'destination-out';
     const m = s * zoom * ls, offX = (cw / 2 - cam.x * zoom) * s * ls, offY = (ch / 2 - cam.y * zoom) * s * ls;
-    const hole = (x, y, r, a = 1) => {
-      const sx = x * m + offX, sy = y * m + offY, sr = r * m;
+    const hole = (x, y, z, r, a = 1) => {
+      const p2 = pr(x, y, z), sx = p2[0] * m + offX, sy = p2[1] * m + offY, sr = r * m;
       if (sx < -sr || sy < -sr || sx > lw2 + sr || sy > lh2 + sr) return;
       const g = lg.createRadialGradient(sx, sy, 0, sx, sy, sr);
       g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(1, 'rgba(0,0,0,0)');
       lg.fillStyle = g; lg.fillRect(sx - sr, sy - sr, sr * 2, sr * 2);
     };
     if (q.light) {
-      for (const l of world.lights) { if (l.window && !(l.house && l.house.lit)) continue; hole(l.x, l.y, l.r * (l.fire ? 1 + 0.05 * Math.sin(time * 9) : 1), l.window ? 0.7 : 0.95); }
-      for (const c of colossi) if (c.alive) hole(c.x, c.y - c.H * 0.9, 50, 0.6);
-      for (const c of world.chests) if (!c.opened) hole(c.x, c.y - c.z, 40, 0.5);
-      if (circleSite) for (const o of visibleThings) if (o.kind === 'stone') hole(o.x, o.y - o.h * 0.6, 50, 0.5);
+      for (const l of world.lights) { if (l.window && !(l.house && l.house.lit)) continue; hole(l.x, l.y, l.z || 0, l.r * (l.fire ? 1 + 0.05 * Math.sin(time * 9) : 1), l.window ? 0.7 : 0.95); }
+      for (const c of colossi) if (c.alive) hole(c.x, c.y, c.H * 0.9, 50, 0.6);
+      for (const c of world.chests) if (!c.opened) hole(c.x, c.y, c.z, 40, 0.5);
+      if (circleSite) for (const o of visibleThings) if (o.kind === 'stone') hole(o.x, o.y, o.h * 0.6, 50, 0.5);
     }
-    hole(player.x, player.y - player.z - 10, 110, 0.75);
-    if (friend) hole(friend.x, friend.y - friend.z - 10, 90, 0.6);
+    hole(player.x, player.y, player.z + 10, 110, 0.75);
+    if (friend) hole(friend.x, friend.y, friend.z + 10, 90, 0.6);
     ctx.drawImage(lightC, 0, 0, W2, H2);
   }
   if (q.light) {
@@ -549,7 +595,7 @@ function render() {
     g.addColorStop(0, `rgba(255,214,150,${0.14 * (1 - dk)})`); g.addColorStop(1, 'rgba(90,70,140,0.10)');
     ctx.fillStyle = g; ctx.fillRect(0, 0, W2, H2);
     const vg = ctx.createRadialGradient(W2 / 2, H2 / 2, Math.min(W2, H2) * 0.35, W2 / 2, H2 / 2, Math.max(W2, H2) * 0.75);
-    vg.addColorStop(0, 'rgba(42,34,54,0)'); vg.addColorStop(1, 'rgba(42,34,54,0.32)');
+    vg.addColorStop(0, 'rgba(42,34,54,0)'); vg.addColorStop(1, `rgba(42,34,54,${0.32 + 0.12 * forestK})`);
     ctx.fillStyle = vg; ctx.fillRect(0, 0, W2, H2);
   }
   if (hurtFlash > 0) {
@@ -561,30 +607,33 @@ function render() {
 
 function drawThing(o, isNight) {
   switch (o.kind) {
-    case 'house': D.drawHouse(P, o); break;
-    case 'cottage': D.drawCottage(P, o); break;
-    case 'church': D.drawChurch(P, o, time); break;
-    case 'barracks': D.drawBarracks(P, o, time); break;
-    case 'crypt': D.drawCrypt(P, o); break;
-    case 'ruin': D.drawRuin(P, o); break;
-    case 'hwall': D.drawHWall(P, o, time); break;
-    case 'vwall': D.drawVWall(P, o); break;
-    case 'gate': D.drawGate(P, o); break;
-    case 'vgate': D.drawVGate(P, o); break;
-    case 'tower': D.drawTower(P, o.x, o.y, time); break;
-    case 'cannon': D.drawCannon(P, o.x, o.y - RING.t - 1 + 40 - o.z); break;
-    case 'tree': D.drawTree(P, o); break;
-    case 'rock': D.drawRock(P, o); break;
+    case 'house': case 'cottage': case 'church': case 'barracks': case 'crypt': case 'ruin': R25.drawBuilding(P, o, time); return;
+    case 'hwall': R25.drawHWall(P, o, time); return;
+    case 'vwall': R25.drawVWall(P, o); return;
+    case 'gate': R25.drawGate(P, o); return;
+    case 'vgate': R25.drawVGate(P, o); return;
+    case 'tower': R25.drawTower(P, o.x, o.y, time); return;
+    case 'watchtower': R25.drawWatchtower(P, o.x, o.y); return;
+    case 'tree': R25.drawTree(P, o); return;
+    case 'giant': R25.drawGiant(P, o, time); return;
+  }
+  ctx.save();
+  if (o.kind === 'cannon') { const gy = o.y - RING.t - 1 + 40; billboard(ctx, o.x, gy); D.drawCannon(P, o.x, gy - o.z); ctx.restore(); return; }
+  billboard(ctx, o.kind === 'chest' ? o.c.x : o.x, o.kind === 'chest' ? o.c.y : o.y);
+  switch (o.kind) {
+    case 'rock': D.drawRock(P, o); if (o.moss) P.ellipse(o.x - o.r * 0.2, o.y - o.h * 0.9, o.r * 0.55, o.r * 0.22, 'rgba(111,143,79,0.9)'); break;
     case 'bush': D.drawBush(P, o); break;
     case 'berry': D.drawBerry(P, o); break;
     case 'flowers': D.drawFlowers(P, o); break;
     case 'reeds': D.drawReeds(P, o, time); break;
+    case 'fern': R25.drawFern(P, o, time); break;
+    case 'log': R25.drawLog(P, o); break;
+    case 'mushroom': R25.drawMushroom(P, o, isNight); break;
     case 'lantern': D.drawLantern(P, o, q, time, isNight); break;
     case 'dummy': D.drawDummy(P, o.d, time); break;
     case 'tent': D.drawTent(P, o); break;
     case 'campfire': D.drawCampfire(P, o, time, q); break;
     case 'bannerpole': D.drawBannerPole(P, o.x, o.y, time); break;
-    case 'watchtower': D.drawWatchtower(P, o.x, o.y); break;
     case 'pillar': D.drawPillar(P, o.x, o.y); break;
     case 'skull': D.drawSkull(P, o.x, o.y); break;
     case 'rib': D.drawRib(P, o.x, o.y, o.s); break;
@@ -597,6 +646,7 @@ function drawThing(o, isNight) {
     case 'chest': D.drawChest(P, o, time); break;
     default: D.drawProp(P, o, time);
   }
+  ctx.restore();
 }
 
 // ---------- сохранение ----------
@@ -629,7 +679,14 @@ function loop(now) {
   update(dt);
   render();
   frames++; fpsT += raw;
-  if (fpsT > 0.5) { ui.fps(Math.round(frames / fpsT)); frames = 0; fpsT = 0; }
+  if (fpsT > 0.5) {
+    const f = frames / fpsT, low = settings.fps === 30 ? 25 : 42;
+    ui.fps(Math.round(f));
+    slowT = f < low ? slowT + fpsT : 0; fastT = f > (settings.fps === 30 ? 29 : 56) ? fastT + fpsT : 0;
+    if (slowT > 2 && dynScale > 0.5) { dynScale = Math.max(0.5, dynScale * 0.85); slowT = 0; resize(); }
+    else if (fastT > 10 && dynScale < 1) { dynScale = Math.min(1, dynScale / 0.85); fastT = 0; resize(); }
+    frames = 0; fpsT = 0;
+  }
 }
 ready = true;
 requestAnimationFrame(loop);
@@ -638,4 +695,4 @@ addEventListener('pagehide', doSave);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-window.__hb = { world, player, input, colossi, cam, settings, quests, net, get friend() { return friend; }, get zoom() { return zoom; }, setClock(h) { clockT = (CFG.day * h) / 24; } };
+window.__hb = { world, player, input, colossi, cam, settings, quests, net, get friend() { return friend; }, get zoom() { return zoom; }, get q() { return q; }, get dynScale() { return dynScale; }, setClock(h) { clockT = (CFG.day * h) / 24; } };

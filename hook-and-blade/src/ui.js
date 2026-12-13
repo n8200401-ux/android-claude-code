@@ -5,7 +5,7 @@ import { RING, RIVER, SQUARE, W, H } from './world.js';
 import { UPGRADES } from './quests.js';
 
 const KEY = 'hook-and-blade.settings.v2';
-export const DEFAULTS = { quality: 'med', fps: 60, shadows: true, light: true, fx: true, btn: 'm', left: false, showFps: false, volume: 0.6, name: '' };
+export const DEFAULTS = { quality: 'med', fps: 60, shadows: true, light: true, fx: true, btn: 'm', left: false, showFps: false, volume: 0.6, name: '', depth: true };
 
 export function loadSettings() { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch (_) { return { ...DEFAULTS }; } }
 export function saveSettings(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (_) {} }
@@ -80,6 +80,10 @@ export function createUI(world, settings, hooks) {
     g.fillStyle = C.grass; g.fillRect(0, 0, W, H);
     g.fillStyle = C.pineDark;
     for (const t of world.things) if (t.kind === 'tree' && !world.inRing(t.x, t.y)) { g.beginPath(); g.arc(t.x, t.y, 34, 0, 7); g.fill(); }
+    g.fillStyle = '#2b5036';
+    for (const t of world.things) if (t.kind === 'giant') { g.beginPath(); g.arc(t.x, t.y, 130, 0, 7); g.fill(); }
+    g.fillStyle = '#3f6e4a';
+    for (const t of world.things) if (t.kind === 'giant') { g.beginPath(); g.arc(t.x - 20, t.y - 25, 70, 0, 7); g.fill(); }
     g.fillStyle = C.rockDark;
     for (const t of world.things) if (t.kind === 'rock') { g.beginPath(); g.arc(t.x, t.y, t.r, 0, 7); g.fill(); }
     const path = (pts, w, c) => { g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.lineWidth = w; g.strokeStyle = c; g.lineJoin = 'round'; g.stroke(); };

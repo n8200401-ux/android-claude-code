@@ -14,10 +14,10 @@ function spawn(z, id, world) {
   const c = {
     id, zone: z, big, alive: true, respawn: 0,
     x: z.x + rnd(-200, 200), y: z.y + rnd(-200, 200), a: rnd(0, 6.28),
-    H: big ? 210 : 160, maxHp: big ? 5 : 3, hp: big ? 5 : 3,
+    H: big ? 270 : 200, maxHp: big ? 5 : 3, hp: big ? 5 : 3,
     speed: big ? 30 : 38, chaseSpeed: big ? 66 : 80,
     state: 'wander', st: 0, walk: 0, tx: 0, ty: 0, wx: z.x, wy: z.y,
-    stompR: big ? 110 : 86, stagger: 0, staggerMax: big ? 6 : 4, hitT: 0, cd: 2, seed: Math.random() * 10, target: null,
+    stompR: big ? 120 : 95, stagger: 0, staggerMax: big ? 6 : 4, hitT: 0, cd: 2, seed: Math.random() * 10, target: null,
   };
   keepOut(c, world);
   return c;
@@ -34,11 +34,15 @@ function keepOut(c, world) {
   return false;
 }
 
-export function coreZ(c) {
+// Ядро на загривке: где оно сейчас (стоит сутулясь или упал на колено). Совпадает с рисунком.
+export function corePos(c) {
   const kneel = c.state === 'stagger' ? Math.min(1, c.st / 0.4) : 0;
-  return c.H * (0.84 - 0.5 * kneel);
+  const hunch = 0.28 + (c.state === 'chase' ? 0.18 : 0) + kneel * 0.75;
+  const hipZ = c.H * 0.42 * (1 - 0.55 * kneel), f = Math.sin(hunch) * c.H * 0.35 - c.H * 0.03;
+  return { x: c.x + Math.cos(c.a) * f, y: c.y + Math.sin(c.a) * f, z: hipZ + Math.cos(hunch) * c.H * 0.35 + c.H * 0.01 };
 }
-export function bodyR(c) { return c.H * 0.2; }
+export function coreZ(c) { return corePos(c).z; }
+export function bodyR(c) { return c.H * 0.17; }
 
 // players: [{ x, y, z, id, hidden }]. Возвращает события: stomp, swipe, kill, roar.
 export function updateColossi(list, players, world, dt, night) {

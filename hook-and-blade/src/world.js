@@ -30,6 +30,7 @@ export const RING = { x0: 2600, y0: 1800, x1: 5400, y1: 4400, t: 80, h: 140 };
 const OX = 2800, OY = 1760; // сдвиг старой схемы города
 export const SQUARE = { x: 940 + OX, y: 440 + OY, w: 520, h: 420 };
 export const RIVER = { hw: 60, y: 3020 };
+export const TOWER_H = 190;
 export const GATES = { n: { x: 3950, w: 100 }, s: { x: 3950, w: 100 }, w: { y: 2360, w: 100 }, e: { y: 2360, w: 100 } };
 
 // ---------- пространственная сетка ----------
@@ -60,6 +61,8 @@ export function distPoly(px, py, pts) {
   for (let i = 1; i < pts.length; i++) d = Math.min(d, distSeg(px, py, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
   return d;
 }
+
+export function treeH(o) { return o.type === 'pine' ? [110, 130, 150][o.s || 0] : o.type === 'dead' ? 78 : o.type === 'birch' ? Math.round(70 + 1.6 * (o.r || 24)) : Math.round(62 + 1.7 * (o.r || 24)); }
 
 export function createWorld(seed = 3) {
   const R0 = rng(seed);
@@ -159,9 +162,9 @@ export function createWorld(seed = 3) {
     [x0 + 40, G.w.y - 50], [x0 + 40, G.w.y + G.w.w + 60], [x1 - 40, G.e.y - 50], [x1 - 40, G.e.y + G.e.w + 60],
     [3200, y0 + 50], [4800, y0 + 50], [3200, y1 - 30], [4800, y1 - 30], [x0 + 40, 3500], [x1 - 40, 3500]];
   for (const [x, y] of towerPos) {
-    disc(x, y, 54, 250, 'tower', { topR: 44 });
+    disc(x, y, 54, TOWER_H, 'tower', { topR: 50 });
     thing({ kind: 'tower', x, y });
-    anchor(x, y, 250, 'tower');
+    anchor(x, y, TOWER_H, 'tower');
   }
   for (let x = x0 + 100; x < x1; x += 180) { if (Math.abs(x - 4000) > 90) { anchor(x, y0 + WT, WH, 'wall'); anchor(x, y1, WH, 'wall'); } }
   for (let y = y0 + 200; y < y1; y += 180) { anchor(x0 + WT / 2, y, WH, 'wall'); anchor(x1 - WT / 2, y, WH, 'wall'); }
@@ -272,7 +275,7 @@ export function createWorld(seed = 3) {
       anchor(b.x + 12, b.y + b.d, b.h + 6, 'eave');
       anchor(b.x + b.w - 12, b.y + b.d, b.h + 6, 'eave');
     }
-    if (b.kind === 'house' && R0() < 0.6) lights.push({ x: b.x + b.w * 0.5, y: b.y + b.d - b.h * 0.6, r: 46, window: true, house: b });
+    if (b.kind === 'house' && R0() < 0.6) lights.push({ x: b.x + b.w * 0.5, y: b.y + b.d, z: b.h * 0.6, r: 36, window: true, house: b });
   }
   // колокольня: на её площадку можно встать
   disc(church.x + church.w / 2, church.y + church.d - 4, 26, 230, 'belfry', { topR: 24 });
@@ -300,7 +303,7 @@ export function createWorld(seed = 3) {
     thing({ kind: 'tent', x, y, c: i % 2 ? C.tent : '#d9e0c8' }); box(x - 34, y - 26, 68, 30, 50, 'tent');
   });
   thing({ kind: 'campfire', x: camp.x, y: camp.y }); disc(camp.x, camp.y, 14, 14, 'fire');
-  lights.push({ x: camp.x, y: camp.y - 10, r: 160, fire: true });
+  lights.push({ x: camp.x, y: camp.y, z: 10, r: 160, fire: true });
   thing({ kind: 'bannerpole', x: camp.x + 30, y: camp.y - 120 }); disc(camp.x + 30, camp.y - 120, 5, 120, 'pole');
   anchor(camp.x + 30, camp.y - 120, 115, 'pole');
   props.push({ kind: 'crates', x: camp.x + 170, y: camp.y + 10 }, { kind: 'barrels', x: camp.x - 180, y: camp.y - 10 }, { kind: 'rack', x: camp.x - 40, y: camp.y + 130 });
@@ -363,53 +366,119 @@ export function createWorld(seed = 3) {
   chestAt(burned.x - 40, burned.y - 128, 0, 'burned');
   chestAt(finger.x, finger.y, 220, 'finger');
   chestAt(church.x + church.w / 2, church.y + church.d - 4, 230, 'belfry');
-  chestAt(x1 - 40, y0 + 40, 250, 'walltower');
+  chestAt(x1 - 40, y0 + 40, TOWER_H, 'walltower');
   chestAt(hutB.x + 40, hutB.y + 30, 50, 'hut');
   chestAt(3490, 3240, 132, 'mill');
   chestAt(7600, 2000, 0, 'deep');
   chestAt(1100, 3850, 0, 'rocks');
 
   // ---------- природа ----------
+  // Леса великанов — отдельные тёмные места с огромными деревьями; на равнинах — рощи.
   const ringM = (x, y, m) => x > x0 - m && x < x1 + m && y > y0 - m && y < y1 + m;
+  const forests = [
+    { x: 1250, y: 3350, rx: 1050, ry: 1250, name: 'Лес великанов' },
+    { x: 7150, y: 4350, rx: 800, ry: 880, name: 'Восточная чаща' },
+    { x: 2250, y: 700, rx: 720, ry: 470, name: 'Северная пуща' },
+  ];
+  world.forests = forests;
+  // 0 — вне леса, 1 — глубоко в лесу (край неровный)
+  world.forestAt = (x, y) => {
+    let best = 0;
+    for (const f of forests) {
+      const dx = (x - f.x) / f.rx, dy = (y - f.y) / f.ry, e = dx * dx + dy * dy + (fbm(x / 420, y / 420, 17) - 0.5) * 0.55;
+      if (e < 1.12) best = Math.max(best, Math.min(1, (1.12 - e) * 3));
+    }
+    return best;
+  };
   for (const t of trees0) placeTree(t);
   function placeTree(t) {
     const r = t.r || 24;
-    if (t.type === 'pine') { t.h = [96, 116, 136][t.s]; t.topR = 12; }
-    else if (t.type === 'birch') t.h = Math.round(44 + 1.3 * r);
-    else if (t.type === 'dead') t.h = 70;
-    else t.h = Math.round(40 + 1.4 * r);
-    disc(t.x, t.y, t.type === 'pine' ? 8 : 9, t.h, 'tree', { topR: t.topR || r * 0.72 });
+    t.h = treeH(t);
+    t.v = t.v !== undefined ? t.v : Math.floor(R0() * 3);
+    disc(t.x, t.y, t.type === 'pine' ? 8 : 9, t.h, 'tree', { topR: t.type === 'pine' ? 14 : r * 0.72 });
     thing(Object.assign(t, { kind: 'tree' }));
     anchor(t.x, t.y, t.h + 4, 'tree');
     return t;
   }
-  let chestTree = null;
+  const blocked = (x, y, m) => ringM(x, y, 150) || inSite(x, y, m) || nearRoad(x, y, 52 + m * 0.5) || world.waterAt(x, y, 34 + m);
+  // дерево-великан: толстый ствол, ветви-площадки (на них можно стоять), крона
+  const giants = [];
+  function giant(x, y) {
+    const r = pick([26, 32]), Hh = pick([400, 440, 480, 520]), cr = pick([84, 96, 108]);
+    const g = { kind: 'giant', x, y, r, h: Hh, cr, v: Math.floor(R0() * 3), pads: [] };
+    const n = 2 + (R0() < 0.6 ? 1 : 0);
+    let a = R(0, 6.28);
+    for (let i = 0; i < n; i++) {
+      a += R(1.7, 2.6);
+      const pz = Math.round(Hh * (0.32 + i * 0.2 + R(-0.04, 0.04))), prr = pick([48, 60, 72]), d = r + prr * 0.75;
+      const p = { x: x + Math.cos(a) * d, y: y + Math.sin(a) * d * 0.8, z: pz, r: prr, a, v: Math.floor(R0() * 3) };
+      g.pads.push(p);
+      solid({ t: 'circle', x: p.x, y: p.y, r: 1, topR: prr * 0.78, h: pz, kind: 'pad', noCollide: true });
+      anchor(p.x, p.y, pz + 4, 'branch');
+    }
+    disc(x, y, r, Hh, 'giant', { topR: cr * 0.75, pads: g.pads });
+    anchor(x, y, Hh + 4, 'crown');
+    thing(g); giants.push(g);
+    return g;
+  }
+  const R1 = rng(seed * 31 + 7);
+  for (const f of forests) {
+    for (let gy = f.y - f.ry; gy < f.y + f.ry; gy += 200) for (let gx = f.x - f.rx; gx < f.x + f.rx; gx += 200) {
+      const x = gx + (R1() - 0.5) * 130, y = gy + (R1() - 0.5) * 130;
+      if (world.forestAt(x, y) < 0.25 || blocked(x, y, 30)) continue;
+      if (fbm(x / 520, y / 520, 21) > 0.64) continue; // солнечные поляны
+      giant(x, y);
+    }
+  }
+  // подлесок: папоротники, упавшие стволы, грибы, ягоды, мшистые камни
+  for (let gy = 0; gy < H; gy += 60) for (let gx = 0; gx < W; gx += 60) {
+    const x = gx + R(-22, 22), y = gy + R(-22, 22), fa = world.forestAt(x, y);
+    if (fa < 0.2 || blocked(x, y, 0)) continue;
+    const roll = R0();
+    if (roll < 0.2 * fa) thing({ kind: 'fern', x, y, s: R(0.7, 1.3), v: Math.floor(R0() * 3) });
+    else if (roll < 0.205) { thing({ kind: 'log', x, y, a: R(-0.5, 0.5), l: R(90, 150) }); }
+    else if (roll < 0.225) thing({ kind: 'mushroom', x, y, v: Math.floor(R0() * 3) });
+    else if (roll < 0.232) { const b = { x, y, ready: true, t: 0 }; berries.push(b); thing({ kind: 'berry', x, y, b }); }
+    else if (roll < 0.242) { const rr = R(20, 36), h = Math.round(rr * R(0.9, 1.8)); thing({ kind: 'rock', x, y, r: rr, h, v: Math.floor(R0() * 4), moss: true }); disc(x, y, rr * 0.9, h, 'rock', { topR: rr * 0.75 }); }
+  }
+  // равнины: рощи по 5–12 деревьев, одинокие деревья, кусты, цветы, камни
+  const groveKind = (x, y) => { const north = y < 1500 || x > 7300; const k = R0(); return north ? (k < 0.65 ? 'pine' : k < 0.85 ? 'birch' : 'oak') : (k < 0.15 ? 'pine' : fbm(x / 800, y / 800, 3) > 0.55 ? 'birch' : 'oak'); };
+  for (let i = 0; i < 70; i++) {
+    const cx = R(150, W - 150), cy = R(150, H - 150);
+    if (world.forestAt(cx, cy) > 0 || blocked(cx, cy, 60)) continue;
+    const n = Math.floor(R(5, 13)), kind = groveKind(cx, cy), autumn = fbm(cx / 900, cy / 900, 9) > 0.56, rad = R(90, 170);
+    for (let j = 0; j < n; j++) {
+      const a = R(0, 6.28), d = Math.sqrt(R0()) * rad, x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d * 0.8;
+      if (world.forestAt(x, y) > 0 || blocked(x, y, 0)) continue;
+      placeTree({ x, y, type: R0() < 0.15 ? groveKind(x, y) : kind, r: pick([22, 26, 30, 34]), s: Math.floor(R0() * 3), autumn });
+    }
+    for (let j = 0; j < 4; j++) { const a = R(0, 6.28), x = cx + Math.cos(a) * (rad + 30), y = cy + Math.sin(a) * (rad + 20); if (!blocked(x, y, 0)) thing({ kind: 'bush', x, y, r: R(10, 16), v: Math.floor(R0() * 3) }); }
+  }
   for (let gy = 0; gy < H; gy += 68) for (let gx = 0; gx < W; gx += 68) {
     const x = gx + R(-24, 24), y = gy + R(-24, 24);
     if (ringM(x, y, 150) || inSite(x, y, 20) || nearRoad(x, y, 52) || world.waterAt(x, y, 34)) {
       if (!ringM(x, y, 150) && !inSite(x, y) && world.waterAt(x, y, 30) && !world.waterAt(x, y, 0) && R0() < 0.35) thing({ kind: 'reeds', x, y });
       continue;
     }
-    const edge = Math.max(0, 1 - Math.min(x, W - x, y, H - y) / 700);
-    let dens = fbm(x / 1100, y / 1100, 1) + (y < 1700 ? 0.16 : 0) + edge * 0.7 - (y > 4600 && y < 5600 && x > 2000 && x < 6000 ? 0.12 : 0);
+    if (world.forestAt(x, y) > 0) continue;
+    const edge = Math.max(0, 1 - Math.min(x, W - x, y, H - y) / 500);
     const roll = R0();
-    if (roll < (dens - 0.47) * 2.4) {
-      const north = y < 2000 || x > 6800 || edge > 0.3;
-      const kind = R0() < (north ? 0.7 : 0.25) ? 'pine' : fbm(x / 800, y / 800, 3) > 0.55 ? 'birch' : 'oak';
-      const t = placeTree({ x, y, type: kind, r: kind === 'birch' ? pick([18, 22, 26]) : pick([20, 24, 28, 32]), s: Math.floor(R0() * 3), autumn: fbm(x / 900, y / 900, 9) > 0.58 });
-      if (!chestTree && kind !== 'pine' && Math.hypot(x - 2200, y - 600) < 160) chestTree = t;
-    } else if (dens > 0.3 && R0() < 0.06) thing({ kind: 'bush', x, y, r: R(10, 16), v: Math.floor(R0() * 3) });
-    else if (dens < 0.42 && R0() < 0.05) thing({ kind: 'flowers', x, y, c: pick(C.flower) });
+    if (roll < 0.006 + edge * 0.25) placeTree({ x, y, type: edge > 0.2 || y < 1500 ? 'pine' : groveKind(x, y), r: pick([24, 28, 32]), s: Math.floor(R0() * 3), autumn: fbm(x / 900, y / 900, 9) > 0.58 });
+    else if (roll < 0.03) thing({ kind: 'bush', x, y, r: R(10, 16), v: Math.floor(R0() * 3) });
+    else if (roll < 0.07) thing({ kind: 'flowers', x, y, c: pick(C.flower) });
     if (fbm(x / 600, y / 600, 5) > 0.66 && R0() < 0.3) {
       const rr = R(18, 40), h = Math.round(rr * R(0.9, 2.4));
       thing({ kind: 'rock', x: x + 20, y: y + 10, r: rr, h, v: Math.floor(R0() * 4) });
       disc(x + 20, y + 10, rr * 0.9, h, 'rock', { topR: rr * 0.75 });
       if (h > 50) anchor(x + 20, y + 10, h, 'rock');
-    } else if (dens > 0.38 && dens < 0.62 && R0() < 0.012) {
+    } else if (R0() < 0.004) {
       const b = { x, y, ready: true, t: 0 }; berries.push(b); thing({ kind: 'berry', x, y, b });
     }
   }
-  if (chestTree) chestAt(chestTree.x, chestTree.y, chestTree.h, 'tree'); else chestAt(2200, 600, 0, 'tree');
+  // тайник на ветке великана в Северной пуще
+  let chestTree = null, ctd = Infinity;
+  for (const g of giants) { const d = Math.hypot(g.x - 2200, g.y - 600); if (d < ctd) { ctd = d; chestTree = g; } }
+  if (chestTree) { const p = chestTree.pads[chestTree.pads.length - 1]; chestAt(p.x, p.y, p.z, 'tree'); } else chestAt(2200, 600, 0, 'tree');
   // скалы у кладбища и у Пальца — скалолазание
   for (let i = 0; i < 14; i++) {
     const a = R(0, 6.28), d = R(60, 260), x = 1100 + Math.cos(a) * d, y = 3850 + Math.sin(a) * d * 0.6, rr = R(24, 44), h = Math.round(R(40, 110));
@@ -423,7 +492,7 @@ export function createWorld(seed = 3) {
   world.dummies = dummies;
   for (const [x, y] of lanterns) {
     disc(x, y, 4, 46, 'lantern'); thing({ kind: 'lantern', x, y }); anchor(x, y, 50, 'lantern');
-    lights.push({ x: x + 9, y: y - 32, r: 80 });
+    lights.push({ x: x + 9, y, z: 32, r: 80 });
   }
   const PROPH = { well: [24, 60, 'c'], stall: [[64, 18], 56], cart: [[56, 16], 34], barrels: [[36, 14], 30], crates: [[36, 14], 34], crane: [22, 110, 'c'], windmill: [34, 132, 'c'], hay: [18, 30, 'c'], rack: [[40, 10], 30], anvil: [[24, 12], 22] };
   for (const p of props) {
@@ -490,7 +559,7 @@ export function resolve(world, p, r) {
   const near = world.solidsG.query(p.x - r - 4, p.y - r - 4, p.x + r + 4, p.y + r + 4);
   for (let it = 0; it < 3; it++) {
     for (const c of near) {
-      if (c.h <= p.z + CFG.stepUp) continue;          // ниже нас — перешагнём или стоим сверху
+      if (c.h <= p.z + CFG.stepUp || c.noCollide) continue; // ниже нас — перешагнём или стоим сверху; ветки не мешают
       if (c.z0 && p.z + 30 < c.z0) continue;          // арка ворот: проходим под ней
       if (c.t === 'circle') {
         const dx = p.x - c.x, dy = p.y - c.y, d = Math.hypot(dx, dy), m = r + c.r;
@@ -516,8 +585,19 @@ export function resolve(world, p, r) {
 export function climbTarget(world, p, fx, fy) {
   let best = null, bd = 26;
   for (const s of world.solidsG.query(p.x - 40, p.y - 40, p.x + 40, p.y + 40)) {
-    if (s.h <= p.z + CFG.stepUp || s.h > p.z + 320 || s.kind === 'lantern' || s.kind === 'fire' || s.kind === 'pole' || s.kind === 'dummy') continue;
-    let d, tx, ty;
+    if (s.noCollide || s.h <= p.z + CFG.stepUp || s.h > p.z + 600 || s.kind === 'lantern' || s.kind === 'fire' || s.kind === 'pole' || s.kind === 'dummy') continue;
+    let d, tx, ty, h = s.h;
+    if (s.pads) {
+      // великан: лезем по стволу до ближайшей ветки выше нас
+      d = Math.hypot(p.x - s.x, p.y - s.y) - s.r;
+      let best2 = null;
+      for (const pd of s.pads) if (pd.z > p.z + CFG.stepUp && (!best2 || pd.z < best2.z)) best2 = pd;
+      if (best2) { tx = best2.x; ty = best2.y; h = best2.z; } else { tx = s.x; ty = s.y; }
+      const dot = ((s.x - p.x) * fx + (s.y - p.y) * fy) / (Math.hypot(s.x - p.x, s.y - p.y) || 1);
+      if (dot < 0.1 && d > 4) continue;
+      if (d < bd) { bd = d; best = { s, x: tx, y: ty, h }; }
+      continue;
+    }
     if (s.t === 'circle') {
       d = Math.hypot(p.x - s.x, p.y - s.y) - s.r;
       const k = Math.min(1, (s.topR || s.r) * 0.4 / (Math.hypot(p.x - s.x, p.y - s.y) || 1));
@@ -530,7 +610,7 @@ export function climbTarget(world, p, fx, fy) {
     }
     const dot = ((tx - p.x) * fx + (ty - p.y) * fy) / (Math.hypot(tx - p.x, ty - p.y) || 1);
     if (dot < 0.1 && d > 4) continue;
-    if (d < bd) { bd = d; best = { s, x: tx, y: ty, h: s.h }; }
+    if (d < bd) { bd = d; best = { s, x: tx, y: ty, h }; }
   }
   return best;
 }
