@@ -64,11 +64,29 @@ export function createUI(world, settings, hooks) {
     if (e.code === 'Escape') { const m = modals.find((q) => !q.hidden); if (m) close(m); else open(panel); }
     if (e.code === 'KeyM') { const mv = $('mapView'); if (mv.hidden) { open(mv); drawBigMap(); } else close(mv); }
   });
+  // «Во весь экран» сразу поворачивает в горизонталь (где браузер это разрешает — Android Chrome и др.)
   $('fsBtn').addEventListener('click', () => {
-    const d = document;
-    if (d.fullscreenElement) d.exitFullscreen && d.exitFullscreen();
-    else if (d.documentElement.requestFullscreen) d.documentElement.requestFullscreen().catch(() => {});
+    const d = document, el = d.documentElement, so = screen.orientation;
+    const fsEl = d.fullscreenElement || d.webkitFullscreenElement;
+    if (fsEl) {
+      try { if (so && so.unlock) so.unlock(); } catch (_) {}
+      (d.exitFullscreen || d.webkitExitFullscreen || (() => {})).call(d);
+      return;
+    }
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    const lock = () => {
+      if (so && so.lock) return so.lock('landscape').catch(() => hintTurn());
+      hintTurn();
+    };
+    if (!req) { hintTurn(); return; }
+    try {
+      const r = req.call(el, { navigationUI: 'hide' });
+      if (r && r.then) r.then(lock, () => hintTurn()); else setTimeout(lock, 150);
+    } catch (_) { hintTurn(); }
   });
+  function hintTurn() {
+    if (innerHeight > innerWidth) { toastEl.textContent = 'Поверни телефон горизонтально'; toastEl.classList.add('show'); toastT = 2.4; }
+  }
   apply();
 
   // ---------- карта: подложка, туман, большая карта ----------
