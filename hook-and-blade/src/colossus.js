@@ -68,8 +68,14 @@ function keepOut(c, world) {
     if (k === dl) c.x = R.x0 - m; else if (k === dr) c.x = R.x1 + m; else if (k === dt) c.y = R.y0 - m; else c.y = R.y1 + m;
     return true;
   }
+  // и не заходят в убежища
+  for (const z of world.safeZones || []) {
+    const dx = c.x - z.x, dy = c.y - z.y, d = Math.hypot(dx, dy) || 1, mz = z.r + 110;
+    if (d < mz) { c.x = z.x + (dx / d) * mz; c.y = z.y + (dy / d) * mz; return true; }
+  }
   return false;
 }
+const inSafe = (world, p) => (world.safeZones || []).some((z) => Math.hypot(p.x - z.x, p.y - z.y) < z.r);
 
 // Ядро на загривке: где оно сейчас (стоит сутулясь или упал на колено). Совпадает с рисунком.
 export function corePos(c) {
@@ -96,9 +102,16 @@ export function updateColossi(list, players, world, dt, night) {
     // ближайший заметный герой (после воя Плакальщика — видят издалека)
     let tgt = null, td = c.rage > 0 ? 1800 : Math.max(K.sense || 0, night ? 620 : 500);
     for (const p of players) {
-      if (p.dead || world.inRing(p.x, p.y)) continue;
+      if (p.dead || world.inRing(p.x, p.y) || inSafe(world, p)) continue;
       const d = Math.hypot(p.x - c.x, p.y - c.y) - (p.z > c.H * 1.3 ? 150 : 0); // высоко на дереве видно хуже
       if (d < td) { td = d; tgt = p; }
+    }
+    // сигнальный костёр: огонь манит сильнее, чем герой
+    const lure = world.lure;
+    if (lure && lure.t > 0 && Math.hypot(c.x - lure.x, c.y - lure.y) < 2600 && c.state !== 'dying' && c.state !== 'stagger') {
+      tgt = null;
+      if (c.state === 'chase' || c.state === 'scream') { c.state = 'wander'; c.st = 0; }
+      c.wx = lure.x + Math.cos(c.id * 1.7) * 330; c.wy = lure.y + Math.sin(c.id * 1.7) * 260;
     }
     const moveTo = (tx, ty, speed) => {
       const dx = tx - c.x, dy = ty - c.y, d = Math.hypot(dx, dy);
@@ -112,6 +125,8 @@ export function updateColossi(list, players, world, dt, night) {
     };
     switch (c.state) {
       case 'wander': {
+        const lured = lure && lure.t > 0 && Math.hypot(c.x - lure.x, c.y - lure.y) < 2600;
+        if (lured) { moveTo(c.wx, c.wy, c.chaseSpeed * 0.8 * sp); break; }
         if (c.st > 10 || moveTo(c.wx, c.wy, c.speed * sp) < 10) {
           const a = rnd(0, 6.28), r = rnd(0, c.zone.r);
           c.wx = c.zone.x + Math.cos(a) * r; c.wy = c.zone.y + Math.sin(a) * r; c.st = 0;

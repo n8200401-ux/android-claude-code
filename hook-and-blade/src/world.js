@@ -307,6 +307,22 @@ export function createWorld(seed = 3) {
   const finger = site(7200, 900, 120, 'Палец великана');
   site(1150, 1250, 140, 'Остров с часовней');
   const post = site(2420, 3300, 150, 'Лесной пост', { safe: true });
+  // убежища: Колоссы сюда не заходят, после падения можно очнуться здесь, и у каждого своя польза
+  const havens = [
+    { id: 'forge', x: 5050, y: 380, name: 'Горная кузня', act: 'Заточить', perk: 'заточка: +25% урона на 3 минуты' },
+    { id: 'mill', x: 7250, y: 3050, name: 'Ветряная мельница', act: 'Поймать ветер', perk: 'насос и попутный ветер: +20% к скорости на 3 минуты' },
+    { id: 'doves', x: 650, y: 1950, name: 'Голубятня', act: 'Выпустить голубей', perk: 'голуби открывают карту вокруг' },
+    { id: 'tower', x: 3950, y: 5050, name: 'Вышка ветров', act: 'Осмотреться', perk: 'все Колоссы видны на карте 90 секунд' },
+    { id: 'herbs', x: 450, y: 5600, name: 'Хижина травницы', act: 'Выпить отвар', perk: 'полное лечение и быстрое заживление' },
+    { id: 'well', x: 5700, y: 4800, name: 'Колодец желаний', act: 'Бросить осколок', perk: 'за 1◆ — случайный подарок' },
+    { id: 'post', x: 5950, y: 1950, name: 'Почтовая станция', act: 'Повозка', perk: 'переезд в любое убежище за 1◆' },
+    { id: 'chapel', x: 950, y: 6000, name: 'Тихая часовня', act: 'Отдохнуть', perk: 'ночью — проспать до утра; лечит' },
+    { id: 'beacon', x: 7750, y: 1350, name: 'Сигнальный костёр', act: 'Зажечь костёр', perk: 'приманка: Колоссы идут к огню, а не к тебе' },
+    { id: 'junk', x: 3300, y: 1350, name: 'Лавка старьёвщика', act: 'Купить карту', perk: 'за 2◆ — все тайники на карте' },
+  ];
+  for (const h of havens) site(h.x, h.y, 170, h.name, { safe: true, haven: h });
+  world.havens = havens;
+  world.safeZones = [camp, post, ...havens.map((h) => ({ x: h.x, y: h.y, r: 170 }))];
   world.sites = sites; world.camp = camp;
   const inSite = (x, y, m = 0) => sites.some((s) => Math.hypot(x - s.x, y - s.y) < s.r + m);
 
@@ -326,12 +342,35 @@ export function createWorld(seed = 3) {
   thing({ kind: 'campfire', x: post.x + 30, y: post.y + 10 }); disc(post.x + 30, post.y + 10, 14, 14, 'fire');
   lights.push({ x: post.x + 30, y: post.y + 10, z: 10, r: 130, fire: true });
   pumps.push({ x: post.x - 40, y: post.y + 50, name: 'Лесной пост' });
+  // ---------- постройки убежищ ----------
+  const cottageAt = (x, y, w, d, h, mossy = false) => { const b = { kind: 'cottage', x: x - w / 2, y: y - d / 2, w, d, h, seed: R0(), mossy }; box(b.x, b.y, b.w, b.d, b.h, 'cottage'); thing(Object.assign(b, { sortY: b.y + b.d })); anchor(x, b.y + d, h + 8, 'eave'); return b; };
+  const fireAt = (x, y, r = 130) => { thing({ kind: 'campfire', x, y }); disc(x, y, 14, 14, 'fire'); lights.push({ x, y, z: 10, r, fire: true }); };
+  const tentAt = (x, y, c = C.tent) => { thing({ kind: 'tent', x, y, c }); box(x - 34, y - 26, 68, 30, 50, 'tent'); };
+  const poleAt = (x, y) => { thing({ kind: 'bannerpole', x, y }); disc(x, y, 5, 120, 'pole'); anchor(x, y, 115, 'pole'); };
+  const stoneAt = (x, y, h) => { thing({ kind: 'stone', x, y, h }); disc(x, y, 14, h, 'stone', { topR: 12 }); anchor(x, y, h, 'stone'); };
+  const ring = (cx, cy, n, rx, ry, h) => { for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + 0.3; stoneAt(cx + Math.cos(a) * rx, cy + Math.sin(a) * ry, h + (i % 3) * 10); } };
+  for (const hv of havens) {
+    const { x, y } = hv;
+    switch (hv.id) {
+      case 'forge': cottageAt(x - 60, y - 40, 96, 62, 54); props.push({ kind: 'anvil', x: x + 50, y: y + 30 }, { kind: 'barrels', x: x + 110, y: y - 20 }, { kind: 'rack', x: x - 80, y: y + 60 }); fireAt(x + 10, y + 50, 110); hv.ax = x + 50; hv.ay = y + 40; break;
+      case 'mill': props.push({ kind: 'windmill', x, y: y - 50 }, { kind: 'hay', x: x + 90, y: y + 20 }, { kind: 'hay', x: x + 120, y: y - 10 }); pumps.push({ x: x - 70, y: y + 60, name: hv.name }); hv.ax = x + 20; hv.ay = y + 10; break;
+      case 'doves': cottageAt(x, y - 50, 74, 56, 46); poleAt(x + 70, y - 60); props.push({ kind: 'crates', x: x + 60, y: y + 20 }, { kind: 'cart', x: x - 80, y: y + 30 }); hv.ax = x + 60; hv.ay = y + 30; break;
+      case 'tower': disc(x, y - 30, 46, 300, 'watchtower', { topR: 40 }); thing({ kind: 'watchtower', x, y: y - 30 }); anchor(x, y - 30, 300, 'tower'); props.push({ kind: 'crates', x: x + 80, y: y + 30 }); hv.ax = x; hv.ay = y + 30; break;
+      case 'herbs': cottageAt(x, y - 40, 86, 60, 48, true); props.push({ kind: 'rack', x: x + 85, y: y + 25 }, { kind: 'hay', x: x - 80, y: y + 20 }, { kind: 'well', x: x - 90, y: y - 60 }); hv.ax = x; hv.ay = y + 10; break;
+      case 'well': props.push({ kind: 'well', x, y }); ring(x, y, 7, 110, 75, 46); hv.ax = x; hv.ay = y + 30; break;
+      case 'post': cottageAt(x - 50, y - 40, 104, 66, 58); props.push({ kind: 'cart', x: x + 85, y: y + 25 }, { kind: 'barrels', x: x + 20, y: y + 70 }, { kind: 'stall', x: x - 70, y: y + 60, c: C.awning[1], c2: C.awning[2], goods: 1 }); poleAt(x + 110, y - 50); hv.ax = x + 85; hv.ay = y + 40; break;
+      case 'chapel': { const cr = { kind: 'crypt', x: x - 55, y: y - 80, w: 110, d: 72, h: 78, seed: R0() }; box(cr.x, cr.y, cr.w, cr.d, cr.h, 'crypt'); thing(Object.assign(cr, { sortY: cr.y + cr.d })); anchor(x, cr.y + cr.d, 86, 'eave'); thing({ kind: 'altar', x, y: y + 40 }); box(x - 30, y + 32, 60, 20, 26, 'altar'); fireAt(x - 70, y + 40, 90); hv.ax = x; hv.ay = y + 60; break; }
+      case 'beacon': fireAt(x, y, 240); ring(x, y, 8, 80, 55, 34); poleAt(x + 60, y - 90); tentAt(x - 110, y - 70, '#d9e0c8'); hv.ax = x; hv.ay = y + 34; break;
+      case 'junk': props.push({ kind: 'stall', x, y, c: C.awning[3], c2: C.awning[0], goods: 3 }, { kind: 'cart', x: x - 90, y: y + 10 }, { kind: 'crates', x: x + 85, y: y - 10 }, { kind: 'barrels', x: x + 70, y: y + 45 }); tentAt(x - 20, y - 90); hv.ax = x; hv.ay = y + 30; break;
+    }
+  }
   for (const pm of pumps) props.push(Object.assign(pm, { kind: 'pump' }));
   // дозорная башня
   disc(watch.x, watch.y, 46, 300, 'watchtower', { topR: 40 });
   thing({ kind: 'watchtower', x: watch.x, y: watch.y });
   anchor(watch.x, watch.y, 300, 'tower');
   world.scoutPoints = [{ x: watch.x, y: watch.y, z: 300, r: 2200, name: 'tower' }, { x: finger.x, y: finger.y, z: 220, r: 1600 }];
+  for (const hv of havens) if (hv.id === 'tower') world.scoutPoints.push({ x: hv.x, y: hv.y - 30, z: 300, r: 1900 });
   // кости
   thing({ kind: 'skull', x: ribs.x - 170, y: ribs.y + 40 }); disc(ribs.x - 170, ribs.y + 40, 48, 70, 'skull', { topR: 40 });
   for (let i = 0; i < 6; i++) {
@@ -558,7 +597,8 @@ export function createWorld(seed = 3) {
   // ---------- финальные структуры ----------
   world.solidsG = solids; world.anchorsG = anchorsG; world.thingsG = thingsG;
   world.start = { x: 2960, y: 2240 }; // двор ордена
-  world.safePoints = [{ x: 2960, y: 2240, name: 'двор ордена' }, { x: camp.x - 60, y: camp.y + 40, name: 'застава' }, { x: post.x + 60, y: post.y + 60, name: 'лесной пост' }];
+  world.safePoints = [{ x: 2960, y: 2240, name: 'двор ордена' }, { x: camp.x - 60, y: camp.y + 40, name: 'застава' }, { x: post.x + 60, y: post.y + 60, name: 'лесной пост' },
+    ...havens.map((h) => ({ x: h.x - 40, y: h.y + 90, name: h.name.toLowerCase(), haven: h }))];
   world.inRing = (x, y) => x > x0 && x < x1 && y > y0 && y < y1;
   return world;
 }

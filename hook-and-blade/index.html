@@ -225,6 +225,7 @@
       <span class="chip core" title="Осколки ядра">◆ <span id="shards">0</span></span>
       <span class="chip" id="clock" data-phase="day"><span class="sun">☀</span><span class="moon">☾</span> <span id="clockTime">08:00</span></span>
       <span class="chip" id="netChip" hidden>👥</span>
+      <span class="chip" id="buffChip" hidden></span>
       <span id="fps" hidden></span>
     </div>
     <div id="questBox" hidden><div id="questTitle"></div><div id="questText"></div></div>
@@ -340,6 +341,14 @@
     <header><h2>Трактир «Тёплый котёл»</h2><button class="closeX" data-close aria-label="Закрыть">✕</button></header>
     <p class="note" style="margin-top:0">Здоровье: <b id="foodHp">100/100</b> · осколки ядра: <b style="color:var(--core)">◆ <span id="foodShards">0</span></b></p>
     <div id="foodList"></div>
+  </div>
+</div>
+
+<div id="travel" class="modal" hidden>
+  <div class="sheet" role="dialog" aria-label="Повозка">
+    <header><h2>Почтовая повозка</h2><button class="closeX" data-close aria-label="Закрыть">✕</button></header>
+    <p class="note" style="margin-top:0">Куда везти? Поездка — 1 осколок. У тебя: <b style="color:var(--core)">◆ <span id="travelShards">0</span></b></p>
+    <div id="travelList"></div>
   </div>
 </div>
 

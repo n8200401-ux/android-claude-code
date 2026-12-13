@@ -68,7 +68,9 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
   }
   // сам лечишься медленно и только до небольшого запаса; дальше — еда в трактире
   p.sinceHurt += dt;
-  if (p.sinceHurt > 8 && p.hp < p.maxHp * p.regenCap) p.hp = Math.min(p.maxHp * p.regenCap, p.hp + CFG.regenRate * dt);
+  // заживление: само — до части здоровья; после отвара травницы — быстро и до конца
+  const herb = p.buff && p.buff.herb > 0, cap = herb ? 1 : p.regenCap;
+  if ((herb || p.sinceHurt > 8) && p.hp < p.maxHp * cap) p.hp = Math.min(p.maxHp * cap, p.hp + CFG.regenRate * (herb ? 4 : 1) * dt);
   // оружие: пауза между выстрелами и перезарядка
   if (p.cd > 0) p.cd -= dt;
   if (p.gunT > 0) { p.gunT -= dt; if (p.gunT <= 0) { p.gunT = 0; p.ammo[p.weapon] = WEAPON[p.weapon].mag; fx.sound('reload'); } }
@@ -94,7 +96,7 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
     if (p.steam < cost) { fx.sound('empty'); fx.event('noSteam'); }
     else if (p.mode === 'ground' && !p.swim) {
       p.steam -= cost; p.mode = 'dash'; p.dashT = CFG.dashTime; p.atk = null;
-      p.vx = p.face.x * CFG.dashSpeed * p.speedMul; p.vy = p.face.y * CFG.dashSpeed * p.speedMul;
+      p.vx = p.face.x * CFG.dashSpeed * p.speedMul * windMul(p); p.vy = p.face.y * CFG.dashSpeed * p.speedMul * windMul(p);
       fx.sound('steam'); fx.puff(p.x, p.y, 6, p.z + 6);
     } else if (p.swim) {
       p.steam -= cost; p.mode = 'air'; p.swim = false; p.vz = 330; p.vx = p.face.x * 200; p.vy = p.face.y * 200;
@@ -132,7 +134,7 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
 
   // ----- движение -----
   if (p.mode === 'ground') {
-    let sp = (p.swim ? CFG.swim * Math.min(1, mag * 1.3) : mag > 0.85 ? CFG.run : CFG.walk * Math.min(1, mag * 1.3)) * p.speedMul;
+    let sp = (p.swim ? CFG.swim * Math.min(1, mag * 1.3) : mag > 0.85 ? CFG.run : CFG.walk * Math.min(1, mag * 1.3)) * p.speedMul * windMul(p);
     if (p.atk) sp *= 0.3;
     if (p.reloadT > 0) sp *= 0.55;
     const kk = Math.min(1, CFG.accel * dt);
@@ -149,7 +151,7 @@ export function updatePlayer(p, input, world, dt, fx, extraAnchors) {
     p.x += p.vx * dt; p.y += p.vy * dt;
     p.bump = null;
     resolve(world, p, R);
-    if (parkour(p, world, p.vx / (CFG.dashSpeed * p.speedMul), p.vy / (CFG.dashSpeed * p.speedMul), 1, dt, fx)) return turn(p);
+    if (parkour(p, world, p.vx / (CFG.dashSpeed * p.speedMul * windMul(p)), p.vy / (CFG.dashSpeed * p.speedMul * windMul(p)), 1, dt, fx)) return turn(p);
     if (Math.random() < 0.6) fx.puff(p.x, p.y, 1, p.z + 4);
     if (p.dashT <= 0) { p.mode = 'ground'; p.vx *= 0.4; p.vy *= 0.4; }
     else settle(p, world, fx);
@@ -325,3 +327,6 @@ export function respawn(p, pt) {
 }
 
 export const PLAYER_R = R;
+
+// попутный ветер с Ветряной мельницы
+function windMul(p) { return p.buff && p.buff.wind > 0 ? 1.2 : 1; }

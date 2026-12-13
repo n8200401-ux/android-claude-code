@@ -235,6 +235,7 @@ function findAction() {
     const d = world.tavern.door;
     if (p.z < 4 && Math.hypot(d.x - p.x, d.y - p.y) < 34) return { kind: 'enter', label: 'Войти' };
     for (const pm of world.pumps) if (p.z < 4 && Math.hypot(pm.x - p.x, pm.y + 8 - p.y) < 44) return { kind: 'pump', pm, label: 'Накачать' };
+    for (const h of world.havens) if (p.z < 6 && Math.hypot(h.ax - p.x, h.ay - p.y) < 50) return { kind: 'haven', h, label: h.act };
   }
   if (p.reloadT <= 0 && p.spares > 0 && p.steam < p.steamMax * 0.6 && p.mode !== 'climb') return { kind: 'reload', label: 'Сменить' };
   return null;
@@ -259,7 +260,8 @@ function doAction(a) {
   } else if (a.kind === 'berry') {
     a.b.ready = false; a.b.t = 90; audio.eat();
     if (player.hp < player.maxHp) { const h = Math.min(15, player.maxHp - player.hp); player.hp += h; addNum(player.x, player.y, player.z + 44, '+' + Math.round(h), '#8fe07a'); ui.toast('Ягоды. Кисло, но полезно', 1.8); } else ui.toast('Ягоды. Вкусно и бесполезно.', 1.6);
-  } else if (a.kind === 'reload') startReload(player, fx);
+  } else if (a.kind === 'haven') useHaven(a.h);
+  else if (a.kind === 'reload') startReload(player, fx);
   else if (a.kind === 'pump') {
     if (player.steam >= player.steamMax && player.spares >= player.maxSpares) { ui.toast('Баллоны и так полные', 1.4); return; }
     if (startPump(player)) { a.pm.active = true; audio.steam(); ui.toast('Качаю баллоны…', 1.6); }
@@ -273,6 +275,73 @@ function doAction(a) {
     ui.openTavern(MENU, player, quests, eat);
   }
 }
+// ---------- убежища: у каждого своя польза ----------
+const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+function buffText() {
+  const b = player.buff, l = [];
+  if (b.dmg > 0) l.push('⚔ ' + mmss(b.dmg));
+  if (b.wind > 0) l.push('💨 ' + mmss(b.wind));
+  if (b.herb > 0) l.push('🌿 ' + mmss(b.herb));
+  if (seeAllT > 0) l.push('👁 ' + mmss(seeAllT));
+  if (world.lure) l.push('🔥 ' + mmss(world.lure.t));
+  return l.join('  ');
+}
+let seeAllT = 0, chestMap = !!(save && save.chestMap);
+player.buff = { dmg: 0, wind: 0, herb: 0 };
+function useHaven(h) {
+  const p = player;
+  switch (h.id) {
+    case 'forge': audio.chest(); p.buff.dmg = 180; sparks(h.ax, h.ay, 24, C.lantern, 18); ui.toast('Клинки заточены: +25% урона на 3 минуты', 2.4); break;
+    case 'mill': audio.steam(); p.buff.wind = 180; ui.toast('Попутный ветер: +20% к скорости на 3 минуты', 2.4); break;
+    case 'doves': audio.chest(); ui.reveal(h.x, h.y, 1800); ui.toast('Голуби облетели округу — карта вокруг открыта', 2.6); doSave(); break;
+    case 'tower': audio.quest(); seeAllT = 90; ui.toast('Отсюда видно всё: Колоссы на карте 90 секунд', 2.6); break;
+    case 'herbs': {
+      audio.eat(); const hl = p.maxHp - p.hp; p.hp = p.maxHp; p.buff.herb = 120;
+      if (hl > 0) addNum(p.x, p.y, p.z + 44, '+' + Math.round(hl), '#8fe07a');
+      ui.toast('Горький отвар. Раны затягиваются на глазах (2 минуты)', 2.6); break;
+    }
+    case 'well': {
+      if (!quests.spend(1)) { ui.toast('Нужен 1 осколок ◆, чтобы бросить в колодец', 1.8); return; }
+      audio.pickup(); const r = Math.random();
+      if (r < 0.4) { gainXp(120); ui.toast('Из колодца пахнуло теплом. +120 опыта', 2.4); }
+      else if (r < 0.65) { quests.add('shards', 3); ui.toast('На дне блеснуло: +3 осколка', 2.4); }
+      else if (r < 0.85) { p.hp = p.maxHp; p.buff.herb = 60; ui.toast('Вода исцеляет: здоровье полное', 2.4); }
+      else if (r < 0.95) { p.pts++; ui.toast('Колодец исполнил желание: +1 очко навыка!', 2.8); }
+      else ui.toast('Тишина. Только эхо смеётся в ответ…', 2.4);
+      doSave(); break;
+    }
+    case 'post': audio.talk(); ui.openTravel(world.safePoints.filter((sp) => sp.haven !== h).map((sp) => ({ sp, name: cap(sp.name), known: ui.isExplored(sp.x, sp.y) })), quests, travel); break;
+    case 'chapel': rest(); break;
+    case 'beacon': lightBeacon(h.x, h.y, true); break;
+    case 'junk':
+      if (chestMap) { ui.toast('Карта тайников уже у тебя — открой карту', 1.8); return; }
+      if (!quests.spend(2)) { ui.toast('Карта стоит 2 осколка ◆', 1.8); return; }
+      audio.chest(); chestMap = true; ui.toast('Старьёвщик продал карту: все тайники отмечены на карте', 2.8); doSave(); break;
+  }
+}
+const cap = (t) => t[0].toUpperCase() + t.slice(1);
+function travel(o) {
+  if (!quests.spend(1)) { ui.toast('Повозка стоит 1 осколок ◆', 1.8); return false; }
+  const p = player;
+  Object.assign(p, { x: o.sp.x, y: o.sp.y, z: 0, vx: 0, vy: 0, mode: 'ground' }); p.atk = null;
+  cam.x = p.x; cam.y = p.y; ui.reveal(p.x, p.y, 500);
+  audio.step(); ui.toast(`Повозка довезла: ${cap(o.sp.name)}`, 2.2); doSave();
+  return true;
+}
+function rest() {
+  const p = player;
+  if (!night()) { const hl = Math.min(30, p.maxHp - p.hp); p.hp += hl; audio.talk(); ui.toast(hl > 0 ? `Тишина и свечи. +${Math.round(hl)} здоровья` : 'Тишина и свечи. Спать днём не выйдет.', 2.2); return; }
+  if (net.role === 'guest') { ui.toast('Ночь пропускает только тот, кто создал комнату', 2); return; }
+  const D = CFG.day, day = Math.floor(clockT / D), hour = ((clockT % D) / D) * 24;
+  clockT = (hour < 6 ? day : day + 1) * D + (D * 6) / 24;
+  p.hp = p.maxHp; audio.quest(); ui.toast('Ты проспал до рассвета. Силы вернулись.', 2.6); doSave();
+}
+function lightBeacon(x, y, mine) {
+  world.lure = { x, y, t: 60 };
+  if (Math.hypot(x - player.x, y - player.y) < 2600) { audio.roar(); ui.toast(mine ? 'Костёр пылает: Колоссы вокруг идут на огонь (60 с)' : 'Друг зажёг сигнальный костёр', 2.6); }
+  if (mine && net.connected) net.send({ t: 'lure', x, y });
+}
+
 function eat(f) {
   const day = Math.floor(clockT / CFG.day);
   if (f.daily && soupDay === day) { ui.toast('Похлёбку в долг — только раз в сутки', 1.8); return false; }
@@ -476,6 +545,7 @@ const net = createNet({
       friend.face.x = m.fx; friend.face.y = m.fy;
     } else if (m.t === 'w' && net.role === 'guest') { clockT = m.clock; applySnapshot(colossi, m.col, world); }
     else if (m.t === 'ev') for (const e of m.e) colossusEvent(e);
+    else if (m.t === 'lure') lightBeacon(m.x, m.y, false);
     else if (m.t === 'hitc' && net.role === 'host') {
       const c = colossi.find((q2) => q2.id === m.id);
       if (c && hurtColossus(c, m.part, m.dmg)) killColossus(c, false);
@@ -505,6 +575,9 @@ function nearestSafe() {
 function update(dt) {
   time += dt;
   if (net.role !== 'guest') clockT += dt;
+  for (const k in player.buff) if (player.buff[k] > 0) player.buff[k] -= dt;
+  if (seeAllT > 0) seeAllT -= dt;
+  if (world.lure && (world.lure.t -= dt) <= 0) world.lure = null;
   input.update();
 
   // действие
@@ -590,7 +663,7 @@ function update(dt) {
   audio.wind(player.mode === 'air' || player.mode === 'zip' ? Math.hypot(player.vx, player.vy) : 0);
   const a = findAction();
   const canClimb = !inside && (player.mode === 'ground' || player.mode === 'air') && !player.swim && !!climbTarget(world, player, player.face.x, player.face.y, player.mode === 'air' ? 40 : 34);
-  ui.hud({ p: player, shards: quests.st.stats.shards, quest: quests.current(), night: night(), clock: clockStr(), action: a && a.label, canClimb, friend, target: questTarget(), colossi });
+  ui.hud({ p: player, shards: quests.st.stats.shards, quest: quests.current(), night: night(), clock: clockStr(), action: a && a.label, canClimb, friend, target: questTarget(), colossi, seeAll: seeAllT > 0, chestMap, buffs: buffText() });
   ui.tick(dt);
 }
 
@@ -897,7 +970,7 @@ function doSave() {
   const p = player;
   writeSave({
     v: 3,
-    player: gearSave(p), soupDay, seenKinds: [...seenKinds],
+    player: gearSave(p), soupDay, seenKinds: [...seenKinds], chestMap,
     pos: p.mode === 'ground' && p.z === 0 && !p.swim && !inside ? { x: Math.round(p.x), y: Math.round(p.y) } : (save && save.pos) || null,
     quests: quests.serialize(),
     chests: world.chests.filter((c) => c.opened).map((c) => c.id),

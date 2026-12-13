@@ -129,7 +129,7 @@ export function addXp(p, n) {
 
 export function weaponDamage(p, base, w) {
   const lvl = p.weapons[w.id] || 0;
-  return base * weaponMul(lvl) * (w.type === 'ranged' ? p.rangedMul : p.meleeMul);
+  return base * weaponMul(lvl) * (w.type === 'ranged' ? p.rangedMul : p.meleeMul) * (p.buff && p.buff.dmg > 0 ? 1.25 : 1);
 }
 
 // Переключение на следующее своё оружие
