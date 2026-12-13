@@ -63,7 +63,7 @@ export function createUI(world, settings, hooks) {
   window.addEventListener('keydown', (e) => {
     if (e.target && e.target.tagName === 'INPUT') return;
     if (e.code === 'Escape') { const m = modals.find((q) => !q.hidden); if (m) close(m); else open(panel); }
-    if (e.code === 'KeyM') { const mv = $('mapView'); if (mv.hidden) { open(mv); drawBigMap(); } else close(mv); }
+    if (e.code === 'KeyM') { const mv = $('mapView'); if (mv.hidden) openMap(); else close(mv); }
   });
   // «Во весь экран» сразу переводит игру в горизонталь (если браузер не может — поворачиваем сами)
   $('fsBtn').addEventListener('click', () => { if (isFull()) leaveLandscape(); else goLandscape(); });
@@ -123,18 +123,53 @@ export function createUI(world, settings, hooks) {
     let s = ''; for (const b of bytes) s += String.fromCharCode(b);
     return btoa(s);
   }
+  // свой город герой знает с самого начала: всё внутри стен открыто
+  for (let j = Math.floor(RING.y0 / FOG); j <= Math.floor(RING.y1 / FOG); j++) for (let i = Math.floor(RING.x0 / FOG); i <= Math.floor(RING.x1 / FOG); i++) { explored[j * FW + i] = 1; fg.clearRect(i, j, 1, 1); }
   const exploredPct = () => Math.round((explored.reduce((a, b) => a + b, 0) / explored.length) * 100);
 
   const MW = 240, MH = 150, VIEW = 1800;
   mini.width = MW; mini.height = MH;
   const mg = mini.getContext('2d');
-  mini.addEventListener('click', () => { open($('mapView')); drawBigMap(); });
+  mini.addEventListener('click', () => openMap());
   let state = {};
 
   function marker(g, x, y, color, r, ring) {
     g.fillStyle = color; g.strokeStyle = '#fffaf0'; g.lineWidth = ring || 1.5;
     g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.stroke();
   }
+
+  // ---------- метки мест ----------
+  const npcAt = (name) => world.npcs.filter((n) => n.name === name);
+  const POI = [
+    { kind: 'tavern', name: 'Таверна «Тёплый котёл»', about: 'еда, лечение', pts: world.tavern ? [world.tavern.door] : [] },
+    { kind: 'smith', name: 'Кузнец Гром', about: 'оружие, улучшения УПМ', pts: npcAt('Кузнец Гром') },
+    { kind: 'captain', name: 'Капитан Веда', about: 'задания', pts: npcAt('Капитан Веда') },
+    { kind: 'pump', name: 'Насосы', about: 'накачать баллоны', pts: world.pumps },
+    { kind: 'safe', name: 'Лагеря', about: 'сюда возвращаешься после падения', pts: world.safePoints },
+    { kind: 'gate', name: 'Ворота', about: 'выход за стену', pts: world.things.filter((t) => t.kind === 'gate') },
+  ];
+  const POI_COL = { tavern: '#e0892f', smith: '#6f7688', captain: '#8a5cc2', pump: '#3b8fc6', safe: '#3f9a5a', gate: '#a07850' };
+  // значок: кружок с белой обводкой и рисунком внутри; r — радиус в пикселях
+  function poiIcon(g, kind, x, y, r) {
+    g.save(); g.translate(x, y);
+    g.fillStyle = POI_COL[kind]; g.strokeStyle = C.outline; g.lineWidth = Math.max(1, r * 0.22);
+    g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill(); g.stroke();
+    g.strokeStyle = '#fffaf0'; g.lineWidth = Math.max(0.8, r * 0.12); g.beginPath(); g.arc(0, 0, r * 0.86, 0, 7); g.stroke();
+    const u = r / 10; g.fillStyle = '#fffaf0'; g.strokeStyle = '#fffaf0'; g.lineWidth = 1.6 * u; g.lineJoin = 'round'; g.lineCap = 'round';
+    g.beginPath();
+    if (kind === 'tavern') { g.rect(-4.5 * u, -4 * u, 7 * u, 8.5 * u); g.fill(); g.beginPath(); g.arc(3 * u, 0.3 * u, 2.6 * u, -1.4, 1.4); g.stroke(); }
+    else if (kind === 'smith') { g.moveTo(-6 * u, -3 * u); g.lineTo(6 * u, -3 * u); g.lineTo(3.5 * u, 0); g.lineTo(2 * u, 0); g.lineTo(3 * u, 4 * u); g.lineTo(-3 * u, 4 * u); g.lineTo(-2 * u, 0); g.lineTo(-4 * u, 0); g.closePath(); g.fill(); }
+    else if (kind === 'captain') { g.rect(-1.3 * u, -6 * u, 2.6 * u, 7.5 * u); g.fill(); g.beginPath(); g.arc(0, 4.3 * u, 1.6 * u, 0, 7); g.fill(); }
+    else if (kind === 'pump') { g.roundRect ? g.roundRect(-3 * u, -3.5 * u, 6 * u, 9 * u, 2 * u) : g.rect(-3 * u, -3.5 * u, 6 * u, 9 * u); g.fill(); g.beginPath(); g.rect(-1.5 * u, -6 * u, 3 * u, 2 * u); g.fill(); }
+    else if (kind === 'safe') { g.moveTo(0, -5.5 * u); g.lineTo(6 * u, 4.5 * u); g.lineTo(-6 * u, 4.5 * u); g.closePath(); g.fill(); g.fillStyle = POI_COL.safe; g.beginPath(); g.moveTo(0, -0.5 * u); g.lineTo(2 * u, 4.5 * u); g.lineTo(-2 * u, 4.5 * u); g.closePath(); g.fill(); }
+    else if (kind === 'gate') { g.moveTo(-4.5 * u, 5 * u); g.lineTo(-4.5 * u, -0.5 * u); g.arc(0, -0.5 * u, 4.5 * u, Math.PI, 0); g.lineTo(4.5 * u, 5 * u); g.lineWidth = 2.4 * u; g.stroke(); }
+    g.restore();
+  }
+  function diamond(g, x, y, r) {
+    g.fillStyle = '#ffe08a'; g.strokeStyle = C.outline; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r * 0.85, y); g.lineTo(x, y + r); g.lineTo(x - r * 0.85, y); g.closePath(); g.fill(); g.stroke();
+  }
+
   function drawMini() {
     const { p, friend, target, colossi } = state;
     const sx = p.x - VIEW / 2, sy = p.y - (VIEW * MH / MW) / 2, k = MW / VIEW;
@@ -142,40 +177,95 @@ export function createUI(world, settings, hooks) {
     mg.imageSmoothingEnabled = true;
     mg.drawImage(base, sx / S, sy / S, VIEW / S, VIEW * MH / MW / S, 0, 0, MW, MH);
     mg.drawImage(fog, sx / FOG, sy / FOG, VIEW / FOG, VIEW * MH / MW / FOG, 0, 0, MW, MH);
+    for (const o of POI) for (const pt of o.pts) {
+      const x = (pt.x - sx) * k, y = (pt.y - sy) * k;
+      if (x > -8 && x < MW + 8 && y > -8 && y < MH + 8) poiIcon(mg, o.kind, x, y, 8);
+    }
     for (const c of colossi || []) if (c.alive && explored[Math.floor(c.y / FOG) * FW + Math.floor(c.x / FOG)] && Math.hypot(c.x - p.x, c.y - p.y) < 900) marker(mg, (c.x - sx) * k, (c.y - sy) * k, C.core, 4);
     if (target) {
       let tx = (target.x - sx) * k, ty = (target.y - sy) * k;
       const inside = tx > 6 && tx < MW - 6 && ty > 6 && ty < MH - 6;
       tx = Math.max(6, Math.min(MW - 6, tx)); ty = Math.max(6, Math.min(MH - 6, ty));
-      mg.fillStyle = '#ffe08a'; mg.strokeStyle = C.outline; mg.lineWidth = 1.5;
-      mg.beginPath(); mg.moveTo(tx, ty - 6); mg.lineTo(tx + 5, ty); mg.lineTo(tx, ty + 6); mg.lineTo(tx - 5, ty); mg.closePath(); mg.fill(); mg.stroke();
+      diamond(mg, tx, ty, 6);
       if (!inside) { mg.globalAlpha = 0.5; mg.beginPath(); mg.arc(tx, ty, 9, 0, 7); mg.stroke(); mg.globalAlpha = 1; }
     }
     if (friend) marker(mg, (friend.x - sx) * k, (friend.y - sy) * k, '#3d5878', 4);
     marker(mg, MW / 2, MH / 2, '#c8322b', 4.5, 2);
   }
+
+  // большая карта: нажатие приближает (×4) и отдаляет; пункт справочника показывает место
+  const bigView = { z: 1, x: W / 2, y: H / 2, focus: null, idx: {} };
+  let bigK = 1;
   function drawBigMap() {
     const cv = $('bigmap'), box = { width: cv.parentElement.clientWidth, height: cv.parentElement.clientHeight };
-    const k = Math.min((box.width - 8) / W, (box.height - 8) / H), dpr = Math.min(2, window.devicePixelRatio || 1);
-    cv.style.width = W * k + 'px'; cv.style.height = H * k + 'px';
-    cv.width = Math.round(W * k * dpr); cv.height = Math.round(H * k * dpr);
+    const k0 = Math.min((box.width - 8) / W, (box.height - 8) / H), dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = W * k0, ch = H * k0, k = k0 * bigView.z;
+    bigK = k0;
+    cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
+    cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+    const ox = Math.max(0, Math.min(W * k - cw, bigView.x * k - cw / 2)), oy = Math.max(0, Math.min(H * k - ch, bigView.y * k - ch / 2));
+    bigView.ox = ox; bigView.oy = oy;
     const g = cv.getContext('2d');
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.setTransform(dpr, 0, 0, dpr, -ox * dpr, -oy * dpr);
     g.imageSmoothingEnabled = true;
     g.drawImage(base, 0, 0, W * k, H * k);
     g.drawImage(fog, 0, 0, W * k, H * k);
-    g.font = '700 11px system-ui, sans-serif'; g.textAlign = 'center';
+    g.font = `700 ${bigView.z > 1 ? 13 : 11}px system-ui, sans-serif`; g.textAlign = 'center';
     for (const s of world.sites) if (explored[Math.floor(s.y / FOG) * FW + Math.floor(s.x / FOG)]) {
-      g.fillStyle = 'rgba(42,34,54,.75)'; const w = g.measureText(s.name).width + 8;
-      g.fillRect(s.x * k - w / 2, s.y * k - 22, w, 15); g.fillStyle = '#fffaf0'; g.fillText(s.name, s.x * k, s.y * k - 11);
+      g.fillStyle = 'rgba(42,34,54,.75)'; const w = g.measureText(s.name).width + 8, lh = bigView.z > 1 ? 17 : 15;
+      g.fillRect(s.x * k - w / 2, s.y * k - 18 - lh, w, lh); g.fillStyle = '#fffaf0'; g.fillText(s.name, s.x * k, s.y * k - 22);
     }
-    for (const c of world.chests) if (c.opened) { g.fillStyle = '#ffe08a'; g.fillRect(c.x * k - 2, c.y * k - 2, 4, 4); }
-    const { p, friend, target } = state;
-    if (target) { g.fillStyle = '#ffe08a'; g.strokeStyle = C.outline; g.lineWidth = 1.5; const tx = target.x * k, ty = target.y * k; g.beginPath(); g.moveTo(tx, ty - 7); g.lineTo(tx + 6, ty); g.lineTo(tx, ty + 7); g.lineTo(tx - 6, ty); g.closePath(); g.fill(); g.stroke(); }
+    for (const c of world.chests) if (c.opened) { g.fillStyle = '#ffe08a'; g.strokeStyle = C.outline; g.lineWidth = 1; g.fillRect(c.x * k - 2.5, c.y * k - 2.5, 5, 5); g.strokeRect(c.x * k - 2.5, c.y * k - 2.5, 5, 5); }
+    const ir = bigView.z > 1 ? 10 : 7;
+    for (const o of POI) for (const pt of o.pts) {
+      if (bigView.focus === o.kind) { g.strokeStyle = '#ffe08a'; g.lineWidth = 3; g.beginPath(); g.arc(pt.x * k, pt.y * k, ir + 6, 0, 7); g.stroke(); }
+      poiIcon(g, o.kind, pt.x * k, pt.y * k, ir);
+    }
+    const { p, friend, target, colossi } = state;
+    for (const c of colossi || []) if (c.alive && explored[Math.floor(c.y / FOG) * FW + Math.floor(c.x / FOG)] && Math.hypot(c.x - p.x, c.y - p.y) < 900) marker(g, c.x * k, c.y * k, C.core, 4.5);
+    if (target) diamond(g, target.x * k, target.y * k, 7);
     if (friend) marker(g, friend.x * k, friend.y * k, '#3d5878', 5);
     marker(g, p.x * k, p.y * k, '#c8322b', 5.5, 2);
-    $('mapInfo').textContent = `Разведано: ${exploredPct()}% · Тайников: ${world.chests.filter((c) => c.opened).length}/${world.chests.length}`;
+    $('mapInfo').textContent = `Разведано: ${exploredPct()}% · Тайников: ${world.chests.filter((c) => c.opened).length}/${world.chests.length} · ${bigView.z > 1 ? 'нажми на карту — отдалить' : 'нажми на карту — приблизить'}`;
   }
+  $('bigmap').addEventListener('click', (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    if (bigView.z > 1) { bigView.z = 1; bigView.focus = null; }
+    else {
+      // куда нажали (кнопка карты может быть повёрнута вместе с игрой)
+      const rot = r.width && Math.abs(r.width / r.height - W / H) > 0.15;
+      const fx = rot ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
+      const fy = rot ? 1 - (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
+      bigView.z = 4; bigView.x = fx * W; bigView.y = fy * H;
+    }
+    drawBigMap();
+  });
+  function openMap() { open($('mapView')); bigView.z = 1; bigView.focus = null; drawBigMap(); }
+  // справочник под картой
+  (function buildLegend() {
+    const box = $('mapLegend'); if (!box) return;
+    const ico = (draw) => { const c = document.createElement('canvas'); c.width = c.height = 44; c.className = 'lgIco'; const g = c.getContext('2d'); g.scale(2, 2); draw(g); return c; };
+    const row = (icon, name, about, onClick) => {
+      const b = document.createElement(onClick ? 'button' : 'div'); b.className = 'lgRow';
+      b.appendChild(icon); const t = document.createElement('span'); t.innerHTML = `<b>${name}</b>${about ? `<i>${about}</i>` : ''}`; b.appendChild(t);
+      if (onClick) b.addEventListener('click', onClick);
+      box.appendChild(b);
+    };
+    const head = (t) => { const h = document.createElement('h3'); h.textContent = t; box.appendChild(h); };
+    head('Где что · нажми — покажу');
+    for (const o of POI) if (o.pts.length) row(ico((g) => poiIcon(g, o.kind, 11, 11, 9.5)), o.name + (o.pts.length > 1 ? ` · ${o.pts.length}` : ''), o.about, () => {
+      const i = (bigView.focus === o.kind ? (bigView.idx[o.kind] || 0) + 1 : 0) % o.pts.length;
+      bigView.idx[o.kind] = i; bigView.focus = o.kind; bigView.z = 5; bigView.x = o.pts[i].x; bigView.y = o.pts[i].y;
+      drawBigMap();
+    });
+    head('Обозначения');
+    row(ico((g) => marker(g, 11, 11, '#c8322b', 5.5, 2)), 'Ты', '');
+    row(ico((g) => marker(g, 11, 11, '#3d5878', 5.5)), 'Друг', 'в игре вдвоём');
+    row(ico((g) => diamond(g, 11, 11, 7)), 'Цель задания', '');
+    row(ico((g) => marker(g, 11, 11, C.core, 5)), 'Колосс', 'рядом с тобой, в разведанных местах');
+    row(ico((g) => { g.fillStyle = '#ffe08a'; g.strokeStyle = C.outline; g.fillRect(8, 8, 6, 6); g.strokeRect(8, 8, 6, 6); }), 'Открытый тайник', '');
+    row(ico((g) => { g.fillStyle = 'rgb(38,32,50)'; g.fillRect(3, 3, 16, 16); g.strokeStyle = '#fffaf0'; g.strokeRect(3, 3, 16, 16); }), 'Туман', 'ещё не разведано');
+  })();
 
   // ---------- кузнец ----------
   const btn = (title, text, price, ok, onClick, on) => {

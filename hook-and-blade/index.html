@@ -67,7 +67,7 @@
 
   /* верхний правый угол: миникарта и настройки */
   .corner { position: absolute; top: var(--st); right: var(--sr); display: flex; gap: 6px; align-items: flex-start; }
-  #minimap { width: 120px; height: 75px; border-radius: 10px; border: 2px solid var(--ink); box-shadow: 0 0 0 2px rgba(255,250,240,.6); display: block; }
+  #minimap { pointer-events: auto; cursor: pointer; width: 120px; height: 75px; border-radius: 10px; border: 2px solid var(--ink); box-shadow: 0 0 0 2px rgba(255,250,240,.6); display: block; }
   .mini { pointer-events: auto; width: 38px; height: 38px; border-radius: 12px; background: var(--panel); border: 2px solid var(--ink); padding: 0; display: grid; place-items: center; }
   .mini svg { width: 20px; height: 20px; }
   .corner .col { display: flex; flex-direction: column; gap: 6px; }
@@ -137,10 +137,21 @@
   .modal { position: fixed; inset: 0; background: rgba(20,16,28,.6); display: grid; place-items: center; padding: 16px; z-index: 5; }
   .modal[hidden] { display: none; }
   #settings { position: fixed; inset: 0; background: rgba(20,16,28,.6); display: grid; place-items: center; padding: 16px; z-index: 5; }
-  .sheet.wide { width: min(760px, 100%); height: calc(var(--vh, 100vh) - 32px); display: flex; flex-direction: column; }
+  .sheet.wide { width: min(980px, 100%); height: calc(var(--vh, 100vh) - 32px); display: flex; flex-direction: column; }
   .mapWrap { flex: 1; min-height: 0; position: relative; border-radius: 12px; overflow: hidden; border: 2px solid var(--ink); background: #1d1726; }
   #bigmap { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: block; }
   #mapInfo { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .mapBody { flex: 1; min-height: 0; display: flex; gap: 10px; }
+  .mapBody .mapWrap { flex: 1; min-width: 0; }
+  #mapLegend { width: 215px; flex: none; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
+  #mapLegend h3 { margin: 4px 0 2px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .lgRow { flex: none; display: flex; align-items: center; gap: 8px; text-align: left; background: rgba(0,0,0,.2); border: 0; border-radius: 9px; padding: 4px 8px 4px 5px; color: var(--text); font: inherit; min-height: 32px; }
+  button.lgRow:active { background: rgba(255,224,138,.25); }
+  .lgRow .lgIco { width: 22px; height: 22px; flex: none; }
+  .lgRow b { display: block; font-size: 12px; line-height: 1.2; }
+  .lgRow i { display: block; font-style: normal; font-size: 11px; color: var(--muted); line-height: 1.2; }
+  @media (max-width: 560px) { .mapBody { flex-direction: column; } #mapLegend { width: auto; max-height: 40%; flex-direction: row; flex-wrap: wrap; } #mapLegend h3 { width: 100%; } }
+  body.rot .mapBody { flex-direction: row; } body.rot #mapLegend { width: 215px; max-height: none; flex-direction: column; flex-wrap: nowrap; }
   .bigBtn { display: block; width: 100%; background: var(--text); color: var(--ink); border: 2px solid var(--ink); border-radius: 12px; padding: 11px; font-weight: 800; box-shadow: 0 3px 0 var(--ink); margin-top: 8px; }
   .bigBtn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
   .bigBtn.alt { background: transparent; color: var(--text); border-color: var(--line); box-shadow: none; }
@@ -293,7 +304,10 @@
 <div id="mapView" class="modal" hidden>
   <div class="sheet wide" role="dialog" aria-label="Карта">
     <header><h2>Карта</h2><button class="closeX" data-close aria-label="Закрыть">✕</button></header>
-    <div class="mapWrap"><canvas id="bigmap"></canvas></div>
+    <div class="mapBody">
+      <div class="mapWrap"><canvas id="bigmap"></canvas></div>
+      <aside id="mapLegend" aria-label="Справочник меток"></aside>
+    </div>
     <div id="mapInfo"></div>
   </div>
 </div>
