@@ -14,12 +14,13 @@ export function createMissions(ctx, save) {
   let resetPending = false, started = false;
 
   // ---------- реплики по рации ----------
-  const subsEl = document.createElement('div'); subsEl.id = 'subs';
+  const subsEl = document.createElement('div'); subsEl.id = 'subs'; subsEl.title = 'Нажми — история реплик';
+  subsEl.addEventListener('click', () => cine.openLog());
   document.getElementById('root').appendChild(subsEl);
   const subQ = []; let subT = 0;
   function sub(line) {
     const m = String(line).match(/^([a-z0-9_]+):\s*(.+)$/);
-    subQ.push(m && CAST[m[1]] ? { who: CAST[m[1]], text: m[2] } : { who: null, text: line });
+    subQ.push(m && CAST[m[1]] ? { key: m[1], who: CAST[m[1]], text: m[2] } : { key: null, who: null, text: line });
   }
   function tickSubs(dt) {
     if (subT > 0 && (subT -= dt) <= 0) subsEl.classList.remove('show');
@@ -29,6 +30,7 @@ export function createMissions(ctx, save) {
       if (s.who) { const b = document.createElement('b'); b.textContent = s.who.name + ': '; b.style.color = s.who.col || '#ffe08a'; subsEl.appendChild(b); }
       subsEl.appendChild(document.createTextNode(s.text));
       subsEl.classList.add('show'); subT = 2.4 + s.text.length * 0.05;
+      cine.note(s.key, s.text, !s.who);
     }
   }
 

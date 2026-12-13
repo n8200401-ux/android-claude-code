@@ -589,6 +589,8 @@ function nearestSafe() {
   return b;
 }
 function update(dt) {
+  // открыта история реплик: в одиночной игре мир стоит на паузе
+  if (cine.logOpen && !net.connected) { input.clear(); return; }
   time += dt;
   if (net.role !== 'guest') clockT += dt;
   for (const k in player.buff) if (player.buff[k] > 0) player.buff[k] -= dt;

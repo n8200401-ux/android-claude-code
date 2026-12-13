@@ -62,10 +62,42 @@ export function createCine(env) {
     <div id="cineNarr"></div>
     <div id="cineLine"><b id="cineName"></b><p id="cineText"></p></div>
     <div id="cineFade"></div>
+    <button id="cineLog">История</button>
     <button id="cineSkip">Пропустить ⏭</button>`;
   root.appendChild(box);
+  const histEl = document.createElement('div');
+  histEl.id = 'cineHist'; histEl.hidden = true;
+  histEl.innerHTML = '<div class="hhead"><b>Что было сказано</b><button id="cineHistX">✕</button></div><div class="hbody"></div>';
+  root.appendChild(histEl);
   const $ = (s) => box.querySelector(s);
   const titleEl = $('#cineTitle'), narrEl = $('#cineNarr'), lineEl = $('#cineLine'), nameEl = $('#cineName'), textEl = $('#cineText'), fadeEl = $('#cineFade');
+  const histBody = histEl.querySelector('.hbody');
+
+  // ---------- история реплик: всё, что сказано в сценах и по ходу заданий ----------
+  const log = [];
+  function note(who, text, narration = false) {
+    const last = log[log.length - 1];
+    if (last && last.text === text && last.who === who) return;
+    log.push({ who, text, narr: narration });
+    if (log.length > 400) log.splice(0, log.length - 400);
+  }
+  function openLog() {
+    histBody.innerHTML = '';
+    for (const e of log) {
+      const row = document.createElement('p');
+      if (e.sep) { row.className = 'hsep'; row.textContent = e.sep; }
+      else if (e.narr || !CAST[e.who]) { row.className = 'hnarr'; row.textContent = e.text; }
+      else { const b = document.createElement('b'); b.textContent = CAST[e.who].name; b.style.color = CAST[e.who].col || '#ffe08a'; row.append(b, document.createTextNode(e.text)); }
+      histBody.appendChild(row);
+    }
+    if (!log.length) { const row = document.createElement('p'); row.className = 'hnarr'; row.textContent = 'Пока ничего.'; histBody.appendChild(row); }
+    histEl.hidden = false; histBody.scrollTop = histBody.scrollHeight;
+  }
+  const closeLog = () => { histEl.hidden = true; };
+  histEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+  histEl.querySelector('#cineHistX').addEventListener('click', (e) => { e.stopPropagation(); closeLog(); });
+  $('#cineLog').addEventListener('pointerdown', (e) => e.stopPropagation());
+  $('#cineLog').addEventListener('click', (e) => { e.stopPropagation(); openLog(); });
 
   const S = {
     active: false, cmds: [], i: 0, wait: 0, block: null, onEnd: null,
@@ -128,7 +160,7 @@ export function createCine(env) {
       case 'hide': { const n = actor(a[0]); kept.delete(n); release(n); break; }
       case 'keep': keep(a[0]); break;
       case 'hold': S.hold = true; break;
-      case 'say': case 'narr': if (!instant) showLine(c); break;
+      case 'say': case 'narr': if (!instant) showLine(c); else note(c.who, c.text, c.op === 'narr'); break;
     }
   }
   function syncHeroFace() {
@@ -140,8 +172,8 @@ export function createCine(env) {
   let typed = 0, full = '', hold = 0, narr = false;
   function showLine(c) {
     narr = c.op === 'narr' || !CAST[c.who];
-    full = c.text; typed = 0;
-    hold = Math.max(1.8, full.length * 0.045) + 0.6;
+    full = c.text; typed = 0; hold = 0;
+    note(c.who, c.text, narr); lineEl.classList.remove('ready'); narrEl.classList.remove('ready');
     if (narr) { narrEl.textContent = ''; narrEl.classList.add('show'); lineEl.classList.remove('show'); }
     else {
       const who = CAST[c.who];
@@ -154,16 +186,24 @@ export function createCine(env) {
   }
   function tapLine() {
     if (!S.block || !S.block.line) return;
-    if (typed < full.length) typed = full.length; else hold = 0;
+    if (typed < full.length) typed = full.length; else hold = 1;
   }
-  box.addEventListener('pointerdown', (e) => { if (e.target.id === 'cineSkip') return; e.preventDefault(); tapLine(); });
-  window.addEventListener('keydown', (e) => { if (!S.active) return; if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyE') tapLine(); if (e.code === 'Escape') skip(); });
+  box.addEventListener('pointerdown', (e) => { if (e.target.id === 'cineSkip' || !histEl.hidden) return; e.preventDefault(); tapLine(); });
+  window.addEventListener('keydown', (e) => {
+    if (!histEl.hidden) { if (e.code === 'Escape' || e.code === 'KeyL') closeLog(); return; }
+    if (!S.active) return;
+    if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyE') tapLine();
+    if (e.code === 'KeyL') openLog();
+    if (e.code === 'Escape') skip();
+  });
+  $('#cineSkip').addEventListener('pointerdown', (e) => e.stopPropagation());
   $('#cineSkip').addEventListener('click', (e) => { e.stopPropagation(); skip(); });
 
   function play(src, onEnd) {
     const cmds = parseScript(src);
     if (!S.hold) { S.cols.length = 0; S.fires.length = 0; S.lights.length = 0; }
     Object.assign(S, { active: true, cmds, i: 0, wait: 0, block: null, onEnd, follow: null, to: null, hold: false });
+    if (log.length && !log[log.length - 1].sep && cmds.some((c) => c.text)) log.push({ sep: '· · ·' });
     if (!S.cmds.some((c) => c.op === 'cam') || !S.kept) { S.view.x = player.x; S.view.y = player.y - player.z * 0.75 - 20; S.view.z = 1; }
     box.hidden = false; document.body.classList.add('cine');
     Object.assign(player, { vx: 0, vy: 0, atk: null, hook: null });
@@ -177,7 +217,7 @@ export function createCine(env) {
   function finish() {
     S.active = false; S.block = null;
     box.hidden = true; document.body.classList.remove('cine');
-    titleEl.className = ''; narrEl.classList.remove('show'); lineEl.classList.remove('show');
+    titleEl.className = ''; narrEl.classList.remove('show'); lineEl.classList.remove('show'); closeLog();
     S.kept = S.hold;
     if (!S.hold) { S.cols.length = 0; S.fires.length = 0; S.lights.length = 0; }
     for (const n of [...temps]) if (!kept.has(n)) release(n);
@@ -190,7 +230,7 @@ export function createCine(env) {
   }
 
   function update(dt) {
-    if (!S.active) return;
+    if (!S.active || !histEl.hidden) return;
     // актёры и Колоссы сцены
     for (const n of world.npcs) if (n.held && n.goal) stepWalker(n, dt);
     if (player.goal) { stepWalker(player, dt); syncHeroFace(); }
@@ -216,8 +256,10 @@ export function createCine(env) {
     const b = S.block;
     if (b) {
       if (b.line) {
-        if (typed < full.length) { typed = Math.min(full.length, typed + dt * 48); (narr ? narrEl : textEl).textContent = full.slice(0, Math.floor(typed)); }
-        else if ((hold -= dt) <= 0) { S.block = null; if (!narr) lineEl.classList.remove('show'); else narrEl.classList.remove('show'); }
+        if (typed < full.length) {
+          typed = Math.min(full.length, typed + dt * 48); (narr ? narrEl : textEl).textContent = full.slice(0, Math.floor(typed));
+          if (typed >= full.length) (narr ? narrEl : lineEl).classList.add('ready');
+        } else if (hold > 0) { S.block = null; hold = 0; lineEl.classList.remove('show', 'ready'); narrEl.classList.remove('show', 'ready'); }
       } else if (b.walk) { if (!b.walk.goal) S.block = null; }
       else if (b.fade) { if (S.fade === S.fadeTo) S.block = null; }
       else if (b.title !== undefined) { if ((b.title -= dt) <= 0) { titleEl.className = ''; S.block = null; } }
@@ -229,7 +271,8 @@ export function createCine(env) {
   }
 
   return {
-    play, skip, update, actor, keep, release, S,
+    play, skip, update, actor, keep, release, S, note, openLog, closeLog,
+    get logOpen() { return !histEl.hidden; },
     get active() { return S.active; },
     get view() { return S.view; },
     get cols() { return S.cols; },
