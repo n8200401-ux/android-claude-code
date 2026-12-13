@@ -143,7 +143,7 @@ export function createUI(world, settings, hooks) {
   const POI = [
     { kind: 'tavern', name: 'Таверна «Тёплый котёл»', about: 'еда, лечение', pts: world.tavern ? [world.tavern.door] : [] },
     { kind: 'smith', name: 'Кузнец Гром', about: 'оружие, улучшения УПМ', pts: npcAt('Кузнец Гром') },
-    { kind: 'captain', name: 'Капитан Веда', about: 'задания', pts: npcAt('Капитан Веда') },
+    { kind: 'captain', name: 'Капитан Веда', about: 'двор ордена', pts: npcAt('Капитан Веда') },
     { kind: 'pump', name: 'Насосы', about: 'накачать баллоны', pts: world.pumps },
     { kind: 'safe', name: 'Лагеря', about: 'сюда возвращаешься после падения', pts: world.safePoints.filter((sp) => !sp.haven) },
     { kind: 'gate', name: 'Ворота', about: 'выход за стену', pts: world.things.filter((t) => t.kind === 'gate') },
@@ -167,13 +167,22 @@ export function createUI(world, settings, hooks) {
     else if (kind === 'gate') { g.moveTo(-4.5 * u, 5 * u); g.lineTo(-4.5 * u, -0.5 * u); g.arc(0, -0.5 * u, 4.5 * u, Math.PI, 0); g.lineTo(4.5 * u, 5 * u); g.lineWidth = 2.4 * u; g.stroke(); }
     g.restore();
   }
+  // буква задания: кружок цвета того, кто даёт задание
+  function letterIcon(g, x, y, r, col, letter, night) {
+    g.fillStyle = col; g.strokeStyle = C.outline; g.lineWidth = Math.max(1.2, r * 0.22);
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.stroke();
+    g.fillStyle = '#2a2236'; g.font = `900 ${Math.round(r * 1.25)}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(letter, x, y + r * 0.08);
+    if (night) { g.fillStyle = '#fffaf0'; g.font = `700 ${Math.round(r * 0.9)}px system-ui`; g.fillText('☾', x + r * 0.95, y - r * 0.8); }
+    g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  }
   function diamond(g, x, y, r) {
     g.fillStyle = '#ffe08a'; g.strokeStyle = C.outline; g.lineWidth = 1.5;
     g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r * 0.85, y); g.lineTo(x, y + r); g.lineTo(x - r * 0.85, y); g.closePath(); g.fill(); g.stroke();
   }
 
   function drawMini() {
-    const { p, friend, target, colossi } = state;
+    const { p, friend, targets, colossi } = state;
     const sx = p.x - VIEW / 2, sy = p.y - (VIEW * MH / MW) / 2, k = MW / VIEW;
     mg.fillStyle = '#262032'; mg.fillRect(0, 0, MW, MH);
     mg.imageSmoothingEnabled = true;
@@ -184,12 +193,16 @@ export function createUI(world, settings, hooks) {
       if (x > -8 && x < MW + 8 && y > -8 && y < MH + 8) poiIcon(mg, o.kind, x, y, 8);
     }
     for (const c of colossi || []) if (c.alive && (state.seeAll || (explored[Math.floor(c.y / FOG) * FW + Math.floor(c.x / FOG)] && Math.hypot(c.x - p.x, c.y - p.y) < 900))) marker(mg, (c.x - sx) * k, (c.y - sy) * k, C.core, 4);
-    if (target) {
-      let tx = (target.x - sx) * k, ty = (target.y - sy) * k;
-      const inside = tx > 6 && tx < MW - 6 && ty > 6 && ty < MH - 6;
-      tx = Math.max(6, Math.min(MW - 6, tx)); ty = Math.max(6, Math.min(MH - 6, ty));
+    // задания: буквы; за краем миникарты — прижаты к краю
+    const edge = (x, y, m) => { const ins = x > m && x < MW - m && y > m && y < MH - m; return [Math.max(m, Math.min(MW - m, x)), Math.max(m, Math.min(MH - m, y)), ins]; };
+    for (const mk of state.marks || []) { const [x, y, ins] = edge((mk.x - sx) * k, (mk.y - sy) * k, 8); mg.globalAlpha = ins ? 1 : 0.75; letterIcon(mg, x, y, ins ? 8 : 6.5, mk.col, mk.letter, mk.night); mg.globalAlpha = 1; }
+    let nearest = null, nd = Infinity;
+    for (const t of targets || []) { const d = Math.hypot(t.x - p.x, t.y - p.y); if (d < nd) { nd = d; nearest = t; } }
+    for (const t of targets || []) {
+      const [tx, ty, ins] = edge((t.x - sx) * k, (t.y - sy) * k, 6);
+      if (!ins && t !== nearest) continue;
       diamond(mg, tx, ty, 6);
-      if (!inside) { mg.globalAlpha = 0.5; mg.beginPath(); mg.arc(tx, ty, 9, 0, 7); mg.stroke(); mg.globalAlpha = 1; }
+      if (!ins) { mg.globalAlpha = 0.5; mg.beginPath(); mg.arc(tx, ty, 9, 0, 7); mg.stroke(); mg.globalAlpha = 1; }
     }
     if (friend) marker(mg, (friend.x - sx) * k, (friend.y - sy) * k, '#3d5878', 4);
     marker(mg, MW / 2, MH / 2, '#c8322b', 4.5, 2);
@@ -224,9 +237,10 @@ export function createUI(world, settings, hooks) {
       if (bigView.focus === o.kind) { g.strokeStyle = '#ffe08a'; g.lineWidth = 3; g.beginPath(); g.arc(pt.x * k, pt.y * k, ir + 6, 0, 7); g.stroke(); }
       poiIcon(g, o.kind, pt.x * k, pt.y * k, ir);
     }
-    const { p, friend, target, colossi } = state;
+    const { p, friend, colossi } = state;
     for (const c of colossi || []) if (c.alive && (state.seeAll || (explored[Math.floor(c.y / FOG) * FW + Math.floor(c.x / FOG)] && Math.hypot(c.x - p.x, c.y - p.y) < 900))) marker(g, c.x * k, c.y * k, C.core, 4.5);
-    if (target) diamond(g, target.x * k, target.y * k, 7);
+    for (const mk of state.marks || []) { if (bigView.focus === 'mission' && bigView.fx === mk.x && bigView.fy === mk.y) { g.strokeStyle = '#ffe08a'; g.lineWidth = 3; g.beginPath(); g.arc(mk.x * k, mk.y * k, ir + 7, 0, 7); g.stroke(); } letterIcon(g, mk.x * k, mk.y * k, ir + 1, mk.col, mk.letter, mk.night); }
+    for (const t of state.targets || []) diamond(g, t.x * k, t.y * k, 7);
     if (friend) marker(g, friend.x * k, friend.y * k, '#3d5878', 5);
     marker(g, p.x * k, p.y * k, '#c8322b', 5.5, 2);
     $('mapInfo').textContent = `Разведано: ${exploredPct()}% · Тайников: ${world.chests.filter((c) => c.opened).length}/${world.chests.length} · ${bigView.z > 1 ? 'нажми на карту — отдалить' : 'нажми на карту — приблизить'}`;
@@ -243,7 +257,26 @@ export function createUI(world, settings, hooks) {
     }
     drawBigMap();
   });
-  function openMap() { open($('mapView')); bigView.z = 1; bigView.focus = null; drawBigMap(); }
+  function openMap() { open($('mapView')); bigView.z = 1; bigView.focus = null; legendMissions(); drawBigMap(); }
+  let lgMis = null;
+  function legendMissions() {
+    if (!lgMis) return;
+    lgMis.innerHTML = '';
+    const h = document.createElement('h3'); lgMis.appendChild(h);
+    const q = state.quest, list = state.marks || [];
+    h.textContent = q ? 'Сейчас' : list.length ? 'Задания · нажми — покажу' : 'Заданий пока нет';
+    const mk = (draw, name, about, onClick) => {
+      const b = document.createElement(onClick ? 'button' : 'div'); b.className = 'lgRow';
+      const c = document.createElement('canvas'); c.width = c.height = 44; c.className = 'lgIco'; const g = c.getContext('2d'); g.scale(2, 2); draw(g); b.appendChild(c);
+      const t = document.createElement('span'), bb = document.createElement('b'), ii = document.createElement('i'); bb.textContent = name; ii.textContent = about; t.append(bb, ii); b.appendChild(t);
+      if (onClick) b.addEventListener('click', onClick);
+      lgMis.appendChild(b);
+    };
+    if (q) mk((g) => diamond(g, 11, 11, 7), q.title, q.text, (state.targets || []).length ? () => { const t = state.targets[0]; bigView.focus = null; bigView.z = 5; bigView.x = t.x; bigView.y = t.y; drawBigMap(); } : null);
+    for (const m of list) mk((g) => letterIcon(g, 11, 11, 9, m.col, m.letter, m.night), m.title, `${m.who}${m.night ? ' · только ночью' : ''}`, () => {
+      bigView.focus = 'mission'; bigView.fx = m.x; bigView.fy = m.y; bigView.z = 5; bigView.x = m.x; bigView.y = m.y; drawBigMap();
+    });
+  }
   // справочник под картой
   (function buildLegend() {
     const box = $('mapLegend'); if (!box) return;
@@ -255,6 +288,7 @@ export function createUI(world, settings, hooks) {
       box.appendChild(b);
     };
     const head = (t) => { const h = document.createElement('h3'); h.textContent = t; box.appendChild(h); };
+    lgMis = document.createElement('div'); lgMis.className = 'lgGroup'; box.appendChild(lgMis);
     head('Где что · нажми — покажу');
     for (const o of POI) if (o.pts.length) row(ico((g) => poiIcon(g, o.kind, 11, 11, 9.5)), o.name + (o.pts.length > 1 ? ` · ${o.pts.length}` : ''), o.about, () => {
       const i = (bigView.focus === o.kind ? (bigView.idx[o.kind] || 0) + 1 : 0) % o.pts.length;
@@ -270,7 +304,8 @@ export function createUI(world, settings, hooks) {
     head('Обозначения');
     row(ico((g) => marker(g, 11, 11, '#c8322b', 5.5, 2)), 'Ты', '');
     row(ico((g) => marker(g, 11, 11, '#3d5878', 5.5)), 'Друг', 'в игре вдвоём');
-    row(ico((g) => diamond(g, 11, 11, 7)), 'Цель задания', '');
+    row(ico((g) => letterIcon(g, 11, 11, 9, '#8fd6b6', 'В', false)), 'Буква — задание', 'подойди к метке и нажми «Начать»');
+    row(ico((g) => diamond(g, 11, 11, 7)), 'Цель задания', 'куда идти сейчас');
     row(ico((g) => marker(g, 11, 11, C.core, 5)), 'Колосс', 'рядом с тобой, в разведанных местах');
     row(ico((g) => { g.fillStyle = '#ffe08a'; g.strokeStyle = C.outline; g.fillRect(8, 8, 6, 6); g.strokeRect(8, 8, 6, 6); }), 'Открытый тайник', '');
     row(ico((g) => { g.fillStyle = '#7a4a26'; g.strokeStyle = '#ffe08a'; g.lineWidth = 1.5; g.fillRect(7, 8, 8, 7); g.strokeRect(7, 8, 8, 7); }), 'Неоткрытый тайник', 'видно с картой старьёвщика');
@@ -331,6 +366,7 @@ export function createUI(world, settings, hooks) {
     render(); open($('heroPanel'));
   }
   $('heroBtn').addEventListener('click', () => hooks.openHero());
+  $('questBox').addEventListener('click', () => hooks.abandon());
 
   // ---------- трактир ----------
   function openTavern(menu, p, quests, onEat) {
@@ -417,6 +453,9 @@ export function createUI(world, settings, hooks) {
       const q = s.quest;
       $('questBox').hidden = !q;
       if (q) { $('questTitle').textContent = q.title; $('questText').textContent = q.text; }
+      const bb = $('bossBar');
+      bb.hidden = !s.boss;
+      if (s.boss) { $('bossName').textContent = s.boss.name; $('bossFill').style.transform = `scaleX(${s.boss.k.toFixed(3)})`; }
       $('clock').dataset.phase = s.night ? 'night' : 'day';
       $('clockTime').textContent = s.clock;
       actionLabel.textContent = s.action || 'ИСПОЛЬЗ.';

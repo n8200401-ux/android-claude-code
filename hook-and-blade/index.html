@@ -204,6 +204,51 @@
   #death p { color: var(--muted); margin: 0; }
   @media (max-height: 420px) { #questText { font-size: 12px; } #minimap { width: 110px; height: 68px; } }
   body.rot #questText { font-size: 12px; } body.rot #minimap { width: 110px; height: 68px; }
+
+  /* задание: нажми — отложить */
+  #questBox { pointer-events: auto; cursor: pointer; }
+  /* Старший: полоса здоровья */
+  #bossBar { position: absolute; left: 50%; top: var(--st); transform: translateX(-50%); width: min(360px, 46vw); text-align: center; }
+  #bossBar b { display: block; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: #ffd7cf; text-shadow: 0 1px 0 var(--ink), 0 -1px 0 var(--ink), 1px 0 0 var(--ink), -1px 0 0 var(--ink); }
+  #bossBar .bar { width: 100%; height: 12px; margin-top: 3px; }
+  #bossFill { background: #e2423b !important; transition: transform .2s; }
+
+  /* кат-сцены */
+  #cine { position: fixed; inset: 0; z-index: 8; touch-action: none; }
+  #cine .cbar { position: absolute; left: 0; right: 0; height: 11%; background: #0d0a12; }
+  #cine .cbar.top { top: 0; } #cine .cbar.bot { bottom: 0; }
+  #cineFade { position: absolute; inset: 0; background: #0d0a12; opacity: 0; pointer-events: none; }
+  #cineLine { position: absolute; left: 50%; bottom: calc(11% + 10px); transform: translate(-50%, 8px); width: min(720px, calc(var(--vw, 100vw) - 32px));
+    background: rgba(22, 17, 30, .86); border: 2px solid var(--ink); box-shadow: 0 0 0 1.5px rgba(255,250,240,.18); border-radius: 14px; padding: 9px 14px 11px;
+    opacity: 0; transition: opacity .2s, transform .2s; z-index: 2; }
+  #cineLine.show { opacity: 1; transform: translate(-50%, 0); }
+  #cineName { display: block; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 2px; }
+  #cineText { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.38; min-height: 1.38em; }
+  #cineNarr { position: absolute; left: 50%; bottom: calc(11% + 14px); transform: translateX(-50%); width: min(680px, calc(var(--vw, 100vw) - 40px)); text-align: center;
+    font-size: 17px; font-style: italic; font-weight: 500; line-height: 1.45; color: #f3ecdf; text-shadow: 0 2px 0 #0d0a12, 0 0 12px #0d0a12; opacity: 0; transition: opacity .3s; z-index: 2; }
+  #cineNarr.show { opacity: 1; }
+  #cineTitle { position: absolute; left: 0; right: 0; top: 40%; text-align: center; opacity: 0; transition: opacity .6s; z-index: 3; pointer-events: none; }
+  #cineTitle.show { opacity: 1; }
+  #cineTitle b { display: block; font-size: 34px; font-weight: 900; letter-spacing: .02em; color: var(--text); text-shadow: 0 3px 0 #0d0a12, 0 0 24px rgba(13,10,18,.9); }
+  #cineTitle i { display: block; margin-top: 4px; font-style: normal; font-size: 13px; letter-spacing: .18em; text-transform: uppercase; color: var(--gold); text-shadow: 0 2px 0 #0d0a12; }
+  #cineSkip { position: absolute; right: max(12px, env(safe-area-inset-right)); top: calc(11% + 10px); background: rgba(22,17,30,.7); border: 2px solid rgba(255,250,240,.3); border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 800; z-index: 4; }
+  body.cine #hud, body.cine #toast, body.cine #hint, body.cine #subs { display: none !important; }
+  @media (max-height: 420px) { #cineText { font-size: 14px; } #cineNarr { font-size: 15px; } #cineTitle b { font-size: 26px; } }
+  body.rot #cineText { font-size: 14px; } body.rot #cineNarr { font-size: 15px; }
+
+  /* реплики по рации во время игры */
+  #subs { position: fixed; left: 50%; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 6px); transform: translate(-50%, 6px); width: max-content; max-width: min(520px, calc(var(--vw, 100vw) - 300px));
+    background: rgba(22,17,30,.78); border: 2px solid var(--ink); border-radius: 12px; padding: 6px 12px; font-size: 14px; font-weight: 600; line-height: 1.35;
+    opacity: 0; transition: opacity .25s, transform .25s; pointer-events: none; z-index: 3; }
+  #subs.show { opacity: 1; transform: translate(-50%, 0); }
+  @media (max-width: 700px) { #subs { bottom: auto; top: 30%; max-width: calc(var(--vw, 100vw) - 32px); } }
+
+  /* выбор в финале */
+  #choice { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9; width: min(460px, calc(var(--vw, 100vw) - 32px));
+    background: rgba(22,17,30,.92); border: 2px solid var(--ink); box-shadow: 0 0 0 2px rgba(255,250,240,.25); border-radius: 18px; padding: 16px; text-align: center; }
+  #choice p { margin: 0 0 6px; font-size: 18px; font-weight: 800; }
+  #choice .bigBtn { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+  #choice .bigBtn span { font-size: 12px; font-weight: 600; color: #5a4e6a; }
 </style>
 </head>
 <body data-btn="m">
@@ -230,6 +275,8 @@
     </div>
     <div id="questBox" hidden><div id="questTitle"></div><div id="questText"></div></div>
   </div>
+
+  <div id="bossBar" hidden><b id="bossName">Старший</b><div class="bar"><i id="bossFill"></i></div></div>
 
   <div class="corner">
     <div class="col">

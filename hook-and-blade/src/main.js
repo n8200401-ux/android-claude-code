@@ -7,12 +7,15 @@ import * as D from './draw.js';
 import * as R25 from './r25.js';
 import { pr, billboard } from './r25.js';
 import { createPlayer, updatePlayer, hurtPlayer, respawn, startReload, startPump } from './player.js';
-import { WEAPON, RANGED_CORE, XP, addXp, weaponDamage, gearSave } from './gear.js';
+import { WEAPON, RANGED_CORE, XP, addXp, weaponDamage, gearSave, UPM, recompute } from './gear.js';
 import { createTavern, MENU } from './interior.js';
-import { createColossi, updateColossi, hurtColossus, corePos, bodyR, snapshot, applySnapshot, smoothColossi, KINDS } from './colossus.js';
+import { createColossi, updateColossi, hurtColossus, corePos, bodyR, snapshot, applySnapshot, smoothColossi, KINDS, spawnTagged } from './colossus.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
-import { createQuests, QUESTS, loadSave, writeSave, clearSave } from './quests.js';
+import { createQuests, loadSave, writeSave, clearSave } from './quests.js';
+import { createCine, parseScript } from './cine.js';
+import { createMissions } from './missions.js';
+import { CAST, ACTS, PROLOGUE, MISSIONS } from './story.js';
 import { createNet } from './net.js';
 import { viewSize } from './screen.js';
 import { createUI, loadSettings, qualityParams, seen, markSeen } from './ui.js';
@@ -44,6 +47,7 @@ const ui = createUI(world, settings, {
   skill(k) { audio.pickup(); ui.toast(`${k.name}: ${k.text}`, 1.6); doSave(); },
   weapon(w) { fx.event('weapon', w); doSave(); },
   openHero() { ui.openHero(player); },
+  abandon() { const c = missions.current(); if (c && confirm(`Отложить задание «${c.title}»? Метка останется на карте.`)) missions.abandon(); },
   net(cmd, arg) { if (cmd === 'host') net.host(); else if (cmd === 'join') net.join(arg); else { net.leave(); friend = null; ui.netState('idle'); } },
 });
 ui.loadExplored(save && save.explored);
@@ -100,7 +104,7 @@ const fx = {
     if (name === 'noClimb' && time - tipT > 3) { tipT = time; ui.toast('Не за что зацепиться — подойди вплотную к стене, дому или дереву', 2.2); }
     if (name === 'weapon') ui.toast(a.name + (a.type === 'ranged' ? ` · заряды ${player.ammo[a.id] ?? a.mag}/${a.mag}` : ''), 1.4);
     if (name === 'hurt') { addNum(player.x, player.y, player.z + 44, a, '#ff6a5a', 'me'); audio.hurt(); hurtFlash = 0.5; cam.shake = Math.max(cam.shake, 6); if (navigator.vibrate) try { navigator.vibrate(60); } catch (_) {} }
-    if (name === 'dead') { ui.showDeath(true, nearestSafe().name); }
+    if (name === 'dead') { ui.showDeath(true, nearestSafe().name); missions.event('dead'); }
     if (name === 'climbed' && a && a.h >= 40) checkRoof();
   },
 };
@@ -174,10 +178,10 @@ function colossusEvent(e) {
     if (d < 900) { audio.stomp(); cam.shake = Math.max(cam.shake, Math.max(2, 14 - d / 60)); }
     if (q.fx && d < 900) for (let i = 0; i < 18; i++) { const a = (i / 18) * 6.28; addPart({ x: e.x + Math.cos(a) * e.r * 0.6, y: e.y + Math.sin(a) * e.r * 0.33, z: 2, vx: Math.cos(a) * 160, vy: Math.sin(a) * 90, vz: rnd(20, 60), life: 0.6, r: rnd(4, 8), grow: 14, c: '#d8cbb0', g: 0 }); }
     const k = (player.x - e.x) / e.r, m = (player.y - e.y) / (e.r * 0.75);
-    if (!inside && k * k + m * m < 1 && player.z < 40) hurtPlayer(player, e.dmg || 25, e.x, e.y, fx);
+    if (!inside && !cine.active && k * k + m * m < 1 && player.z < 40) hurtPlayer(player, e.dmg || 25, e.x, e.y, fx);
   } else if (e.type === 'swipe') {
     let da = Math.atan2(player.y - e.y, player.x - e.x) - e.a; da = Math.atan2(Math.sin(da), Math.cos(da));
-    if (!inside && d < e.r && Math.abs(da) < 1.3 && player.z < e.h) hurtPlayer(player, e.dmg || 20, e.x, e.y, fx);
+    if (!inside && !cine.active && d < e.r && Math.abs(da) < 1.3 && player.z < e.h) hurtPlayer(player, e.dmg || 20, e.x, e.y, fx);
     if (d < 700) audio.slash();
   } else if (e.type === 'roar' || e.type === 'scream') {
     const K = KINDS[e.kind] || KINDS.walker;
@@ -202,6 +206,7 @@ function say(n, text, sec = 4, name = false) { n.bubble = { text, t: sec, max: s
 function updateNPC(n, dt) {
   if (n.bubble && (n.bubble.t -= dt) <= 0) { n.bubble = null; if (n.queue && n.queue.length) say(n, n.queue.shift(), 4.2, true); }
   if (n.flinch > 0) n.flinch -= dt;
+  if (n.held) return; // им управляет сцена или задание
   const pd = Math.hypot(player.x - n.x, player.y - n.y);
   if (n.scarecrow) { n.flip = player.x < n.x; if (!n.bubble && pd < 110 && Math.random() < dt * (night() ? 0.3 : 0.05)) { say(n, n.lines[n.li++ % n.lines.length], 3); if (night()) audio.whisper(); } return; }
   const talking = n.bubble && pd < 120 && !n.ambient;
@@ -227,7 +232,10 @@ let inside = false, soupDay = (save && save.soupDay) ?? -1;
 function findAction() {
   const p = player;
   if (inside) return tavern.action();
+  if (cine.active) return null;
   if (p.mode === 'dead' || p.mode === 'zip' || p.pumpT > 0) return null;
+  const ma = missions.action();
+  if (ma) return ma;
   if (p.mode === 'ground') {
     for (const n of world.npcs) if (Math.abs(p.z - n.z) < 20 && Math.hypot(n.x - p.x, n.y - p.y) < 60) return { kind: 'talk', n, label: 'Говорить' };
     for (const c of world.chests) if (!c.opened && Math.abs(p.z - c.z) < 26 && Math.hypot(c.x - p.x, c.y - p.y) < 36) return { kind: 'chest', c, label: 'Открыть' };
@@ -241,16 +249,13 @@ function findAction() {
   return null;
 }
 function doAction(a) {
+  if (a.kind.startsWith('m-')) { missions.doAction(a); return; }
   if (a.kind === 'talk') {
     const n = a.n;
     if (inside) { audio.talk(); tavern.say(n, n.lines[(n.li = (n.li || 0) + 1) % n.lines.length]); return; }
     n.ambient = false; audio.talk();
-    const res = quests.talk(n.name, player);
-    if (res) {
-      n.queue = res.lines.slice(1); say(n, res.lines[0], 4.2, true);
-      if (res.reward) celebrate(res.reward);
-      doSave();
-    } else if (n.name === 'Кузнец Гром') { say(n, 'Покажи, что принёс.', 2, true); ui.openSmith(quests, player); }
+    if (missions.talk(n)) return;
+    if (n.name === 'Кузнец Гром') { say(n, 'Покажи, что принёс.', 2, true); ui.openSmith(quests, player); }
     else { say(n, n.lines[n.li % n.lines.length], 4.5, true); n.li++; }
   } else if (a.kind === 'chest') {
     a.c.opened = true; const n = 3 + Math.floor(Math.random() * 3);
@@ -475,7 +480,7 @@ function celebrate(reward) {
 // ---------- флаги заданий и разведка ----------
 const BUILDING = new Set(['house', 'cottage', 'church', 'barracks', 'crypt', 'belfry']);
 function checkRoof() {
-  for (const s of world.solidsG.query(player.x, player.y, player.x, player.y)) if (BUILDING.has(s.kind) && player.z >= s.h - 2) { quests.flag('roof'); return; }
+  for (const s of world.solidsG.query(player.x, player.y, player.x, player.y)) if (BUILDING.has(s.kind) && player.z >= s.h - 2) { quests.flag('roof'); missions.event('roof'); return; }
 }
 const circleSite = world.sites.find((s) => s.name === 'Круг молчания');
 let scanT = 0;
@@ -492,31 +497,11 @@ function scan() {
   let r = 360 + Math.max(0, p.z) * 3.2;
   for (const sp of world.scoutPoints) if (Math.hypot(p.x - sp.x, p.y - sp.y) < 60 && p.z >= sp.z - 12) {
     r = sp.r;
-    if (sp.name === 'tower') quests.flag('tower');
     if (quests.flag('scout:' + sp.x)) ui.toast('Разведка: с высоты открылась большая часть карты', 3);
   }
   ui.reveal(p.x, p.y, r);
   if (friend) ui.reveal(friend.x, friend.y, 300);
-  const res = quests.check(player);
-  if (res && res.reward) { celebrate(res.reward); doSave(); }
-  else if (res && res.step) { const cur = quests.current(); if (cur) ui.toast('Новая цель: ' + cur.text, 2.6); audio.pickup(); }
 }
-function questTarget() {
-  const st = quests.st, Q = QUESTS[st.qi];
-  if (!Q) return null;
-  const sp = Q.steps[st.si];
-  if (sp.talk) return world.npcs.find((n) => n.name === sp.talk);
-  if (sp.flag === 'tower') return world.scoutPoints[0];
-  if (sp.flag === 'camp') return world.camp;
-  if (sp.flag === 'circleNight') return circleSite;
-  if (sp.flag === 'outside') return { x: 4000, y: 1700 };
-  if (sp.count === 'dummyHits') return world.dummies[1];
-  const nearest = (arr) => { let b = null, bd = Infinity; for (const o of arr) { const d = Math.hypot(o.x - player.x, o.y - player.y); if (d < bd) { bd = d; b = o; } } return b; };
-  if (sp.count === 'kills' || sp.count === 'shards') return nearest(colossi.filter((c) => c.alive));
-  if (sp.count === 'chests') return nearest(world.chests.filter((c) => !c.opened));
-  return null;
-}
-
 // ---------- время суток ----------
 const hour = () => ((clockT / CFG.day) % 1) * 24;
 function darkness() {
@@ -552,6 +537,8 @@ const net = createNet({
     } else if (m.t === 'sh' && WEAPON[m.w]) {
       if (!friend || !friend.in) shoot({ x: m.x, y: m.y, z: m.z, face: { x: m.fx, y: m.fy } }, WEAPON[m.w], false, m.v);
     } else if (m.t === 'hello') ui.toast(`${m.name} с тобой в одном мире`, 2.4);
+    else if (m.t === 'mspawn' && net.role === 'host') spawnTagged(colossi, world, m.o);
+    else if (m.t === 'mdel' && net.role === 'host') despawnTag(m.prefix);
   },
 });
 function sendNet(dt) {
@@ -564,6 +551,35 @@ function sendNet(dt) {
   }
   if (net.role === 'host' && worldT > 0.1) { worldT = 0; net.send({ t: 'w', clock: clockT, col: snapshot(colossi) }); }
 }
+
+// ---------- кат-сцены и сюжет ----------
+function setHour(h) {
+  const D = CFG.day; let t = Math.floor(clockT / D) * D + (D * h) / 24;
+  if (t < clockT) t += D;
+  clockT = t;
+}
+function despawnTag(prefix) { for (const c of colossi) if (c.tag && c.tag.startsWith(prefix) && c.alive) { c.alive = false; c.once = true; c.state = 'wander'; } }
+const cine = createCine({ CAST, world, player, audio, setClock(h) { if (net.role !== 'guest') setHour(h); }, shake(n) { cam.shake = Math.max(cam.shake, n); } });
+function applyReward(m) {
+  const r = m.reward || {}, p = player;
+  if (r.weapon) { if (p.weapons[r.weapon] === undefined) { p.weapons[r.weapon] = 0; if (WEAPON[r.weapon].type === 'ranged') p.ammo[r.weapon] = WEAPON[r.weapon].mag; } else quests.add('shards', 8); }
+  if (r.shards) quests.add('shards', r.shards);
+  if (r.hp) p.hpBonus += r.hp;
+  if (r.rope) p.ropeBonus += r.rope;
+  if (r.pts) p.pts += r.pts;
+  for (const id of r.upm || []) { const u = UPM.find((q2) => q2.id === id), l = p.upm[id] || 0; if (u && l < u.max) p.upm[id] = l + 1; else quests.add('shards', 6); }
+  recompute(p); if (r.hp) p.hp = p.maxHp;
+  gainXp(60); celebrate(r.text || m.title);
+}
+const missions = createMissions({
+  MISSIONS, CAST, ACTS, PROLOGUE, world, player, colossi, cine, parse: parseScript,
+  isNight: () => night(), stats: quests.st.stats,
+  toast: (t, sec) => ui.toast(t, sec), sound: (n) => audio[n] && audio[n](), save: () => doSave(),
+  waitNight() { if (net.role === 'guest') { ui.toast('Время двигает тот, кто создал комнату', 2); return false; } setHour(21.5); return true; },
+  spawnCol(o) { if (net.role === 'guest') net.send({ t: 'mspawn', o }); else spawnTagged(colossi, world, o); },
+  despawn(prefix) { if (net.role === 'guest') net.send({ t: 'mdel', prefix }); else despawnTag(prefix); },
+  reward: applyReward,
+}, save && save.story);
 
 // ---------- обновление ----------
 let time = 0, saveT = 0, saveOff = false;
@@ -579,20 +595,24 @@ function update(dt) {
   if (seeAllT > 0) seeAllT -= dt;
   if (world.lure && (world.lure.t -= dt) <= 0) world.lure = null;
   input.update();
+  cine.update(dt);
+  missions.update(dt);
+  const cineOn = cine.active || missions.busy;
 
   // действие
+  if (cineOn) input.clear();
   const act = findAction();
   if (input.take('action') && act) doAction(act);
   if (input.take('reload')) startReload(player, fx);
 
   // зацепки на Колоссах двигаются вместе с ними
   const dyn = [];
-  for (const c of colossi) if (c.alive && c.state !== 'dying') { const cp = corePos(c); c.anchor.x = cp.x; c.anchor.y = cp.y; c.anchor.h = cp.z + 8; dyn.push(c.anchor); }
+  for (const c of colossi) if (c.alive && c.state !== 'dying') { const cp = corePos(c); if (!c.anchor) c.anchor = { x: 0, y: 0, h: 100, kind: 'colossus', c }; c.anchor.x = cp.x; c.anchor.y = cp.y; c.anchor.h = cp.z + 8; dyn.push(c.anchor); }
   if (inside) {
     for (const k of ['hook', 'steam', 'attack', 'climb']) input.take(k);
     if (input.take('swap')) fx.event('weapon', WEAPON[(player.weapon = nextOwned())]);
     tavern.update(dt, input, player.speedMul, (n) => fx.sound(n));
-  } else updatePlayer(player, input, world, dt, fx, dyn);
+  } else if (!cineOn) updatePlayer(player, input, world, dt, fx, dyn);
   for (const pm of world.pumps) if (pm.active && player.pumpT <= 0) pm.active = false;
   updateShots(dt);
   // нельзя пройти сквозь Колосса
@@ -605,7 +625,7 @@ function update(dt) {
   // Колоссы
   if (net.role === 'guest') smoothColossi(colossi, dt);
   else {
-    const players = [{ x: player.x, y: player.y, z: player.z, id: 'me', dead: player.mode === 'dead' || inside }];
+    const players = [{ x: player.x, y: player.y, z: player.z, id: 'me', dead: player.mode === 'dead' || inside || cineOn }];
     if (friend) players.push({ x: friend.x, y: friend.y, z: friend.z, id: 'f', dead: !!friend.in });
     const ev = updateColossi(colossi, players, world, dt, night());
     for (const e of ev) colossusEvent(e);
@@ -635,6 +655,8 @@ function update(dt) {
     else if (s.t > 90) pickups.splice(i, 1);
   }
 
+  // огонь в кат-сцене
+  if (q.fx) for (const f of cine.fires) if (Math.random() < dt * 14) addPart({ x: f.x + rnd(-40, 40), y: f.y + rnd(-25, 25), z: rnd(0, 20), vx: rnd(-10, 10), vy: 0, vz: rnd(40, 90), life: rnd(0.6, 1.2), r: rnd(4, 9), grow: -4, c: pickOne([C.fire, C.fireHot, '#ff7a3a']), g: -20 });
   // дым из труб и частицы
   if (q.fx) for (const b of visibleThings) if (b.chimney && Math.random() < dt * 1.2)
     addPart({ x: b.chimney.x, y: b.chimney.y, z: b.chimney.z, vx: rnd(6, 14), vy: 0, vz: rnd(14, 22), life: rnd(2, 3), r: 4, grow: 6, c: '#d9d4e2', g: 0, smoke: true });
@@ -646,24 +668,28 @@ function update(dt) {
   }
   if (hurtFlash > 0) hurtFlash -= dt;
 
-  if ((scanT += dt) > 0.25 && !inside) { scanT = 0; scan(); }
+  if ((scanT += dt) > 0.25 && !inside && !cineOn) { scanT = 0; scan(); }
   sendNet(dt);
   if ((saveT += dt) > 8) { saveT = 0; doSave(); }
 
   // камера: ведёт вперёд, отдаляется, когда стоишь высоко
-  const high = player.mode === 'ground' && player.z > 70 && Math.hypot(player.vx, player.vy) < 30;
-  zoomMul += ((high ? CFG.perchZoom : 1) - zoomMul) * Math.min(1, dt * 2.5);
-  zoom = baseZoom * zoomMul;
-  const lead = player.mode === 'air' || player.mode === 'zip' ? 0.22 : 0.12;
-  const tx = player.x + player.vx * lead, ty = player.y - player.z * 0.75 + player.vy * lead - 20;
-  const k = 1 - Math.exp(-5 * dt);
-  cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
+  if (cineOn) { const v = cine.view; zoomMul = v.z; zoom = baseZoom * zoomMul; cam.x = v.x; cam.y = v.y; }
+  else {
+    const high = player.mode === 'ground' && player.z > 70 && Math.hypot(player.vx, player.vy) < 30;
+    zoomMul += ((high ? CFG.perchZoom : 1) - zoomMul) * Math.min(1, dt * 2.5);
+    zoom = baseZoom * zoomMul;
+    const lead = player.mode === 'air' || player.mode === 'zip' ? 0.22 : 0.12;
+    const tx = player.x + player.vx * lead, ty = player.y - player.z * 0.75 + player.vy * lead - 20;
+    const k = 1 - Math.exp(-5 * dt);
+    cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
+  }
   cam.shake *= Math.exp(-6 * dt);
 
   audio.wind(player.mode === 'air' || player.mode === 'zip' ? Math.hypot(player.vx, player.vy) : 0);
   const a = findAction();
   const canClimb = !inside && (player.mode === 'ground' || player.mode === 'air') && !player.swim && !!climbTarget(world, player, player.face.x, player.face.y, player.mode === 'air' ? 40 : 34);
-  ui.hud({ p: player, shards: quests.st.stats.shards, quest: quests.current(), night: night(), clock: clockStr(), action: a && a.label, canClimb, friend, target: questTarget(), colossi, seeAll: seeAllT > 0, chestMap, buffs: buffText() });
+  const bs = missions.boss();
+  ui.hud({ p: player, shards: quests.st.stats.shards, quest: missions.current(), night: night(), clock: clockStr(), action: a && a.label, canClimb, friend, targets: missions.targets(), marks: missions.markers(), colossi, seeAll: seeAllT > 0, chestMap, buffs: buffText(), boss: bs && Math.hypot(bs.x - player.x, bs.y - player.y) < 1800 ? { name: KINDS[bs.kind].name, k: bs.hp / bs.maxHp } : null });
   ui.tick(dt);
 }
 
@@ -769,6 +795,8 @@ function render() {
   D.drawGround(P, world, v, time, q);
   visibleThings = world.thingsG.query(v.x0 - 280, v.y0 - 150, v.x1 + 280, v.y1 + 650);
   if (q.shadows) D.drawShadows(P, visibleThings);
+  const marks = missions.worldMarks();
+  drawMarks(marks, v, true);
 
   // всё, что стоит на земле, — по глубине
   const list = [];
@@ -779,6 +807,7 @@ function render() {
   const inV = (x, y) => x > v.x0 - 120 && x < v.x1 + 120 && y > v.y0 - 60 && y < v.y1 + 300;
   for (const n of world.npcs) if (inV(n.x, n.y)) list.push({ k: n.y, npc: n });
   for (const g of world.guards) if (inV(g.x, g.y)) list.push({ k: g.y + 41, guard: g });
+  for (const c of cine.cols) list.push({ k: c.y, col: c });
   for (const c of colossi) if (c.alive && c.x > v.x0 - 300 && c.x < v.x1 + 300 && c.y > v.y0 - 120 && c.y < v.y1 + c.H * 1.3 + 120) list.push({ k: c.y, col: c });
   const hiMe = player.z > 26 || player.mode === 'zip';
   if (!hiMe) list.push({ k: player.y, me: true });
@@ -841,17 +870,7 @@ function render() {
   ctx.globalAlpha = 1;
   drawNums();
   if (player.target) drawReticle(player.target);
-  // стрелка к цели задания
-  const tgt = questTarget();
-  if (tgt && player.mode !== 'dead') {
-    const dx = tgt.x - player.x, dy = tgt.y - player.y, d = Math.hypot(dx, dy);
-    if (d > 260) {
-      const [bx, by] = pr(player.x, player.y, player.z + 8);
-      const a = Math.atan2(dy, dx), r = 34, x = bx + Math.cos(a) * r, y = by + Math.sin(a) * r * 0.6;
-      ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.globalAlpha = 0.75 + 0.2 * Math.sin(time * 4);
-      P.poly([[8, 0], [-4, -6], [-1, 0], [-4, 6]], '#ffe08a', 1); ctx.restore(); ctx.globalAlpha = 1;
-    }
-  }
+  drawMarks(marks, v, false);
   // реплики поверх всего
   for (const n of world.npcs) if (n.bubble && inV(n.x, n.y)) {
     const b = n.bubble, a = Math.min(1, b.t * 3, (b.max - b.t) * 6), [bx, by] = pr(n.x, n.y, n.z + (n.kid ? 30 : n.scarecrow ? 62 : 38));
@@ -901,6 +920,8 @@ function render() {
       for (const c of world.chests) if (!c.opened) hole(c.x, c.y, c.z, 40, 0.5);
       if (circleSite) for (const o of visibleThings) if (o.kind === 'stone') hole(o.x, o.y, o.h * 0.6, 50, 0.5);
     }
+    if (cine.active) { hole(cam.x, cam.y + 20, 0, 300, 0.3); for (const l of cine.lights) hole(l.x, l.y, 0, l.r, 0.7); for (const f of cine.fires) hole(f.x, f.y, 10, 130, 0.85); }
+    for (const m of marks) if (m.kind === 'start') hole(m.x, m.y, 0, 70, 0.6);
     hole(player.x, player.y, player.z + 10, 110, 0.75);
     if (friend) hole(friend.x, friend.y, friend.z + 10, 90, 0.6);
     ctx.drawImage(lightC, 0, 0, W2, H2);
@@ -917,6 +938,47 @@ function render() {
     const vg = ctx.createRadialGradient(W2 / 2, H2 / 2, Math.min(W2, H2) * 0.3, W2 / 2, H2 / 2, Math.max(W2, H2) * 0.7);
     vg.addColorStop(0, 'rgba(200,50,43,0)'); vg.addColorStop(1, `rgba(200,50,43,${hurtFlash})`);
     ctx.fillStyle = vg; ctx.fillRect(0, 0, W2, H2);
+  }
+}
+
+// метки заданий в мире: круг на земле с буквой (где начать), цель, флажки на тросе, находки
+function drawMarks(marks, v, ground) {
+  for (const m of marks) {
+    if (m.x < v.x0 - 200 || m.x > v.x1 + 200 || m.y < v.y0 - 200 || m.y > v.y1 + 500) continue;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 3);
+    if (m.kind === 'start') {
+      const [x, y] = pr(m.x, m.y, 0);
+      if (ground) {
+        ctx.globalAlpha = 0.35 + 0.2 * pulse; P.ellipse(x, y, 46, 34, m.col); ctx.globalAlpha = 1;
+        ctx.strokeStyle = m.col; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(x, y, 46 + pulse * 6, 34 + pulse * 4.5, 0, 0, 7); ctx.stroke();
+      } else {
+        const g = ctx.createLinearGradient(0, y - 110, 0, y);
+        g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(1, m.col);
+        ctx.globalAlpha = 0.35; ctx.fillStyle = g; ctx.fillRect(x - 10, y - 110, 20, 110); ctx.globalAlpha = 1;
+        const by = y - 70 - Math.sin(time * 2.2) * 5;
+        P.disc(x, by, 14, m.col, 1);
+        ctx.fillStyle = '#2a2236'; ctx.font = '900 16px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(m.letter, x, by + 1);
+        if (m.night) { ctx.font = '700 12px system-ui'; ctx.fillStyle = '#fffaf0'; ctx.fillText('☾', x + 15, by - 12); }
+        ctx.textAlign = 'left';
+        if (Math.hypot(m.x - player.x, m.y - player.y) < 260) D.nameTag(P, x, by - 18, m.title);
+      }
+    } else if (m.kind === 'goal' && ground === !m.z) {
+      const [x, y] = pr(m.x, m.y, m.z), k = R25.sc(m.z), r = m.r * k;
+      ctx.globalAlpha = 0.18 + 0.12 * pulse; P.ellipse(x, y, r, r * 0.75, '#ffe08a'); ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 3; ctx.setLineDash([10, 7]); ctx.lineDashOffset = -time * 20; ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.75, 0, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    } else if (m.kind === 'area' && ground) {
+      const [x, y] = pr(m.x, m.y, 0);
+      ctx.strokeStyle = 'rgba(255,106,90,0.7)'; ctx.lineWidth = 3; ctx.setLineDash([14, 10]); ctx.lineDashOffset = time * 15; ctx.beginPath(); ctx.ellipse(x, y, m.r, m.r * 0.75, 0, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    } else if (m.kind === 'item') {
+      const [x, y] = pr(m.x, m.y, 0);
+      if (ground) { ctx.globalAlpha = 0.3 + 0.3 * pulse; P.ellipse(x, y, 20, 15, '#ffe08a'); ctx.globalAlpha = 1; }
+      else { const by = y - 18 - Math.sin(time * 3) * 3; if (q.light) P.glow(x, by, 22, '#ffe08a', 0.5); P.poly([[x, by - 9], [x + 7, by], [x, by + 9], [x - 7, by]], '#ffe08a', 1); }
+    } else if (m.kind === 'ring' && !ground) {
+      const [x, y] = pr(m.x, m.y, m.z), k = R25.sc(m.z);
+      ctx.lineWidth = m.next ? 6 : 3; ctx.strokeStyle = C.outline; ctx.beginPath(); ctx.ellipse(x, y, 30 * k, 40 * k, 0, 0, 7); ctx.stroke();
+      ctx.lineWidth = m.next ? 3.5 : 2; ctx.strokeStyle = m.next ? '#ffe08a' : 'rgba(255,224,138,0.5)'; ctx.stroke();
+      if (m.next) { ctx.globalAlpha = 0.25 + 0.2 * pulse; P.ellipse(x, y, 30 * k, 40 * k, '#ffe08a'); ctx.globalAlpha = 1; const g = pr(m.x, m.y, 0); P.line(g[0], g[1], x, y + 40 * k, 'rgba(255,224,138,0.35)', 2); }
+    }
   }
 }
 
@@ -972,7 +1034,7 @@ function doSave() {
     v: 3,
     player: gearSave(p), soupDay, seenKinds: [...seenKinds], chestMap,
     pos: p.mode === 'ground' && p.z === 0 && !p.swim && !inside ? { x: Math.round(p.x), y: Math.round(p.y) } : (save && save.pos) || null,
-    quests: quests.serialize(),
+    quests: quests.serialize(), story: missions.serialize(),
     chests: world.chests.filter((c) => c.opened).map((c) => c.id),
     explored: ui.saveExplored(),
     clock: clockT,
@@ -1010,4 +1072,4 @@ addEventListener('pagehide', doSave);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-window.__hb = { world, player, input, colossi, cam, settings, quests, net, get friend() { return friend; }, get zoom() { return zoom; }, get q() { return q; }, get dynScale() { return dynScale; }, setClock(h) { clockT = (CFG.day * h) / 24; }, tavern, shots, nums, get inside() { return inside; }, shoot: (w) => shoot(player, WEAPON[w], true) };
+window.__hb = { cine, missions, world, player, input, colossi, cam, settings, quests, net, get friend() { return friend; }, get zoom() { return zoom; }, get q() { return q; }, get dynScale() { return dynScale; }, setClock(h) { clockT = (CFG.day * h) / 24; }, tavern, shots, nums, get inside() { return inside; }, shoot: (w) => shoot(player, WEAPON[w], true) };

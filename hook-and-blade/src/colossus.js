@@ -25,6 +25,10 @@ export const KINDS = {
   howler:  { name: 'Плакальщик', H: 215, hp: 140,  speed: 41, chase: 83,  stompR: 90,  stagger: 68, stomp: 38, swipe: 29, xp: 120, shards: 4, atk: 'stomp', scream: true,
              leg: 1.05, torso: 1.05, arm: 1.2, head: 1, w: 0.85, body: 0.85, hunch: 0.15, chaseHunch: 0.1, neckF: 0.8, neckZ: 1.5, face: 'hollow',
              skin: ['#d4d0c8', '#9c978d'], tip: 'Плакальщик! Его вой зовёт всех Колоссов вокруг. Свали его первым.' },
+  // Старший — один на всю долину, появляется только по сюжету
+  elder:   { name: 'Старший',    H: 430, hp: 1500, speed: 30, chase: 66, stompR: 170, stagger: 320, stomp: 70, swipe: 52, xp: 900, shards: 25, atk: 'stomp', scream: true,
+             leg: 1.05, torso: 1.05, arm: 1.15, head: 0.85, w: 1.25, body: 1.3, hunch: 0.38, chaseHunch: 0.12, neckF: 1.1, neckZ: 1.2, face: 'hollow',
+             skin: ['#e2ddd2', '#a19a8c'], tip: 'Старший. Ноги — как башни. Руби, пока не встанет на колено.' },
 };
 const ROLL = ['walker', 'walker', 'crawler', 'stalker', 'leaper', 'howler'];
 
@@ -44,6 +48,24 @@ export function pose(c) {
 
 export function createColossi(world) {
   return world.colossusZones.map((z, i) => spawn(z, i, world));
+}
+
+// Колосс для задания: свой вид, своё место, после гибели не возвращается
+export function spawnTagged(list, world, o) {
+  const id = list.reduce((m, c) => Math.max(m, c.id), -1) + 1;
+  const c = spawn({ x: o.x, y: o.y, r: o.r || 320, kind: o.kind }, id, world);
+  c.x = o.x + rnd(-40, 40); c.y = o.y + rnd(-40, 40);
+  Object.assign(c, { tag: o.tag, once: true, hunt: !!o.hunt });
+  if (o.hpMul) { c.maxHp = c.hp = Math.round(c.hp * o.hpMul); }
+  keepOut(c, world);
+  list.push(c);
+  return c;
+}
+// Колосс для кат-сцены: стоит там, где сказано, ИИ его не трогает
+export function sceneColossus(kind, x, y, a = Math.PI / 2) {
+  const c = spawn({ x, y, r: 10, kind }, -1, { RING: { x0: 0, y0: 0, x1: 0, y1: 0 } });
+  Object.assign(c, { x, y, a, state: 'wander', st: 0 });
+  return c;
 }
 
 function spawn(z, id, world) {
@@ -90,7 +112,7 @@ export function updateColossi(list, players, world, dt, night) {
   const ev = [];
   for (const c of list) {
     if (!c.alive) {
-      if ((c.respawn -= dt) <= 0) Object.assign(c, spawn(c.zone, c.id, world));
+      if (!c.once && (c.respawn -= dt) <= 0) Object.assign(c, spawn(c.zone, c.id, world));
       continue;
     }
     const K = KINDS[c.kind] || KINDS.walker;
@@ -100,7 +122,7 @@ export function updateColossi(list, players, world, dt, night) {
     if (c.stagger > 0 && c.state !== 'stagger') c.stagger = Math.max(0, c.stagger - dt * c.staggerMax * 0.1);
     const sp = (night ? 1.25 : 1) * (c.rage > 0 ? 1.3 : 1);
     // ближайший заметный герой (после воя Плакальщика — видят издалека)
-    let tgt = null, td = c.rage > 0 ? 1800 : Math.max(K.sense || 0, night ? 620 : 500);
+    let tgt = null, td = c.rage > 0 || c.hunt ? 1800 : Math.max(K.sense || 0, night ? 620 : 500);
     for (const p of players) {
       if (p.dead || world.inRing(p.x, p.y) || inSafe(world, p)) continue;
       const d = Math.hypot(p.x - c.x, p.y - c.y) - (p.z > c.H * 1.3 ? 150 : 0); // высоко на дереве видно хуже
@@ -139,7 +161,7 @@ export function updateColossi(list, players, world, dt, night) {
         break;
       }
       case 'chase': {
-        if (!tgt || td > (c.rage > 0 ? 1900 : 760)) { c.state = 'wander'; c.st = 0; break; }
+        if (!tgt || td > (c.rage > 0 || c.hunt ? 1900 : 760)) { c.state = 'wander'; c.st = 0; break; }
         const d = Math.hypot(tgt.x - c.x, tgt.y - c.y), face = () => { c.a = Math.atan2(tgt.y - c.y, tgt.x - c.x); };
         if (K.scream && c.yell <= 0 && d > 200) { c.state = 'scream'; c.st = 0; c.yell = 14; face(); ev.push({ type: 'scream', x: c.x, y: c.y, id: c.id, kind: c.kind }); alert(list, c); break; }
         if (d > 70) moveTo(tgt.x, tgt.y, c.chaseSpeed * sp);
@@ -221,13 +243,13 @@ export function hurtColossus(c, part, dmg) {
 }
 
 // Снимок для сети и применение снимка у гостя
-const KEYS = ['id', 'x', 'y', 'a', 'H', 'hp', 'maxHp', 'state', 'st', 'walk', 'tx', 'ty', 'stompR', 'stagger', 'staggerMax', 'alive', 'big', 'kind', 'lx', 'ly'];
+const KEYS = ['id', 'x', 'y', 'a', 'H', 'hp', 'maxHp', 'state', 'st', 'walk', 'tx', 'ty', 'stompR', 'stagger', 'staggerMax', 'alive', 'big', 'kind', 'lx', 'ly', 'tag', 'once'];
 export function snapshot(list) { return list.map((c) => KEYS.map((k) => (typeof c[k] === 'number' ? Math.round(c[k] * 10) / 10 : c[k]))); }
 export function applySnapshot(list, snap, world) {
   for (const row of snap) {
     const o = {}; KEYS.forEach((k, i) => (o[k] = row[i]));
     let c = list.find((q) => q.id === o.id);
-    if (!c) { c = spawn(world.colossusZones[o.id] || world.colossusZones[0], o.id, world); list.push(c); }
+    if (!c) { c = spawn(world.colossusZones[o.id] || { ...world.colossusZones[0], kind: o.kind }, o.id, world); list.push(c); }
     if (c.state !== 'dying' && o.state === 'dying') c.st = 0;
     c.nx = o.x; c.ny = o.y;
     const keepXY = c.alive && o.alive && Math.hypot(o.x - c.x, o.y - c.y) < 200;
