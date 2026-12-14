@@ -13,6 +13,10 @@ var leg_r: Node3D
 var arm_l: Node3D
 var arm_r: Node3D
 var cape: Node3D
+var cape_im: ImmediateMesh
+var cape_color := Color.WHITE
+var cape_bend := 0.05      # насколько низ плаща отлетел назад (рад)
+var cape_wave := 0.0
 var blade_l: Node3D
 var blade_r: Node3D
 var knee_l: Node3D
@@ -312,30 +316,16 @@ func setup(l: Dictionary, hero := false, child := false) -> void:
 		_add(hips, k)
 	var cape_col: String = l.get("cape", l.get("cloak", ""))
 	if cape_col != "":
-		cape = _node(torso, Vector3(0, 0.56, 0.2))
-		var cc := Color.html(cape_col)
-		k = MeshKit.new()
-		var rows := 5
-		for r in rows:
-			var t0 := float(r) / rows
-			var t1 := float(r + 1) / rows
-			var w0 := lerpf(0.22, 0.3, t0)
-			var w1 := lerpf(0.22, 0.3, t1)
-			var z0 := 0.02 * sin(t0 * PI)
-			var z1 := 0.02 * sin(t1 * PI)
-			for c2 in 4:
-				var u0 := lerpf(-1.0, 1.0, c2 / 4.0)
-				var u1 := lerpf(-1.0, 1.0, (c2 + 1) / 4.0)
-				var b0 := 0.03 * (1.0 - u0 * u0)
-				var b1 := 0.03 * (1.0 - u1 * u1)
-				k.sheet(Vector3(u0 * w0, -t0 * 0.85, z0 + b0), Vector3(u1 * w0, -t0 * 0.85, z0 + b1), Vector3(u1 * w1, -t1 * 0.85, z1 + b1), Vector3(u0 * w1, -t1 * 0.85, z1 + b0), cc)
-		k.ell(Vector3(0, -0.01, -0.03), Vector3(0.24, 0.05, 0.08), Basis(), cc.darkened(0.12))
-		if is_hero:
-			# знак отряда Стрижей: ласточкин хвост
-			var e := Color.html("#e8dfc8")
-			k.sheet(Vector3(0, -0.28, 0.05), Vector3(0.1, -0.36, 0.05), Vector3(0.02, -0.4, 0.05), Vector3(0, -0.36, 0.05), e)
-			k.sheet(Vector3(0, -0.28, 0.05), Vector3(0, -0.36, 0.05), Vector3(-0.02, -0.4, 0.05), Vector3(-0.1, -0.36, 0.05), e)
-		_add(cape, k)
+		# плащ — ткань, которая перестраивается каждый кадр: воротник на шее и плечах,
+		# ниже ложится на баллоны, нижняя часть отлетает назад рядами
+		cape = _node(torso, Vector3.ZERO)
+		cape_color = Color.html(cape_col)
+		cape_im = ImmediateMesh.new()
+		var mi := MeshInstance3D.new()
+		mi.mesh = cape_im
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cape.add_child(mi)
+		_cape_build()
 	if child: scale = Vector3.ONE * 0.72
 
 ## Голова: эллипсоид черепа, вылепленный в лицо — затылок, челюсть, скулы, надбровья, глазницы, нос, губы, подбородок.
@@ -543,7 +533,93 @@ func animate(dt: float, state: String, speed: float) -> void:
 	hips.rotation.x = lerpf(hips.rotation.x, -lean, f)
 	hips.position.y = lerpf(hips.position.y, hip_y + (absf(sin(phase)) * 0.04 if state == "run" else 0.0), f)
 	if cape:
-		# плащ отлетает назад (к +z), сильнее в полёте и на тросе
-		var flow := clampf(speed / 12.0, 0.0, 1.0) * (1.25 if state in ["air", "hook"] else 0.9)
-		var ct := -0.2 - flow - 0.07 * flow * sin(phase * 0.7)
-		cape.rotation.x = lerpf(cape.rotation.x, ct, minf(1.0, dt * 5.0))
+		# плащ отлетает назад, сильнее в полёте и на тросе
+		var flow := clampf(speed / 12.0, 0.0, 1.0) * (1.35 if state in ["air", "hook"] else 1.0)
+		cape_bend = lerpf(cape_bend, 0.05 + flow * 1.1, minf(1.0, dt * 4.0))
+		cape_wave += dt * (3.0 + speed * 0.6)
+		_cape_build()
+
+# ---------- плащ ----------
+# верхние ряды держатся за плечи: [y, z середины, полуширина, обхват, угол охвата]
+const CAPE_TOP := [[0.6, 0.05, 0.068, 0.05, 1.6], [0.565, 0.1, 0.16, 0.098, 1.5], [0.49, 0.19, 0.232, 0.155, 1.3], [0.41, 0.3, 0.255, 0.14, 1.2]]
+const CAPE_LOW := 8          # рядов ниже лопаток
+const CAPE_STEP := 0.1       # длина ряда, м
+const CAPE_COLS := 10
+
+func _cape_grid() -> Array:
+	var g: Array = []
+	for r in CAPE_TOP:
+		var row: Array[Vector3] = []
+		for i in CAPE_COLS + 1:
+			var a: float = lerpf(-r[4], r[4], float(i) / CAPE_COLS)
+			row.append(Vector3(sin(a) * r[2], r[0], r[1] - (1.0 - cos(a)) * r[3]))
+		g.append(row)
+	var c := Vector3(0, CAPE_TOP[3][0], CAPE_TOP[3][1])
+	for j in CAPE_LOW:
+		var t := float(j + 1) / CAPE_LOW
+		var ph := cape_bend * (0.35 + 0.65 * t) + sin(cape_wave - j * 0.8) * 0.12 * cape_bend * t
+		var down := Vector3(0, -cos(ph), sin(ph))
+		var inward := Vector3(0, -sin(ph), -cos(ph))
+		c += down * CAPE_STEP
+		var w := lerpf(0.255, 0.3, t)
+		var d := lerpf(0.14, 0.12, t)
+		var row2: Array[Vector3] = []
+		for i in CAPE_COLS + 1:
+			var a2 := lerpf(-1.2, 1.2, float(i) / CAPE_COLS)
+			var sway := sin(cape_wave * 1.3 + a2 * 2.0 - j * 0.5) * 0.015 * cape_bend * t
+			row2.append(c + Vector3(sin(a2) * w, 0, 0) + inward * ((1.0 - cos(a2)) * d + sway))
+		g.append(row2)
+	return g
+
+func _cape_build() -> void:
+	var g := _cape_grid()
+	var nr := g.size()
+	var nrm: Array = []
+	for j in nr:
+		var row: Array[Vector3] = []
+		for i in CAPE_COLS + 1:
+			var du: Vector3 = g[j][mini(i + 1, CAPE_COLS)] - g[j][maxi(i - 1, 0)]
+			var dv: Vector3 = g[mini(j + 1, nr - 1)][i] - g[maxi(j - 1, 0)][i]
+			var n := du.cross(dv).normalized()
+			# наружу — от тела, назад
+			var p: Vector3 = g[j][i]
+			if n.dot(p - Vector3(0, p.y, -0.05)) < 0.0: n = -n
+			row.append(n)
+		nrm.append(row)
+	cape_im.clear_surfaces()
+	cape_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES, mat())
+	var outc := Color(cape_color.r, cape_color.g, cape_color.b, 1.0)
+	var inc := Color(cape_color.r * 0.7, cape_color.g * 0.7, cape_color.b * 0.7, 1.0)
+	for j in nr - 1:
+		for i in CAPE_COLS:
+			var q := [[j, i], [j, i + 1], [j + 1, i + 1], [j, i], [j + 1, i + 1], [j + 1, i]]
+			for side in 2:
+				var order := q if side == 0 else [q[0], q[2], q[1], q[3], q[5], q[4]]
+				cape_im.surface_set_color(outc if side == 0 else inc)
+				for v in order:
+					var n2: Vector3 = nrm[v[0]][v[1]]
+					cape_im.surface_set_normal(n2 if side == 0 else -n2)
+					cape_im.surface_add_vertex(g[v[0]][v[1]])
+	if is_hero:
+		# знак отряда Стрижей на спине: два крыла и хвост
+		var e := Color.html("#e8dfc8")
+		cape_im.surface_set_color(e)
+		var tris := [[[0.0, 5.0], [-0.42, 5.55], [-0.08, 6.2]], [[0.0, 5.0], [0.08, 6.2], [0.42, 5.55]], [[-0.05, 5.9], [0.05, 5.9], [0.0, 6.9]]]
+		for t3 in tris:
+			for ord in [[0, 1, 2], [0, 2, 1]]:
+				for vi in ord:
+					var pn := _cape_at(g, nrm, t3[vi][0], t3[vi][1])
+					cape_im.surface_set_normal(pn[1])
+					cape_im.surface_add_vertex(pn[0] + pn[1] * 0.006)
+	cape_im.surface_end()
+
+## точка плаща по доле ширины u (-1..1) и дробному номеру ряда v
+func _cape_at(g: Array, nrm: Array, u: float, v: float) -> Array:
+	var x := (u * 0.5 + 0.5) * CAPE_COLS
+	var i := clampi(int(x), 0, CAPE_COLS - 1)
+	var j := clampi(int(v), 0, g.size() - 2)
+	var fx := x - i
+	var fy := v - j
+	var p: Vector3 = (g[j][i] as Vector3).lerp(g[j][i + 1], fx).lerp((g[j + 1][i] as Vector3).lerp(g[j + 1][i + 1], fx), fy)
+	var n: Vector3 = (nrm[j][i] as Vector3).lerp(nrm[j][i + 1], fx).lerp((nrm[j + 1][i] as Vector3).lerp(nrm[j + 1][i + 1], fx), fy).normalized()
+	return [p, n]

@@ -132,7 +132,7 @@ func _ready() -> void:
 	mark_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mark_mat.vertex_color_use_as_albedo = true
 	mark_mat.albedo_color = Color(1, 1, 1, 0.55)
-	if G.autoshot.find("gal") >= 0 or G.autoshot.find("pose") >= 0:
+	if G.autoshot.find("gal") >= 0 or G.autoshot.find("pose") >= 0 or G.autoshot.find("climb") >= 0:
 		missions.started = true
 		G.set_hour(12.0)
 	_update_light(0.0)
@@ -1097,7 +1097,80 @@ func _poses(dt: float) -> void:
 		elif fi > faces.size():
 			get_tree().quit()
 
+## Проверка подъёма: герой встаёт у стены каждого здания и жмёт «Лезть»
+var ct_list: Array = []
+var ct_i := -1
+var ct_t := 0.0
+var ct_y0 := 0.0
+var ct_ok := 0
+var ct_fail: Array = []
+func _climbtest(dt: float) -> void:
+	if ct_i < 0:
+		var per := {}
+		for sd in G.W.solids:
+			var kd: String = sd.kind
+			if not kd in ["wall", "house", "cottage", "barracks", "church", "crypt", "ruin", "tower", "watchtower", "belfry", "windmill", "stall", "rock", "gate"]: continue
+			if kd == "rock" and float(sd.get("h", 0)) < 40.0: continue
+			per[kd] = int(per.get(kd, 0)) + 1
+			if per[kd] > 8: continue
+			if sd.t == "rect":
+				ct_list.append([kd, float(sd.x) + float(sd.w) * 0.5, float(sd.y) - 9.0, 0.0, 1.0])
+				ct_list.append([kd, float(sd.x) + float(sd.w) + 9.0, float(sd.y) + float(sd.d) * 0.5, -1.0, 0.0])
+			else:
+				ct_list.append([kd, float(sd.x), float(sd.y) - float(sd.r) - 9.0, 0.0, 1.0])
+		if DisplayServer.get_name() != "headless":
+			# со снимками — только пара домов, иначе долго
+			ct_list = ct_list.filter(func(e): return e[0] == "house").slice(0, 2)
+		hud.visible = false
+		ct_i = 0
+		ct_t = -1.0
+	if ct_i >= ct_list.size():
+		print("CLIMB ok=%d of %d" % [ct_ok, ct_list.size()])
+		for f in ct_fail: print("CLIMB_FAIL ", f)
+		get_tree().quit()
+		return
+	var c: Array = ct_list[ct_i]
+	if ct_t < 0.0:
+		player.detach(false)
+		player.rc = {}
+		player.hook_on = false
+		player.mode = "air"
+		player.held = false
+		player.set_px(c[1], c[2], 0.0)
+		player.velocity = Vector3.ZERO
+		player.face_dir2(c[3], c[4])
+		player.in_climb = false
+		ct_t = 0.0
+		ct_y0 = -999.0
+		return
+	ct_t += dt
+	# кадры подъёма на первый дом
+	if c[0] == "house" and not has_meta("ctshot"):
+		for tt: float in [0.62, 0.9, 1.6, 2.6, 3.4]:
+			if ct_t > tt and not has_meta("ct%d" % int(tt * 10)):
+				set_meta("ct%d" % int(tt * 10), true)
+				_shot("ct_%02d" % int(tt * 10))
+		if ct_t > 3.5: set_meta("ctshot", true)
+	if ct_t > 0.5 and ct_y0 < -900.0:
+		ct_y0 = player.global_position.y
+		player.face_dir2(c[3], c[4])
+		player.in_climb = true
+	if ct_t > 0.5 and ct_t < 0.6: player.face_dir2(c[3], c[4])
+	var done: bool = ct_t > 1.2 and player.mode == "ground" and player.rc.is_empty() and player.global_position.y > ct_y0 + 1.0
+	if done:
+		ct_ok += 1
+	elif ct_t > 14.0 or (ct_t > 1.5 and player.mode == "ground" and player.rc.is_empty() and player.global_position.y < ct_y0 + 0.3):
+		ct_fail.append([c[0], int(c[1]), int(c[2]), player.mode, snappedf(player.global_position.y - ct_y0, 0.1), player.wall_ahead().is_empty()])
+		done = true
+	if done:
+		player.in_climb = false
+		ct_i += 1
+		ct_t = -1.0
+
 func _autotest(dt: float) -> void:
+	if G.autoshot.find("climb") >= 0:
+		_climbtest(dt)
+		return
 	if G.autoshot.find("pose") >= 0:
 		_poses(dt)
 		return

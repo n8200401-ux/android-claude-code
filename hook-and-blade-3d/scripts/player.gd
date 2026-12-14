@@ -47,6 +47,10 @@ var hook_local := Vector3.ZERO
 var rope_len := 0.0
 var rope: MeshInstance3D
 var rope_mesh: ImmediateMesh
+var hook_fly := 1.0          # 0..1 — крюк летит к точке; тянет только долетевший
+var hook_head: MeshInstance3D
+var rc := {}                  # подъём по тросу: {anchor, stand, n, wall, p0, p1, phase, t}
+var last_wall := {}
 var aim_ok := false
 var aim_point := Vector3.ZERO
 var aim_node: Node3D = null
@@ -91,10 +95,26 @@ func _ready() -> void:
 	rope.mesh = rope_mesh
 	var rm := StandardMaterial3D.new()
 	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rm.albedo_color = Color(0.17, 0.14, 0.2)
+	rm.albedo_color = Color(0.92, 0.9, 0.82)
+	rm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	rope.material_override = rm
+	rope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rope.top_level = true
 	add_child(rope)
+	# крюк: стальной наконечник с тремя зубьями
+	var hk := MeshKit.new()
+	var steel := Color.html("#c9ced8")
+	hk.cyl(Vector3(0, -0.05, 0), 0.045, 0.045, 0.12, Color.html("#5b5f6b"), 8)
+	hk.cyl(Vector3(0, 0.07, 0), 0.05, 0.0, 0.22, steel, 8)
+	for i in 3:
+		var a := TAU * i / 3.0
+		var o := Vector3(cos(a), 0, sin(a))
+		hk.curve([Vector3(0, 0.06, 0), o * 0.1 + Vector3(0, 0.0, 0), o * 0.13 + Vector3(0, 0.08, 0)], 0.018, 0.008, steel, 5)
+	hook_head = MeshInstance3D.new()
+	hook_head.mesh = hk.build(preload("res://scripts/humanoid.gd").mat(), preload("res://scripts/humanoid.gd").mat())
+	hook_head.top_level = true
+	hook_head.visible = false
+	add_child(hook_head)
 	hp = max_hp()
 	tanks = max_tanks()
 
@@ -151,7 +171,7 @@ func find_target() -> void:
 			aim_node = a[1]
 
 func shoot_hook() -> bool:
-	if mode == "dead" or mode == "climb" or held: return false
+	if mode == "dead" or mode == "climb" or held or not rc.is_empty(): return false
 	if not aim_ok:
 		main.toast("Не за что зацепиться — наведи прицел", 1.2)
 		return false
@@ -161,6 +181,7 @@ func shoot_hook() -> bool:
 	hook_node = aim_node
 	if hook_node: hook_local = hook_node.global_transform.affine_inverse() * aim_point
 	rope_len = global_position.distance_to(hook_point) + 0.5
+	hook_fly = 0.0
 	mode = "hook"
 	if is_on_floor(): velocity.y = maxf(velocity.y, 5.0)
 	main.sound("hook")
@@ -189,7 +210,7 @@ func use_gas(n: float) -> bool:
 	return true
 
 func steam() -> void:
-	if mode == "dead" or held: return
+	if mode == "dead" or held or not rc.is_empty(): return
 	if not use_gas(GAS_DASH): return
 	var d := move_dir()
 	if d == Vector3.ZERO:
@@ -227,6 +248,9 @@ func hurt_by(dmg: float, from: Vector3) -> void:
 	if inv_t > 0.0 or mode == "dead" or held: return
 	hp -= dmg
 	inv_t = 1.1
+	if not rc.is_empty():
+		rc = {}
+		hook_on = false
 	regen_t = 8.0
 	var k := (global_position - from)
 	k.y = 0
@@ -249,6 +273,113 @@ func move_dir() -> Vector3:
 	var v := (r * in_move.x - f * in_move.y)
 	return v.normalized() * minf(1.0, in_move.length())
 
+## точка катушки УПМ на правом бедре — оттуда выходит трос
+func reel_pos() -> Vector3:
+	return model.global_transform * Vector3(0.24, 0.83, -0.02)
+
+## Ищет верх стены над точкой w: куда закинуть крюк и где встать. Пусто — залезть нельзя.
+func find_top(w: Dictionary) -> Dictionary:
+	var n: Vector3 = w.normal
+	n.y = 0.0
+	if n.length() < 0.1: return {}
+	n = n.normalized()
+	var fwd := -n
+	var hit: Vector3 = w.position
+	var space := get_world_3d().direct_space_state
+	var base_y := global_position.y
+	for depth: float in [0.45, 0.8, 1.2, 1.7, 2.3]:
+		var x := hit + fwd * depth
+		var q := PhysicsRayQueryParameters3D.create(Vector3(x.x, base_y + HOOK_RANGE + 2.0, x.z), Vector3(x.x, base_y + 0.4, x.z), 1)
+		q.exclude = [get_rid()]
+		var h := space.intersect_ray(q)
+		if h.is_empty() or h.normal.y < 0.6: continue
+		var top: Vector3 = h.position
+		if top.y - base_y < 0.6 or top.y - base_y > HOOK_RANGE: continue
+		if not free_at(top + Vector3(0, 0.04, 0)): continue
+		return {"anchor": Vector3(hit.x, top.y, hit.z) + fwd * 0.12, "stand": top + Vector3(0, 0.04, 0), "n": n, "wall": hit}
+	return {}
+
+## помещается ли герой стоя в точке p (ноги)
+func free_at(p: Vector3) -> bool:
+	var qp := PhysicsShapeQueryParameters3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.3
+	cap.height = 1.6
+	qp.shape = cap
+	qp.transform = Transform3D(Basis(), p + Vector3(0, 0.86, 0))
+	qp.collision_mask = 1
+	qp.exclude = [get_rid()]
+	return get_world_3d().direct_space_state.intersect_shape(qp, 1).is_empty()
+
+## Закинуть крюк на край и подняться по тросу. phase: 0 — крюк летит, 1 — подъём, 2 — перелезание
+func start_rope_climb(top: Dictionary, throw := true) -> void:
+	rc = top.duplicate()
+	var n: Vector3 = rc.n
+	var w: Vector3 = rc.wall
+	rc.p0 = global_position
+	rc.p1 = Vector3(w.x, rc.stand.y - 1.25, w.z) + n * 0.36
+	if rc.p1.y < global_position.y: rc.p1.y = global_position.y
+	rc.phase = 0 if throw else 2
+	rc.t = 0.0
+	if not throw: rc.p1 = global_position
+	hook_on = true
+	hook_node = null
+	hook_point = rc.anchor
+	hook_fly = 0.0 if throw else 1.0
+	mode = "climb"
+	velocity = Vector3.ZERO
+	face_yaw = atan2(n.x, n.z)
+	model.rotation.y = face_yaw
+	main.sound("hook")
+
+func _rope_climb(dt: float) -> String:
+	rc.t += dt
+	var n: Vector3 = rc.n
+	match int(rc.phase):
+		0:
+			# крюк летит к краю
+			var dist: float = reel_pos().distance_to(rc.anchor)
+			hook_fly = minf(1.0, hook_fly + dt * 70.0 / maxf(dist, 3.0))
+			if hook_fly >= 1.0:
+				rc.phase = 1
+				rc.t = 0.0
+				rc.p0 = global_position
+			return "hook"
+		1:
+			# подъём по тросу вдоль стены; к стене прижимаемся в начале
+			var sp := (CLIMB + 2.5) * (1.0 + 0.2 * float(G.hero.motor))
+			var p0: Vector3 = rc.p0
+			var p1: Vector3 = rc.p1
+			var len := maxf(0.05, p0.distance_to(p1))
+			var k := minf(1.0, rc.t * sp / len)
+			var hz := smoothstep(0.0, 0.25, k)
+			var pos := Vector3(lerpf(p0.x, p1.x, hz), lerpf(p0.y, p1.y, k), lerpf(p0.z, p1.z, hz))
+			global_position = pos
+			if k >= 1.0:
+				rc.phase = 2
+				rc.t = 0.0
+				rc.p1 = global_position
+			return "climb"
+		_:
+			# перелезаем через край: сначала вверх, потом вперёд
+			var k2 := minf(1.0, rc.t / 0.5)
+			var a: Vector3 = rc.p1
+			var b: Vector3 = rc.stand
+			var up := Vector3(a.x, b.y + 0.25, a.z)
+			var pos2: Vector3
+			if k2 < 0.55:
+				pos2 = a.lerp(up, smoothstep(0.0, 1.0, k2 / 0.55))
+			else:
+				pos2 = up.lerp(b + Vector3(0, 0.02, 0), smoothstep(0.0, 1.0, (k2 - 0.55) / 0.45))
+			global_position = pos2
+			if k2 >= 1.0:
+				rc = {}
+				hook_on = false
+				mode = "ground"
+				velocity = Vector3(0, -0.5, 0)
+				return "idle"
+			return "climb" if k2 < 0.55 else "walk"
+
 func wall_ahead() -> Dictionary:
 	var fwd := Vector3(-sin(face_yaw), 0, -cos(face_yaw))
 	var md := move_dir()
@@ -258,7 +389,9 @@ func wall_ahead() -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(from, from + fwd * 0.9, 1)
 	q.exclude = [get_rid()]
 	var h := space.intersect_ray(q)
-	if h and absf(h.normal.y) < 0.45: return h
+	if h and absf(h.normal.y) < 0.45:
+		last_wall = h
+		return h
 	return {}
 
 func can_climb() -> bool:
@@ -318,8 +451,14 @@ func tick(dt: float) -> void:
 				velocity.y -= GRAV * dt
 				if not is_on_floor(): mode = "air"
 			if is_on_floor() and velocity.y < 0.0: velocity.y = -0.5
-			if in_climb and not wall_ahead().is_empty():
-				mode = "climb"
+			if in_climb:
+				var wa := wall_ahead()
+				if not wa.is_empty():
+					var top := find_top(wa)
+					if not top.is_empty():
+						start_rope_climb(top)
+					else:
+						mode = "climb"
 		"swim":
 			if not swim:
 				mode = "ground"
@@ -330,13 +469,16 @@ func tick(dt: float) -> void:
 				velocity.y = lerpf(velocity.y, (0.0 - position.y) * 3.0, minf(1.0, dt * 5.0)) if velocity.y <= 0.5 else velocity.y - GRAV * dt
 				gas = maxf(0.0, gas)
 		"climb":
-			var w := wall_ahead()
-			if not in_climb or w.is_empty():
-				# дотянулся до края — перелезаем наверх
-				if in_climb:
-					var fwd := Vector3(-sin(face_yaw), 0, -cos(face_yaw))
-					velocity = fwd * 3.5 + Vector3(0, 5.5, 0)
-				mode = "air"
+			var w := {} if not rc.is_empty() else wall_ahead()
+			if not rc.is_empty():
+				pass   # подъём по тросу ведёт _rope_climb
+			elif not in_climb or w.is_empty():
+				# дотянулся до края руками — перелезаем наверх
+				var top2 := find_top(last_wall) if in_climb and not last_wall.is_empty() else {}
+				if not top2.is_empty():
+					start_rope_climb(top2, false)
+				else:
+					mode = "air"
 			else:
 				var n: Vector3 = w.normal
 				face_yaw = atan2(n.x, n.z)
@@ -347,7 +489,11 @@ func tick(dt: float) -> void:
 				velocity += side * in_move.x * 2.5
 		"hook":
 			_reel(dt, md)
-	move_and_slide()
+	var rc_state := ""
+	if not rc.is_empty():
+		rc_state = _rope_climb(dt)
+	else:
+		move_and_slide()
 	# стою на крыше?
 	on_roof = false
 	if is_on_floor():
@@ -366,7 +512,7 @@ func tick(dt: float) -> void:
 		"ground": st = ("run" if spd > 6.5 else "walk") if spd > 0.5 else "idle"
 		"air": st = "air"
 		"hook": st = "hook"
-		"climb": st = "climb"
+		"climb": st = rc_state if rc_state != "" else "climb"
 		"swim": st = "swim"
 	model.animate(dt, st, spd)
 	model.position.y = -0.95 if mode == "swim" else 0.0
@@ -381,6 +527,12 @@ func _reel(dt: float, md: Vector3) -> void:
 		hook_point = hook_node.global_transform * hook_local
 	if not in_hook:
 		detach()
+		return
+	if hook_fly < 1.0:
+		# крюк ещё летит — героя пока не тянет
+		var fd := reel_pos().distance_to(hook_point)
+		hook_fly = minf(1.0, hook_fly + dt * 90.0 / maxf(fd, 3.0))
+		velocity.y -= GRAV * dt
 		return
 	var chest := global_position + Vector3(0, 1.0, 0)
 	var to := hook_point - chest
@@ -402,21 +554,45 @@ func _reel(dt: float, md: Vector3) -> void:
 		velocity -= dir * radial
 	if velocity.length() > vmax: velocity = velocity.normalized() * vmax
 
+## Трос — лента к камере (толще издали, чтобы не терялась), с провисом, пока крюк летит; на конце крюк.
 func _draw_rope() -> void:
 	rope_mesh.clear_surfaces()
-	if not hook_on: return
-	var a := global_position + Vector3(0.2, 0.9, 0)
-	var b := hook_point
-	rope_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	if not hook_on:
+		hook_head.visible = false
+		return
+	var a := reel_pos()
+	var b := a.lerp(hook_point, hook_fly)
+	var dist := a.distance_to(b)
 	var cam_pos: Vector3 = cam.camera.global_position if cam else a + Vector3(0, 5, 5)
-	var side := (b - a).cross(cam_pos - a).normalized() * 0.035
-	rope_mesh.surface_add_vertex(a - side)
-	rope_mesh.surface_add_vertex(a + side)
-	rope_mesh.surface_add_vertex(b + side)
-	rope_mesh.surface_add_vertex(a - side)
-	rope_mesh.surface_add_vertex(b + side)
-	rope_mesh.surface_add_vertex(b - side)
+	var seg := 14
+	var slack := (1.0 - hook_fly) * 0.08 * dist + 0.02 * dist * (1.0 if mode == "climb" and rc.get("phase", 1) == 0 else 0.0)
+	var pts: Array[Vector3] = []
+	for i in seg + 1:
+		var t := float(i) / seg
+		var p := a.lerp(b, t)
+		p.y -= slack * 4.0 * t * (1.0 - t)
+		pts.append(p)
+	rope_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in seg:
+		var p0 := pts[i]
+		var p1 := pts[i + 1]
+		var tg := (p1 - p0).normalized()
+		var w0 := maxf(0.03, 0.0028 * p0.distance_to(cam_pos))
+		var w1 := maxf(0.03, 0.0028 * p1.distance_to(cam_pos))
+		var s0 := tg.cross(cam_pos - p0).normalized() * w0
+		var s1 := tg.cross(cam_pos - p1).normalized() * w1
+		rope_mesh.surface_add_vertex(p0 - s0)
+		rope_mesh.surface_add_vertex(p0 + s0)
+		rope_mesh.surface_add_vertex(p1 + s1)
+		rope_mesh.surface_add_vertex(p0 - s0)
+		rope_mesh.surface_add_vertex(p1 + s1)
+		rope_mesh.surface_add_vertex(p1 - s1)
 	rope_mesh.surface_end()
+	hook_head.visible = true
+	hook_head.global_position = b
+	var dir := (b - pts[seg - 1]).normalized()
+	if dir.length() > 0.5:
+		hook_head.global_basis = Basis(Quaternion(Vector3.UP, dir)).scaled(Vector3.ONE * 1.6)
 
 func _cine_walk(dt: float) -> void:
 	velocity = Vector3.ZERO
