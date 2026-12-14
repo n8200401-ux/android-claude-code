@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="384" viewBox="0 0 320 256" fill="#fff8e8" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Удар, крюк, пар, прыжок, подъём -->
+  <g>
+    <path d="M5 5l12 4 31 33-6 6L9 17z" fill="#bdd4dc"/>
+    <path d="M59 5l-4 12-33 31-6-6L47 9z" stroke="#1c2934" stroke-width="2"/>
+    <path d="M59 5L19 45l4 3 32-31z" fill="#9ebbc8"/>
+    <path d="M8 55l9-9m30 0 9 9M10 36l18 18m8 0 18-18" fill="none" stroke="#ffd28a" stroke-width="5"/>
+    <path d="M4 54l6 6m44 0 6-6" fill="none" stroke="#fff8e8" stroke-width="4"/>
+  </g>
+  <g transform="translate(64 0)">
+    <path d="M7 57c21 0 5-16 19-17" fill="none" stroke="#ffd28a" stroke-width="4"/>
+    <path d="M23 45L45 15l-5-4 19-6-5 20-4-5-24 28z"/>
+    <path d="M29 39Q7 36 9 17l-6 1L14 5l8 17-7-3q0 10 19 13zM26 37q4 21 23 18v6l12-13-18-5 5 6q-11 2-14-17z" fill="#f4c06e"/>
+    <circle cx="23" cy="43" r="6" fill="#22303e" stroke="#fff8e8" stroke-width="3.5"/>
+  </g>
+  <g transform="translate(128 0)" fill="none" stroke-width="5">
+    <path d="M5 30h37a10 10 0 1 0-10-10M10 41h31a7 7 0 1 1-7 7" stroke="#c4f3ff"/>
+    <path d="M6 20h12a6 6 0 1 0-6-6M5 51h15" stroke="#fff8e8"/>
+  </g>
+  <g transform="translate(192 0)">
+    <path d="M7 33L32 5l25 28-25-12z"/><path d="M11 48l21-21 21 21-21-10z" fill="#f5c378"/>
+    <path d="M27 45l5 15 5-15-5-2z"/>
+  </g>
+  <g transform="translate(256 0)">
+    <path d="M14 56l9-49m17 49 9-49M21 16h26M18 30h26M16 44h26" stroke="#fff8e8" stroke-width="5" fill="none"/>
+    <path d="M48 51V33l-6 4 10-16 10 16-6-4v18z" fill="#ffd28a"/>
+  </g>
+  <!-- Взаимодействие, смена, герой, карта, меню -->
+  <g transform="translate(0 64)">
+    <path d="M21 36V14a4 4 0 0 1 7 0v15h2V8a4 4 0 0 1 7 0v21h2V12a4 4 0 0 1 7 0v19h2V19a4 4 0 0 1 7 0v18q0 9-10 16H25L9 34q-3-6 4-5z" fill="#a5f2df"/>
+    <path d="M26 58h19" stroke="#fff8e8" stroke-width="5"/>
+  </g>
+  <g transform="translate(64 64)" fill="none" stroke-width="6">
+    <path d="M8 22h44L40 10m12 12L40 32" stroke="#fff8e8"/>
+    <path d="M56 42H12l12 12M12 42l12-10" stroke="#f5c378"/>
+  </g>
+  <g transform="translate(128 64)">
+    <path d="M32 4Q15 11 14 32l-6 7 13 6 11 14 11-14 13-6-6-7Q49 11 32 4z" fill="#ffd28a"/>
+    <path d="M32 15l13 15-5 12-8 10-8-10-5-12z" fill="#1b2732"/>
+    <path d="M22 30l9 4-6 1zm20 0-9 4 6 1zM6 43l17 7 4 9-23-6zm52 0-17 7-4 9 23-6z"/>
+  </g>
+  <g transform="translate(192 64)">
+    <path d="M6 15L22 8v41L6 56zm36 1 16-8v41l-16 7z" fill="#c0ece8"/>
+    <path d="M25 8l14 7v41l-14-7z" fill="#82bdbc"/>
+    <path d="M11 41q8-12 19-8t18-10" stroke="#203b4b" stroke-dasharray="3 5" stroke-width="3" fill="none"/>
+    <circle cx="48" cy="21" r="6" fill="#ffbd5a" stroke="#203b4b" stroke-width="3"/>
+  </g>
+  <g transform="translate(256 64)" fill="none" stroke-width="5">
+    <path stroke="#fff8e8" d="M12 16h40M12 48h40M12 32h9m22 0h9"/>
+    <path d="M32 26l6 6-6 6-6-6z" stroke="#f5c378" stroke-width="3" fill="#f5c378"/>
+  </g>
+  <!-- Здоровье, баллон, время, осколки, уровень -->
+  <g transform="translate(0 128)">
+    <path d="M32 58L9 35C-8 16 15-3 32 15 49-3 72 16 55 35z" fill="#ff8574"/>
+    <path d="M12 32h10l5-11 8 20 5-9h12" stroke="#752e38" stroke-width="4" fill="none"/>
+  </g>
+  <g transform="translate(64 128)">
+    <path d="M22 5h20v7H22zm-7 17q17-19 34 0v33H15zm0 36h34v4H15z"/>
+    <path fill="#274556" d="M35 22L21 39h10l-2 11 13-17H32z"/>
+  </g>
+  <g transform="translate(128 128)" fill="none" stroke="#f5d49d" stroke-width="5">
+    <circle cx="32" cy="32" r="24"/><path d="M32 17v15l11 6"/>
+  </g>
+  <g transform="translate(192 128)">
+    <path d="M36 3L12 30l12 31 24-26z" fill="#92e0da"/>
+    <path d="M36 3L12 30l14-3z"/><path d="M24 61l2-34 22 8z" fill="#4ab9b9"/>
+    <path d="M51 9l3 6 6 2-6 2-3 7-2-7-7-2 7-2z"/>
+  </g>
+  <g transform="translate(256 128)" fill="#ffcf7b">
+    <path d="M32 3l7 14 16 2-12 11 4 16-15-8-15 8 4-16L9 19l16-2zM9 39l23 13 23-13v9L32 61 9 48z"/>
+  </g>
+  <!-- Карта: трактир, кузница, насос, место силы, тайник -->
+  <g transform="translate(0 192)"><path d="M4 27L32 4l28 23-4 6-24-19L8 33zm9 6 19-15 19 15v24H39V40H25v17H13z"/></g>
+  <g transform="translate(64 192)"><path d="M3 16h19v-5h38v13l-9 11H39v8l12 6v6H18v-6l12-6v-8Q8 35 3 16z"/></g>
+  <g transform="translate(128 192)"><path d="M10 5h36v7H31v10h9v29h9v7H7v-7h9V22h9V12H10z"/><path d="M39 40q15 4 15-8V20" stroke="#fff8e8" stroke-width="6" fill="none"/></g>
+  <g transform="translate(192 192)"><path d="M32 4l22 28-22 28L10 32z" fill="none" stroke="#fff8e8" stroke-width="5"/><path d="M32 18l8 14-8 14-8-14z"/></g>
+  <g transform="translate(256 192)"><path d="M5 29V17l8-7h38l8 7v12H39v-4H25v4zm0 5h20v8h14v-8h20v21H5z"/></g>
+</svg>

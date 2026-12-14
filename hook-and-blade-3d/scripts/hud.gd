@@ -4,6 +4,18 @@ extends CanvasLayer
 ## Касания разбираются вручную — так работает мультитач (бежать, смотреть и бить одновременно).
 
 const S := 1.0 / 15.0
+# Один атлас для всех размеров экрана. Порядок ячеек в textures/hud.svg.
+const ICONS: Texture2D = preload("res://textures/hud.svg")
+const CELLS: Dictionary = {
+	"atk": 0, "hook": 1, "steam": 2, "jump": 3, "climb": 4,
+	"act": 5, "swap": 6, "hero": 7, "map": 8, "menu": 9,
+	"heart": 10, "tank": 11, "clock": 12, "shard": 13, "level": 14,
+	"inn": 15, "forge": 16, "pump": 17, "haven": 18, "chest": 19,
+}
+const GOLD: Color = Color("#ffce7b")
+const MINT: Color = Color("#9cf1d9")
+const ICE: Color = Color("#a3e6ff")
+const INK: Color = Color("#101e2b")
 
 var main: Node
 var player: Node
@@ -74,10 +86,10 @@ func _layout() -> void:
 		"steam": {"pos": br + Vector2(-20, -175) * sc, "r": r0 * 0.66, "label": "ПАР"},
 		"jump": {"pos": br + Vector2(-300, 30) * sc, "r": r0 * 0.66, "label": "ПРЫЖОК"},
 		"act": {"pos": br + Vector2(-190, -200) * sc, "r": r0 * 0.6, "label": ""},
-		"menu": {"pos": Vector2(vs.x - 50 * sc, 46 * sc), "r": 30 * sc, "label": "≡"},
-		"map": {"pos": Vector2(vs.x - 50 * sc - 260 * sc, 46 * sc), "r": 30 * sc, "label": "🗺"},
-		"hero": {"pos": Vector2(vs.x - 50 * sc - 330 * sc, 46 * sc), "r": 30 * sc, "label": "☺"},
-		"swap": {"pos": br + Vector2(80, -170) * sc, "r": r0 * 0.55, "label": "⇄"},
+		"menu": {"pos": Vector2(vs.x - 50 * sc, 46 * sc), "r": 30 * sc, "label": ""},
+		"map": {"pos": Vector2(vs.x - 50 * sc - 260 * sc, 46 * sc), "r": 30 * sc, "label": ""},
+		"hero": {"pos": Vector2(vs.x - 50 * sc - 330 * sc, 46 * sc), "r": 30 * sc, "label": ""},
+		"swap": {"pos": br + Vector2(73, -170) * sc, "r": r0 * 0.55, "label": ""},
 	}
 	if panel:
 		panel.position = Vector2(vs.x * 0.5 - 330 * sc, 30 * sc)
@@ -478,6 +490,85 @@ func _bar(c: CanvasItem, p: Vector2, w: float, h: float, k: float, col: Color, b
 	c.draw_rect(Rect2(p, Vector2(w, h)), back)
 	c.draw_rect(Rect2(p + Vector2(2, 2), Vector2((w - 4) * clampf(k, 0, 1), h - 4)), col)
 
+func _icon(c: CanvasItem, key: String, center: Vector2, size: float, tint: Color = Color.WHITE) -> void:
+	var index: int = CELLS[key]
+	var cell: Vector2 = ICONS.get_size() / Vector2(5, 4)
+	var source: Rect2 = Rect2(Vector2(index % 5, floori(index / 5.0)) * cell, cell)
+	var box: Vector2 = Vector2.ONE * size
+	c.draw_texture_rect_region(ICONS, Rect2(center - box * 0.5, box), source, tint)
+
+func _status(c: CanvasItem) -> void:
+	var gas: Color = ICE if player.reload_t <= 0.0 else Color("#6a7a80")
+	_icon(c, "heart", Vector2(35, 32) * sc, 25 * sc)
+	_icon(c, "steam", Vector2(35, 58) * sc, 24 * sc)
+	_bar(c, Vector2(55, 22) * sc, 263 * sc, 22 * sc, player.hp / player.max_hp(), Color("#e0574a"))
+	_txt(c, Vector2(64, 40) * sc, str(int(player.hp)), int(17 * sc), Color.WHITE)
+	_bar(c, Vector2(55, 51) * sc, 263 * sc, 15 * sc, player.gas / player.steam_max(), gas)
+	for i in player.max_tanks():
+		var center: Vector2 = Vector2(334 + i * 20, 53) * sc
+		_icon(c, "tank", center + Vector2.DOWN * 2 * sc, 29 * sc, INK)
+		_icon(c, "tank", center, 28 * sc, GOLD if i < player.tanks else Color("#707886"))
+	c.draw_rect(Rect2(Vector2(16, 74) * sc, Vector2(365, 30) * sc), Color(INK, 0.78))
+	_icon(c, "clock", Vector2(34, 89) * sc, 21 * sc)
+	_icon(c, "shard", Vector2(126, 89) * sc, 24 * sc)
+	_icon(c, "level", Vector2(217, 89) * sc, 22 * sc)
+	_txt(c, Vector2(50, 95) * sc, G.clock_str(), int(17 * sc), Color.WHITE)
+	_txt(c, Vector2(141, 95) * sc, str(int(G.stats.shards)), int(17 * sc), Color.WHITE)
+	_txt(c, Vector2(232, 95) * sc, "Ур. %d" % int(G.hero.level), int(17 * sc), Color.WHITE)
+	# Частота отрисовки движка, а не число физических тиков.
+	var fps: int = roundi(Engine.get_frames_per_second())
+	var color: Color = MINT if fps >= 30 else (GOLD if fps >= 20 else Color("#ff9386"))
+	_txt(c, Vector2(291, 95) * sc, "%d FPS" % fps, int(17 * sc), color, HORIZONTAL_ALIGNMENT_CENTER, 88 * sc)
+
+func _draw_button(c: CanvasItem, key: String, b: Dictionary, aim: bool) -> void:
+	if key == "act" and action_label.is_empty(): return
+	var pos: Vector2 = b.pos
+	var radius: float = b.r
+	var on: bool = pressed.has(key)
+	var symbol: String = key
+	var label: String = b.label
+	var accent: Color = Color("#d2dde3")
+	var detail: String = ""
+	match key:
+		"hook": accent = (MINT if player.aim_node != null else GOLD) if aim else accent
+		"atk", "hero": accent = GOLD
+		"steam", "map": accent = ICE
+		"act":
+			accent = MINT
+			detail = action_label
+		"jump":
+			if player.can_climb():
+				symbol = "climb"
+				label = "ЛЕЗТЬ"
+				accent = MINT
+		"swap":
+			var weapon: Dictionary = player.weapon()
+			label = str(weapon.short)
+			if weapon.type == "ranged":
+				detail = "заряжаю" if player.gun_reload > 0.0 else "%d/%d" % [player.ammo(), int(weapon.mag)]
+			elif int(G.hero.weapons.get(weapon.id, 0)) > 0:
+				detail = "+%d" % int(G.hero.weapons[weapon.id])
+	var active: bool = on or key == "act" or (key == "hook" and aim)
+	var fill: Color = INK.lerp(accent, 0.45 if on else (0.19 if active else 0.0))
+	c.draw_circle(pos, radius + 2 * sc, Color(INK, 0.46))
+	c.draw_circle(pos, radius, Color(fill, 0.87 if on else 0.61))
+	c.draw_arc(pos, radius - sc, 0, TAU, 48, Color(accent, 1.0 if active else 0.78), (3 if on else 2) * sc, true)
+	if key in ["hook", "atk", "act"]:
+		c.draw_arc(pos, radius - 6 * sc, -2.38, -0.76, 20, accent, 2 * sc, true)
+	var diameter: float = radius * (1.18 if label.is_empty() else 0.9)
+	var center: Vector2 = pos + Vector2.UP * (0.0 if label.is_empty() else radius * 0.17)
+	_icon(c, symbol, center, diameter * (0.89 if on else 1.0))
+	if not label.is_empty():
+		var fs: int = int((18 if radius > 55 * sc else 14) * sc)
+		if key == "swap" and label.length() > 7: fs = int(12 * sc)
+		_txt(c, pos + Vector2(-radius, radius * 0.61), label, fs, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, radius * 2)
+	if not detail.is_empty():
+		var width: float = (200 if key == "act" else 116) * sc
+		var left: float = clampf(pos.x - width * 0.5, 0, vs.x - width)
+		_txt(c, Vector2(left, pos.y + radius + 21 * sc), detail, int(16 * sc), MINT if key == "act" else GOLD, HORIZONTAL_ALIGNMENT_CENTER, width)
+	if key == "hero" and int(G.hero.pts) > 0:
+		c.draw_circle(pos + Vector2(0.7, -0.7) * radius, 8 * sc, Color("#ff725d"))
+
 func _draw_hud() -> void:
 	var c := draw
 	var info: Dictionary = get_meta("info", {})
@@ -485,13 +576,7 @@ func _draw_hud() -> void:
 	var f := int(22 * sc)
 	# здоровье, пар, баллоны
 	var x0 := 24 * sc
-	_bar(c, Vector2(x0, 22 * sc), 300 * sc, 22 * sc, player.hp / player.max_hp(), Color("#e0574a"))
-	_txt(c, Vector2(x0 + 8 * sc, 40 * sc), "%d" % int(player.hp), int(17 * sc), Color.WHITE)
-	_bar(c, Vector2(x0, 50 * sc), 300 * sc, 16 * sc, player.gas / player.steam_max(), Color("#8fe3f0") if player.reload_t <= 0.0 else Color("#6a7a80"))
-	for i in player.max_tanks():
-		var col := Color("#c07a4a") if i < player.tanks else Color(0.3, 0.3, 0.35, 0.6)
-		c.draw_rect(Rect2(Vector2(x0 + 310 * sc + i * 20 * sc, 46 * sc), Vector2(14 * sc, 24 * sc)), col)
-	_txt(c, Vector2(x0, 96 * sc), "%s  ·  осколков: %d  ·  ур. %d" % [G.clock_str(), int(G.stats.shards), int(G.hero.level)], int(18 * sc), Color("#e6e1f0"))
+	_status(c)
 	# бафы с оставшимся временем
 	var bx := x0 + 430 * sc
 	for bd in [["dmg", "Заточка", "#ffb070"], ["wind", "Ветер", "#bff7ec"], ["herb", "Отвар", "#9be07a"], ["see", "Зоркость", "#ffe08a"]]:
@@ -547,36 +632,8 @@ func _draw_hud() -> void:
 	# мини-карта
 	_minimap(c, Vector2(vs.x - 200 * sc, 96 * sc), 170 * sc, info)
 	# кнопки
-	for k in buttons:
-		var b: Dictionary = buttons[k]
-		var lbl: String = b.label
-		if k == "act":
-			if action_label == "": continue
-			lbl = action_label
-		if k == "jump" and player.can_climb(): lbl = "ЛЕЗТЬ"
-		if k == "swap":
-			# оружие в руках, заряды или перезарядка
-			var w: Dictionary = player.weapon()
-			lbl = str(w.short)
-			var sub := ""
-			if w.type == "ranged":
-				sub = "заряжаю" if player.gun_reload > 0.0 else "%d/%d" % [player.ammo(), int(w.mag)]
-			elif int(G.hero.weapons.get(w.id, 0)) > 0: sub = "+%d" % int(G.hero.weapons[w.id])
-			if sub != "": _txt(c, b.pos + Vector2(-b.r * 1.5, b.r + 20 * sc), sub, int(16 * sc), Color("#ffe08a"), HORIZONTAL_ALIGNMENT_CENTER, b.r * 3)
-		if k == "hero" and int(G.hero.pts) > 0: c.draw_circle(b.pos + Vector2(b.r * 0.7, -b.r * 0.7), 8 * sc, Color("#e0574a"))
-		var on := pressed.has(k)
-		var bc := Color(1, 1, 1, 0.16 if not on else 0.38)
-		if k == "hook" and aim: bc = Color(1, 0.88, 0.54, 0.3 if not on else 0.5)
-		if k == "act": bc = Color(0.31, 0.94, 0.82, 0.32)
-		c.draw_circle(b.pos, b.r, bc)
-		c.draw_arc(b.pos, b.r, 0, TAU, 32, Color(1, 1, 1, 0.5), 2.0 * sc)
-		var fs := int((20 if b.r > 40 * sc else 15) * sc)
-		if k in ["hero", "map", "menu"]: fs = int(24 * sc)
-		if k == "act":
-			_txt(c, b.pos + Vector2(-b.r * 2.2, b.r + 22 * sc), lbl, int(18 * sc), Color("#bff7ec"), HORIZONTAL_ALIGNMENT_CENTER, b.r * 4.4)
-			_txt(c, b.pos + Vector2(-b.r, 8 * sc), "✋", int(26 * sc), Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, b.r * 2)
-		else:
-			_txt(c, b.pos + Vector2(-b.r, fs * 0.35), lbl, fs, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, b.r * 2)
+	for key: String in buttons:
+		_draw_button(c, key, buttons[key], aim)
 	# джойстик
 	if joy_id >= 0:
 		c.draw_circle(joy_base, 70 * sc, Color(1, 1, 1, 0.12))
@@ -646,31 +703,33 @@ func _minimap(c: CanvasItem, o: Vector2, size: float, info: Dictionary) -> void:
 func _draw_map() -> void:
 	var c := map_view
 	var info: Dictionary = get_meta("info", {})
-	c.draw_rect(Rect2(Vector2.ZERO, vs), Color(0.04, 0.03, 0.06, 0.9))
+	c.draw_rect(Rect2(Vector2.ZERO, vs), Color("#101823"))
 	var W: float = G.W.W
 	var H: float = G.W.H
-	var k := minf((vs.x - 340 * sc) / W, (vs.y - 60 * sc) / H)
+	var k := minf((vs.x - 458 * sc) / W, (vs.y - 60 * sc) / H)
 	var o := Vector2(30 * sc, (vs.y - H * k) * 0.5)
 	c.draw_texture_rect(map_tex, Rect2(o, Vector2(W, H) * k), false)
 	var to_m := func(x: float, y: float) -> Vector2: return o + Vector2(x, y) * k
 	for s in G.W.sites:
-		_txt(c, to_m.call(s.x, s.y) + Vector2(-60, 0), s.name, int(13 * sc), Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_CENTER, 120)
+		var site: Vector2 = to_m.call(s.x, s.y)
+		var width: float = font.get_string_size(s.name, HORIZONTAL_ALIGNMENT_LEFT, -1, int(13 * sc)).x + 6 * sc
+		var pos: Vector2 = Vector2(clampf(site.x - width * 0.5, o.x, o.x + W * k - width), site.y - 21 * sc)
+		_txt(c, pos, s.name, int(13 * sc), Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_CENTER, width)
 	for s in G.W.safeZones:
 		c.draw_arc(to_m.call(s.x, s.y), s.r * k, 0, TAU, 24, Color("#8fd6b6"), 2)
 	# значки: трактир, кузница, места отдыха, насосы, тайники (если куплена карта)
-	var icon := func(x: float, y: float, t: String, col: Color) -> void:
+	var icon: Callable = func(x: float, y: float, key: String, col: Color) -> void:
 		var q: Vector2 = to_m.call(x, y)
-		c.draw_rect(Rect2(q - Vector2(10, 10) * sc, Vector2(20, 20) * sc), Color(0.08, 0.06, 0.1, 0.85))
-		c.draw_rect(Rect2(q - Vector2(10, 10) * sc, Vector2(20, 20) * sc), col, false, 2.0)
-		_txt(c, q + Vector2(-10 * sc, 6 * sc), t, int(14 * sc), col, HORIZONTAL_ALIGNMENT_CENTER, 20 * sc)
-	icon.call(G.W.tavern.door.x, G.W.tavern.door.y, "Т", Color("#ffb070"))
+		c.draw_circle(q, 12 * sc, Color(INK, 0.95))
+		_icon(c, key, q, 19 * sc, col)
+	icon.call(G.W.tavern.door.x, G.W.tavern.door.y, "inn", GOLD)
 	for n in G.W.npcs:
-		if n.name == "Кузнец Гром": icon.call(n.x, n.y, "К", Color("#ef8f80"))
-	for pm in G.W.pumps: icon.call(pm.x, pm.y, "Н", Color("#8fe3f0"))
-	for hv in G.W.havens: icon.call(hv.x, hv.y, "◇", Color("#bff7ec"))
+		if n.name == "Кузнец Гром": icon.call(n.x, n.y, "forge", Color("#ff9985"))
+	for pm in G.W.pumps: icon.call(pm.x, pm.y, "pump", ICE)
+	for hv in G.W.havens: icon.call(hv.x, hv.y, "haven", MINT)
 	if G.flags.get("chestmap", false):
 		for ch in main.world.chests:
-			if ch.node.visible: c.draw_circle(to_m.call(ch.x, ch.y), 5 * sc, Color("#ffe08a"))
+			if ch.node.visible: icon.call(ch.x, ch.y, "chest", GOLD)
 	for m in info.get("marks", []):
 		var q: Vector2 = to_m.call(m.x, m.y)
 		c.draw_circle(q, 11 * sc, Color.html(m.col))
@@ -687,11 +746,16 @@ func _draw_map() -> void:
 	var ly := 60 * sc
 	_txt(c, Vector2(lx, ly), "Карта", int(30 * sc), Color("#ffe08a"))
 	ly += 44 * sc
-	for row in [[Color.WHITE, "ты"], [Color("#ffe08a"), "цель задания"], [Color("#8fd6b6"), "безопасное место"], [Color("#ef8f80"), "буква — начать задание"],
-			[Color("#ffb070"), "Т — трактир, К — кузница"], [Color("#8fe3f0"), "Н — насос для баллонов"], [Color("#bff7ec"), "◇ — место с особой силой"]]:
-		c.draw_circle(Vector2(lx + 10 * sc, ly - 7 * sc), 8 * sc, row[0])
+	var legend: Array = [[Color.WHITE, "ты"], [Color("#ffe08a"), "цель задания"], [Color("#8fd6b6"), "безопасное место"],
+		[Color("#ef8f80"), "буква — начать задание"], [GOLD, "трактир", "inn"], [Color("#ff9985"), "кузница", "forge"],
+		[ICE, "насос для баллонов", "pump"], [MINT, "место силы", "haven"]]
+	if G.flags.get("chestmap", false): legend.append([GOLD, "тайник", "chest"])
+	for row: Array in legend:
+		var center: Vector2 = Vector2(lx + 10 * sc, ly - 7 * sc)
+		if row.size() == 3: _icon(c, row[2], center, 23 * sc, row[0])
+		else: c.draw_circle(center, 8 * sc, row[0])
 		_txt(c, Vector2(lx + 28 * sc, ly), row[1], int(18 * sc), Color("#e6e1f0"))
-		ly += 32 * sc
+		ly += 26 * sc
 	ly += 10 * sc
 	for m in info.get("marks", []):
 		_txt(c, Vector2(lx, ly), "%s — «%s»%s" % [m.letter, m.title, " (ночью)" if m.night else ""], int(16 * sc), Color.html(m.col))
@@ -701,6 +765,8 @@ func _draw_map() -> void:
 	ly += 26 * sc
 	for hv in G.W.havens:
 		if ly > vs.y - 60 * sc: break
-		_txt(c, Vector2(lx, ly), "%s — %s" % [hv.name, hv.get("perk", "")], int(13 * sc), Color("#b9b3c6"))
-		ly += 20 * sc
+		var description: String = "%s — %s" % [hv.name, hv.get("perk", "")]
+		var available: float = vs.x - lx - 12 * sc
+		_wrap(c, Vector2(lx, ly), description, int(13 * sc), Color("#b9b3c6"), available)
+		ly += (35 if font.get_string_size(description, HORIZONTAL_ALIGNMENT_LEFT, -1, int(13 * sc)).x > available else 20) * sc
 	_txt(c, Vector2(lx, vs.y - 30 * sc), "Коснись, чтобы закрыть", int(16 * sc), Color(1, 1, 1, 0.6))

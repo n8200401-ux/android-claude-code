@@ -67,9 +67,13 @@ func _ready() -> void:
 func _layout() -> void:
 	var vs := get_viewport().get_visible_rect().size
 	var w := minf(vs.x * 0.7, 900.0)
-	subs.position = Vector2((vs.x - w) * 0.5, vs.y - 150)
-	subs.size = Vector2(w, 0)
-	subs.custom_minimum_size = Vector2(w, 0)
+	# Подписи реплик между джойстиком и кнопками прыжка и крюка.
+	var scale_ui: float = clampf(vs.y / 720.0, 0.7, 1.6)
+	var right: float = vs.x - 484 * scale_ui
+	var width: float = minf(w, maxf(280 * scale_ui, right - 232 * scale_ui))
+	subs.position = Vector2(right - width, vs.y - 148 * scale_ui)
+	subs.custom_minimum_size = Vector2(width, 0)
+	subs.size = Vector2(width, 0)
 	choice_box.position = Vector2((vs.x - w) * 0.5, vs.y * 0.2)
 	choice_box.size = Vector2(w, vs.y * 0.6)
 
