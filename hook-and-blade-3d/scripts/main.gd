@@ -132,7 +132,7 @@ func _ready() -> void:
 	mark_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mark_mat.vertex_color_use_as_albedo = true
 	mark_mat.albedo_color = Color(1, 1, 1, 0.55)
-	if G.autoshot.find("gal") >= 0:
+	if G.autoshot.find("gal") >= 0 or G.autoshot.find("pose") >= 0:
 		missions.started = true
 		G.set_hour(12.0)
 	_update_light(0.0)
@@ -1001,7 +1001,67 @@ func _gallery(dt: float) -> void:
 	else:
 		get_tree().quit()
 
+## проверка поз: палатка, удар по кадрам, плащ на бегу и в полёте
+var poses: Array = []
+func _poses(dt: float) -> void:
+	auto_t += dt
+	if auto_step == 0:
+		auto_step = 1
+		missions.started = true
+		hud.visible = false
+		cam.override = true
+		player.held = true
+		player.set_px(3246.0, 1500.0)
+		for i in 3:
+			var h = preload("res://scripts/humanoid.gd").new()
+			h.setup({"skin": "#f1c7a0", "hair": "#3b2a26", "cloth": "#9c6b44", "pants": "#ece4d4", "cloak": "#3f6b5a"}, true)
+			add_child(h)
+			h.global_position = G.p3(3246.0 + 120.0 + i * 70.0, 1234.0 + 60.0, 0.0)
+			h.rotation.y = 0.0
+			poses.append(h)
+		return
+	var st := ["idle", "run", "air"]
+	for i in 3:
+		poses[i].animate(dt, st[i], 0.0 if i == 0 else 9.0)
+	var tent := G.p3(3246.0, 1234.0, 30.0)
+	if auto_t < 1.0:
+		cam.ov_look = tent
+		cam.ov_pos = tent + Vector3(-5.5, 2.2, 6.0)
+	elif auto_t < 1.6:
+		cam.ov_look = tent
+		cam.ov_pos = tent + Vector3(6.0, 2.5, -4.5)
+	else:
+		var pi := 0 if auto_t < 2.5 else (1 if auto_t < 2.9 else 2)
+		var hp: Vector3 = poses[pi].global_position + Vector3(0, 1.0, 0)
+		cam.ov_look = hp
+		cam.ov_pos = hp + (Vector3(0.9, 0.7, -3.0) if pi == 0 else Vector3(3.2, 0.4, 0.6))
+	if auto_t > 0.9 and not has_meta("t1"):
+		set_meta("t1", true)
+		_shot("p_tent1")
+	if auto_t > 1.5 and not has_meta("t2"):
+		set_meta("t2", true)
+		_shot("p_tent2")
+	var marks := [2.0, 2.05, 2.1, 2.16, 2.24, 2.33]
+	for j in marks.size():
+		if j == 0 and auto_t > 1.95 and not has_meta("a0"):
+			set_meta("a0", true)
+			poses[0].attack(1.0)
+		if auto_t > marks[j] and not has_meta("s%d" % j):
+			set_meta("s%d" % j, true)
+			_shot("p_atk%d" % j)
+	if auto_t > 2.85 and not has_meta("r"):
+		set_meta("r", true)
+		_shot("p_run")
+	if auto_t > 3.25 and not has_meta("ai"):
+		set_meta("ai", true)
+		_shot("p_air")
+	if auto_t > 3.3:
+		get_tree().quit()
+
 func _autotest(dt: float) -> void:
+	if G.autoshot.find("pose") >= 0:
+		_poses(dt)
+		return
 	if G.autoshot.find("gal") >= 0:
 		_gallery(dt)
 		return

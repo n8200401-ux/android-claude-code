@@ -63,12 +63,15 @@ func _ready() -> void:
 	var toon := load("res://shaders/toon.gdshader") as Shader
 	mat_toon = ShaderMaterial.new()
 	mat_toon.shader = toon
+	mat_toon.set_shader_parameter("surf", G.surf)
 	mat_glow = ShaderMaterial.new()
 	mat_glow.shader = toon
+	mat_glow.set_shader_parameter("surf", G.surf)
 	mat_glow.set_shader_parameter("glow", Color(0.95, 0.72, 0.32))
 	mat_glow.set_shader_parameter("glow_day", 0.0)
 	mat_fire = ShaderMaterial.new()
 	mat_fire.shader = toon
+	mat_fire.set_shader_parameter("surf", G.surf)
 	mat_fire.set_shader_parameter("glow", Color(0.9, 0.5, 0.15))
 	mat_fire.set_shader_parameter("glow_day", 0.6)
 	body = StaticBody3D.new()
@@ -96,6 +99,7 @@ func _ground() -> void:
 	var h: float = G.W.H * S
 	var gm := ShaderMaterial.new()
 	gm.shader = load("res://shaders/ground.gdshader")
+	gm.set_shader_parameter("surf", G.surf)
 	gm.set_shader_parameter("cmap", G.ground_tex)
 	gm.set_shader_parameter("kmap", G.ground_tex)
 	gm.set_shader_parameter("world_size", Vector2(w, h))
@@ -114,6 +118,7 @@ func _ground() -> void:
 	far.size = Vector2(w + 1400, h + 1400)
 	var fm := ShaderMaterial.new()
 	fm.shader = load("res://shaders/toon.gdshader")
+	fm.set_shader_parameter("surf", G.surf)
 	fm.set_shader_parameter("tint", Color.html("#7f9659"))
 	var fmi := MeshInstance3D.new()
 	fmi.mesh = far
@@ -151,6 +156,72 @@ func _box_shape(center: Vector3, size: Vector3, b: StaticBody3D = null, yaw := 0
 	cs.position = center
 	cs.rotation.y = yaw
 	(body if b == null else b).add_child(cs)
+
+func _convex(at: Vector3, pts: PackedVector3Array, b: StaticBody3D = null) -> void:
+	var cs := CollisionShape3D.new()
+	var sh := ConvexPolygonShape3D.new()
+	sh.points = pts
+	cs.shape = sh
+	cs.position = at
+	(body if b == null else b).add_child(cs)
+
+## палатка: конёк вдоль x, полотно провисает, вход с откинутым пологом, растяжки и колышки
+func _tent(k: MeshKit, base: Vector3, size: Vector3, s: Dictionary) -> void:
+	var L := size.x
+	var hw := size.z * 0.5
+	var H := size.y
+	var cc := c("tent")
+	_convex(base, PackedVector3Array([Vector3(-L * 0.5, 0, -hw), Vector3(L * 0.5, 0, -hw), Vector3(L * 0.5, 0, hw), Vector3(-L * 0.5, 0, hw), Vector3(-L * 0.5, H, 0), Vector3(L * 0.5, H, 0)]))
+	var ctr := base + Vector3(0, H * 0.3, 0)
+	var nl := 6
+	var nc := 4
+	var pt := func(u: float, v: float, sd: float) -> Vector3:
+		# u — вдоль конька 0..1, v — от конька к земле 0..1
+		var x := (u - 0.5) * L
+		var droop := sin(u * PI) * 0.05 * H
+		var sag := sin(v * PI) * 0.06 * hw * (0.6 + 0.4 * sin(u * PI))
+		return base + Vector3(x, lerpf(H - droop, 0.02, v) - sag * 0.3, sd * (lerpf(0.0, hw, v) - sag))
+	k.mid = MeshKit.CANVAS
+	for sd: float in [-1.0, 1.0]:
+		for i in nl:
+			for j in nc:
+				var a: Vector3 = pt.call(float(i) / nl, float(j) / nc, sd)
+				var b: Vector3 = pt.call(float(i + 1) / nl, float(j) / nc, sd)
+				var c2: Vector3 = pt.call(float(i + 1) / nl, float(j + 1) / nc, sd)
+				var d: Vector3 = pt.call(float(i) / nl, float(j + 1) / nc, sd)
+				var col := cc.darkened(0.04 if sd > 0 else 0.0)
+				if j == nc - 1: col = col.darkened(0.12)
+				k.quad(a, b, c2, d, col, ctr)
+				k.quad(a, d, c2, b, col.darkened(0.25), ctr + (a - ctr) * 2.0)
+	# задняя стенка и вход
+	var e0 := base + Vector3(-L * 0.5, 0, 0)
+	var e1 := base + Vector3(L * 0.5, 0, 0)
+	k.tri(e1 + Vector3(0, 0.02, -hw), e1 + Vector3(0, 0.02, hw), e1 + Vector3(0, H, 0), cc.darkened(0.08), ctr)
+	k.tri(e0 + Vector3(0, 0.02, -hw), e0 + Vector3(0, H, 0), e0 + Vector3(0, 0.02, -hw * 0.15), cc.darkened(0.08), ctr)
+	k.tri(e0 + Vector3(0, 0.02, hw), e0 + Vector3(0, H, 0), e0 + Vector3(0, 0.02, hw * 0.15), cc.darkened(0.08), ctr)
+	k.mid = MeshKit.PLAIN
+	k.tri(e0 + Vector3(0.6, 0.02, -hw * 0.5), e0 + Vector3(0.6, 0.02, hw * 0.5), e0 + Vector3(0.6, H * 0.85, 0), Color.html("#2a2236"), ctr)
+	k.mid = MeshKit.CANVAS
+	for sd: float in [-1.0, 1.0]:
+		k.tri(e0 + Vector3(0, 0.02, sd * hw * 0.15), e0 + Vector3(0, H * 0.75, sd * 0.05), e0 + Vector3(-0.5, 0.05, sd * hw * 0.75), cc.darkened(0.18), ctr)
+	k.mid = MeshKit.WOOD
+	var wd := c("woodDark")
+	for e in [e0, e1]:
+		k.rod(e, e + Vector3(0, H + 0.25, 0), 0.06, wd, 6)
+	k.rod(e0 + Vector3(0, H, 0), e1 + Vector3(0, H, 0), 0.045, wd, 6)
+	k.mid = MeshKit.PLAIN
+	var rope := Color.html("#b9a77e")
+	for e in [[e0, -1.0], [e1, 1.0]]:
+		var top: Vector3 = e[0] + Vector3(0, H + 0.15, 0)
+		var peg: Vector3 = e[0] + Vector3(e[1] * H * 0.9, 0, 0)
+		k.rod(top, peg, 0.015, rope, 3)
+		k.box(peg, Vector3(0.08, 0.25, 0.08), wd)
+	for sd: float in [-1.0, 1.0]:
+		for u: float in [0.2, 0.8]:
+			var a2: Vector3 = pt.call(u, 0.45, sd)
+			var peg2 := base + Vector3((u - 0.5) * L, 0, sd * (hw + H * 0.55))
+			k.rod(a2, peg2, 0.012, rope, 3)
+			k.box(peg2, Vector3(0.07, 0.2, 0.07), wd)
 
 func _cyl_shape(x: float, y: float, r: float, h: float, z0 := 0.0) -> void:
 	var cs := CollisionShape3D.new()
@@ -236,8 +307,7 @@ func _solid(s: Dictionary) -> void:
 					var piece := Vector3(size.x / n, hh, size.z) if horiz2 else Vector3(size.x, hh, size.z / n)
 					k.box(base + off, piece, c("stone"), 0.0, false, c("moss"))
 			"tent":
-				_box_shape(base + Vector3(0, size.y * 0.3, 0), Vector3(size.x, size.y * 0.6, size.z))
-				k.gable(base, size.x, size.z, size.y, c("tent"), 0.0, 0.05, c("tent").darkened(0.15))
+				_tent(k, base, size, s)
 			"stall":
 				_box_shape(base + Vector3(0, 0.55, 0), Vector3(size.x, 1.1, size.z))
 				_stall(k, base, size, AWNING[int(absf(s.x)) % 4])
@@ -260,7 +330,6 @@ func _solid(s: Dictionary) -> void:
 			"pad":
 				_cyl_shape(s.x, s.y, s.topR, s.h, s.h - 8)
 			"rock":
-				_cyl_shape(s.x, s.y, s.r * 0.9, s.h)
 				_rock(k, s, base, r, h)
 			"tower":
 				_cyl_shape(s.x, s.y, s.r, s.h)
@@ -502,6 +571,22 @@ func _tower(k: MeshKit, base: Vector3, r: float, h: float) -> void:
 func _rock(k: MeshKit, s: Dictionary, base: Vector3, r: float, h: float) -> void:
 	var t2 := _seed_of(s.x, s.y)
 	var sd: float = s.x * 0.013 + s.y * 0.029
+	# столкновение — выпуклая оболочка тех же комков, что и на экране
+	var pts := PackedVector3Array()
+	var parts := [[Vector3(0, h * 0.35, 0), Vector3(r * 1.05, h * 0.8, r * 0.9)]]
+	if quality > 0:
+		parts.append([Vector3(r * 0.75, h * 0.18, r * 0.35), Vector3(r * 0.55, h * 0.45, r * 0.5)])
+		parts.append([Vector3(-r * 0.6, h * 0.12, -r * 0.5), Vector3(r * 0.45, h * 0.3, r * 0.45)])
+	var bs := Basis(Vector3.UP, sd)
+	for pr in parts:
+		for i in 14:
+			var th := TAU * i / 14.0
+			for el: float in [-0.2, 0.35, 0.8, 1.0]:
+				var v := Vector3(cos(th) * cos(el * 1.4), sin(el * 1.4), sin(th) * cos(el * 1.4))
+				var q: Vector3 = pr[0] + bs * Vector3(v.x * pr[1].x, v.y * pr[1].y, v.z * pr[1].z) * 0.93
+				q.y = maxf(q.y, 0.0)
+				pts.append(q)
+	_convex(base, pts)
 	k.mid = MeshKit.ROCK
 	k.blob(base + Vector3(0, h * 0.35, 0), Vector3(r * 1.05, h * 0.8, r * 0.9), c("rock"), sd, 0.28, false, c("rockDark"), 1, false, sd)
 	if quality > 0:
@@ -759,11 +844,27 @@ func _stall(k: MeshKit, base: Vector3, size: Vector3, awn: String) -> void:
 		k.blob(base + Vector3(-hx + 0.4 + i * size.x / 4.0, 1.2, 0), Vector3(0.22, 0.18, 0.22), Color.html(["#e8a33a", "#8fbf4a", "#c43c3c", "#f0d060"][i]), i, 0.1)
 
 func _prop(k: MeshKit, kind: String, base: Vector3, size: Vector3, s: Dictionary) -> void:
+	k.mid = MeshKit.WOOD if kind in ["crates", "cart", "rack"] else MeshKit.PLAIN
+	if kind in ["grave", "altar", "pump"]: k.mid = MeshKit.ROCK
+	_prop_parts(k, kind, base, size, s)
+	k.mid = MeshKit.PLAIN
+
+func _prop_parts(k: MeshKit, kind: String, base: Vector3, size: Vector3, s: Dictionary) -> void:
 	match kind:
 		"barrels":
 			var n := maxi(2, int(size.x / 0.8))
+			k.mid = MeshKit.WOOD
 			for i in n:
-				k.cyl(base + Vector3(-size.x * 0.5 + (i + 0.5) * size.x / n, 0, 0), 0.38, 0.38, size.y, c("wood"), 8, false, c("woodDark"))
+				var bp := base + Vector3(-size.x * 0.5 + (i + 0.5) * size.x / n, 0, 0)
+				var bh: float = size.y
+				k.cyl(bp, 0.32, 0.4, bh * 0.5, c("wood"), 12, false, null, 0.0, true)
+				k.cyl(bp + Vector3(0, bh * 0.5, 0), 0.4, 0.32, bh * 0.5, c("wood"), 12, false, c("woodDark"))
+				k.mid = MeshKit.METAL
+				for hy: float in [0.12, 0.42, 0.58, 0.88]:
+					var hr := lerpf(0.32, 0.4, 1.0 - absf(hy - 0.5) * 2.0) + 0.015
+					k.cyl(bp + Vector3(0, bh * hy - 0.03, 0), hr, hr, 0.06, c("metalDark"), 12)
+				k.mid = MeshKit.WOOD
+			k.mid = MeshKit.PLAIN
 		"crates":
 			k.box(base + Vector3(-size.x * 0.22, 0, 0), Vector3(size.x * 0.48, size.y * 0.55, size.z), c("woodLight"))
 			k.box(base + Vector3(size.x * 0.25, 0, 0), Vector3(size.x * 0.45, size.y * 0.5, size.z), c("wood"))
@@ -972,7 +1073,12 @@ func _thing(t: Dictionary) -> void:
 			var a: float = t.get("a", 0.0)
 			var l: float = t.get("l", 100) * S
 			var d := Vector3(cos(a), 0, sin(a)) * l * 0.5
-			k.rod(base + Vector3(0, 0.35, 0) - d, base + Vector3(0, 0.35, 0) + d, 0.38, c("trunk"), 7)
+			k.mid = MeshKit.BARK
+			k.rod(base + Vector3(0, 0.35, 0) - d, base + Vector3(0, 0.35, 0) + d, 0.38, c("trunk"), 9)
+			k.mid = MeshKit.WOOD
+			k.cyl(base + Vector3(0, 0.35, 0) + d, 0.37, 0.37, 0.02, c("woodLight"), 9)
+			k.mid = MeshKit.PLAIN
+			_box_shape(base + Vector3(0, 0.36, 0), Vector3(l, 0.72, 0.72), null, -a)
 		"rib":
 			var sc: float = t.get("s", 1.0)
 			var rad := 4.2 * sc
@@ -984,6 +1090,7 @@ func _thing(t: Dictionary) -> void:
 				prev = p
 		"bannerpole":
 			k.rod(base, base + Vector3(0, 7.0, 0), 0.1, c("woodDark"))
+			_cyl_shape(t.x, t.y, 2.0, 105.0)
 			k.sheet(base + Vector3(0.1, 6.9, 0), base + Vector3(1.5, 6.9, 0), base + Vector3(1.5, 3.8, 0), base + Vector3(0.1, 3.8, 0), c("banner"))
 		"cannon":
 			# пушка стоит у внешнего края стены, ствол смотрит наружу, в бойницу
@@ -1006,7 +1113,11 @@ func _thing(t: Dictionary) -> void:
 			var side := Vector3(out.z, 0, -out.x)
 			for sd: float in [-0.55, 0.55]:
 				k.rod(b2 - out * 0.3 + side * sd + Vector3(0, 0.3, 0) - side * sd * 0.15, b2 - out * 0.3 + side * sd * 1.15 + Vector3(0, 0.3, 0), 0.32, c("woodDark"), 8)
-			k.rod(b2 + Vector3(0, 0.62, 0) - out * 1.0, b2 + Vector3(0, 0.78, 0) + out * 1.5, 0.28, c("metalDark"), 8, 0.22)
+			k.mid = MeshKit.METAL
+			k.rod(b2 + Vector3(0, 0.62, 0) - out * 1.0, b2 + Vector3(0, 0.78, 0) + out * 1.5, 0.28, c("metalDark"), 10, 0.22)
+			k.cyl(b2 + Vector3(0, 0.45, 0) - out * 1.05, 0.2, 0.2, 0.32, c("metalDark"), 8)
+			k.mid = MeshKit.PLAIN
+			_box_shape(b2 + Vector3(0, 0.5, 0) + out * 0.1, Vector3(1.2, 1.0, 2.6) if out.x == 0 else Vector3(2.6, 1.0, 1.2))
 		"laundry":
 			var w: float = t.get("w", 120) * S
 			var a0 := base + Vector3(-w * 0.5, 0, 0)
@@ -1026,17 +1137,33 @@ func _thing(t: Dictionary) -> void:
 				k.rod(p, p + Vector3(0, 1.1, 0), 0.06, c("woodDark"), 4)
 			k.rod(base + Vector3(-w2 * 0.5, 0.8, 0), base + Vector3(w2 * 0.5, 0.8, 0), 0.04, c("wood"), 4)
 			k.rod(base + Vector3(-w2 * 0.5, 0.4, 0), base + Vector3(w2 * 0.5, 0.4, 0), 0.04, c("wood"), 4)
+			_box_shape(base + Vector3(0, 0.55, 0), Vector3(w2, 1.1, 0.2))
 		"jetty":
+			k.mid = MeshKit.WOOD
 			k.box(base + Vector3(0, 0.15, 0), Vector3(2.4, 0.2, 9.0), c("wood"), -0.6)
+			var jb := Basis(Vector3.UP, -0.6)
+			for jz: float in [-4.0, -1.5, 1.0, 3.5]:
+				for jx: float in [-1.1, 1.1]:
+					k.cyl(base + jb * Vector3(jx, -1.0, jz), 0.12, 0.12, 1.4, c("woodDark"), 6)
+			k.mid = MeshKit.PLAIN
+			_box_shape(base + Vector3(0, 0.15, 0), Vector3(2.4, 0.2, 9.0), null, -0.6)
 		"boat":
-			k.box(base + Vector3(0, -0.1, 0), Vector3(4.0, 0.6, 1.5), c("woodDark"), 0.0, false, c("wood"))
+			k.mid = MeshKit.WOOD
+			k.box(base + Vector3(0, -0.1, 0), Vector3(4.0, 0.6, 1.5), c("woodDark"), 0.0, false, c("wood"), 0.85)
+			k.box(base + Vector3(0, 0.45, 0), Vector3(0.3, 0.06, 1.4), c("wood"))
+			k.mid = MeshKit.PLAIN
+			_box_shape(base + Vector3(0, 0.2, 0), Vector3(4.0, 0.6, 1.5))
 		"sailboat":
-			k.box(base + Vector3(0, -0.1, 0), Vector3(6.0, 0.8, 2.0), c("woodDark"), 0.0, false, c("wood"))
+			k.mid = MeshKit.WOOD
+			k.box(base + Vector3(0, -0.1, 0), Vector3(6.0, 0.8, 2.0), c("woodDark"), 0.0, false, c("wood"), 0.85)
+			k.mid = MeshKit.PLAIN
+			_box_shape(base + Vector3(0, 0.3, 0), Vector3(6.0, 0.8, 2.0))
 			k.rod(base + Vector3(0, 0.5, 0), base + Vector3(0, 7.0, 0), 0.1, c("woodDark"))
 			k.sheet(base + Vector3(0.1, 6.8, 0), base + Vector3(2.6, 1.4, 0), base + Vector3(0.1, 1.4, 0), base + Vector3(0.1, 6.8, 0), c("tent"))
 		"spine":
 			for i in 7:
 				k.blob(base + Vector3(i * 1.1 - 3.0, 0.5 + sin(i * 0.6) * 0.3, 0), Vector3(0.55, 0.5, 0.5), c("bone"), i, 0.08)
+			_box_shape(base + Vector3(0, 0.5, 0), Vector3(7.6, 1.0, 1.0))
 		"chest":
 			_chest(t)
 		"berry":

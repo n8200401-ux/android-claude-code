@@ -4,3 +4,5 @@ build/
 *.import
 !icon.svg.import
 tools/ground_preview.png
+!textures/surfaces.jpg.import
+tools/__pycache__/

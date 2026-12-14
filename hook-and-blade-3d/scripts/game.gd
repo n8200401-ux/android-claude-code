@@ -20,6 +20,7 @@ var flags := {}                 # открытые сундуки, увиден�
 var save_mission: Dictionary = {}
 var settings := {"sens": 1.0, "quality": 1}
 var autotest := false
+var surf: TextureLayered   # массив текстур поверхностей — общий для всех материалов
 var baking := false
 var autoshot := ""
 
@@ -37,6 +38,8 @@ func _init() -> void:
 	var px := raw.decompress(int(meta.size), FileAccess.COMPRESSION_DEFLATE)
 	ground_img = Image.create_from_data(int(meta.w), int(meta.h), false, Image.FORMAT_RGBA8, px)
 	ground_tex = ImageTexture.create_from_image(ground_img)
+	# массив текстур поверхностей — общий для всех материалов
+	surf = load("res://textures/surfaces.jpg")
 	for a in OS.get_cmdline_user_args():
 		if a == "--autotest": autotest = true
 		if a == "--bake": baking = true

@@ -16,6 +16,7 @@ const METAL := 0.2
 const BARK := 0.1
 const PLAIN := 1.0
 const SKIN := 0.0
+const CANVAS := 0.15
 
 var st: SurfaceTool
 var glow: SurfaceTool

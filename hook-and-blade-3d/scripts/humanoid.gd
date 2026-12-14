@@ -29,6 +29,7 @@ static func mat() -> ShaderMaterial:
 	if _mat == null:
 		_mat = ShaderMaterial.new()
 		_mat.shader = load("res://shaders/toon.gdshader")
+		_mat.set_shader_parameter("surf", G.surf)
 	return _mat
 
 func setup(l: Dictionary, hero := false, child := false) -> void:
@@ -187,7 +188,7 @@ func setup(l: Dictionary, hero := false, child := false) -> void:
 		_add(hips, k)
 	var cape_col: String = l.get("cape", l.get("cloak", ""))
 	if cape_col != "":
-		cape = _node(torso, Vector3(0, 0.56, 0.13))
+		cape = _node(torso, Vector3(0, 0.56, 0.2))
 		var cc := Color.html(cape_col)
 		k = MeshKit.new()
 		var rows := 5
@@ -279,25 +280,49 @@ func animate(dt: float, state: String, speed: float) -> void:
 		"dead":
 			lean = -1.5
 			hip_y = 0.2
+	# удар: рабочая рука замахивается поперёк груди и режет наружу по горизонтали,
+	# вторая держит клинок в защите; корпус лишь немного доворачивает
+	var ya_l := 0.0
+	var ya_r := 0.0
+	var tw := 0.0
+	var fa := minf(1.0, dt * 14.0)
 	if atk_t > 0.0:
-		atk_t -= dt
+		atk_t = maxf(0.0, atk_t - dt)
 		var k := 1.0 - atk_t / 0.32
-		var sw := sin(k * PI)
+		# 0..0.22 замах, 0.22..0.55 рез, дальше возврат
+		var sweep := smoothstep(0.22, 0.55, k)
+		var back := smoothstep(0.7, 1.0, k)
+		var y := lerpf(0.85, -1.05, sweep) * (1.0 - back)
+		var lift := lerpf(1.25, 1.45, sweep) * (1.0 - back * 0.6)
+		tw = lerpf(0.3, -0.35, sweep) * (1.0 - back) * atk_side
 		if atk_side > 0:
-			ra = 1.2 + sw * 0.9
+			ra = lift
+			ya_r = y
+			la = 0.9
+			ya_l = -0.25
 		else:
-			la = 1.2 + sw * 0.9
-		arm_side = 0.3
-		torso.rotation.y = lerpf(0.9, -0.9, k) * atk_side
-	else:
-		torso.rotation.y = lerp_angle(torso.rotation.y, 0.0, minf(1.0, dt * 10.0))
+			la = lift
+			ya_l = -y
+			ra = 0.9
+			ya_r = 0.25
+		arm_side = 0.08
+		fa = minf(1.0, dt * 30.0)
+	torso.rotation.y = lerp_angle(torso.rotation.y, tw, minf(1.0, dt * 16.0))
+	# при ударе рабочий клинок разворачивается вдоль руки и режет горизонтально
+	if blade_r:
+		var br := -1.25 if atk_t > 0.0 and atk_side > 0 else 0.0
+		var bll := -1.25 if atk_t > 0.0 and atk_side < 0 else 0.0
+		blade_r.rotation.x = lerpf(blade_r.rotation.x, br, fa)
+		blade_l.rotation.x = lerpf(blade_l.rotation.x, bll, fa)
 	var f := minf(1.0, dt * 14.0)
 	leg_l.rotation.x = lerpf(leg_l.rotation.x, lleg, f)
 	leg_r.rotation.x = lerpf(leg_r.rotation.x, rleg, f)
-	arm_l.rotation.x = lerpf(arm_l.rotation.x, la, f)
-	arm_r.rotation.x = lerpf(arm_r.rotation.x, ra, f)
-	arm_l.rotation.z = lerpf(arm_l.rotation.z, -arm_side, f)
-	arm_r.rotation.z = lerpf(arm_r.rotation.z, arm_side, f)
+	arm_l.rotation.x = lerpf(arm_l.rotation.x, la, fa)
+	arm_r.rotation.x = lerpf(arm_r.rotation.x, ra, fa)
+	arm_l.rotation.y = lerpf(arm_l.rotation.y, ya_l, fa)
+	arm_r.rotation.y = lerpf(arm_r.rotation.y, ya_r, fa)
+	arm_l.rotation.z = lerpf(arm_l.rotation.z, -arm_side, fa)
+	arm_r.rotation.z = lerpf(arm_r.rotation.z, arm_side, fa)
 	# колени и локти: сгибаются при шаге, в прыжке, на тросе
 	var kl := 0.15
 	var kr := 0.15
@@ -327,8 +352,8 @@ func animate(dt: float, state: String, speed: float) -> void:
 			kl = 0.3
 			kr = 0.0
 	if atk_t > 0.0:
-		if atk_side > 0: er = -0.1
-		else: el = -0.1
+		el = -0.25
+		er = -0.25
 	knee_l.rotation.x = lerpf(knee_l.rotation.x, -kl, f)
 	knee_r.rotation.x = lerpf(knee_r.rotation.x, -kr, f)
 	elbow_l.rotation.x = lerpf(elbow_l.rotation.x, -el, f)
@@ -336,4 +361,7 @@ func animate(dt: float, state: String, speed: float) -> void:
 	hips.rotation.x = lerpf(hips.rotation.x, -lean, f)
 	hips.position.y = lerpf(hips.position.y, hip_y + (absf(sin(phase)) * 0.04 if state == "run" else 0.0), f)
 	if cape:
-		cape.rotation.x = lerpf(cape.rotation.x, clampf(speed / 14.0, 0.0, 1.2) + 0.08 * sin(phase * 0.5), minf(1.0, dt * 5.0))
+		# плащ отлетает назад (к +z), сильнее в полёте и на тросе
+		var flow := clampf(speed / 12.0, 0.0, 1.0) * (1.25 if state in ["air", "hook"] else 0.9)
+		var ct := -0.2 - flow - 0.07 * flow * sin(phase * 0.7)
+		cape.rotation.x = lerpf(cape.rotation.x, ct, minf(1.0, dt * 5.0))
