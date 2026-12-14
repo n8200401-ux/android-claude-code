@@ -1568,6 +1568,8 @@ func _gait(dt: float) -> void:
 			break
 	var pgt := gt
 	gt += dt
+	# GAIT_BACK: на бегу палец на джойстике чуть дрожит, как на телефоне
+	if OS.get_environment("GAIT_BACK") != "" and ph == "run": mv = Vector2(1.0, 0.18 * sin(gt * 6.0) + 0.08 * sin(gt * 17.0))
 	player.in_move = mv
 	if ph == "jump" and pgt < 9.4 and gt >= 9.4: player.jump_or_climb_pressed()
 	if ph == "attack":
@@ -1581,6 +1583,11 @@ func _gait(dt: float) -> void:
 	lk.y = G.p3(3000, 600, 0).y + 1.3
 	cam.ov_look = lk
 	cam.ov_pos = lk + Vector3(0.6, 0.35, 5.2)
+	if OS.get_environment("GAIT_BACK") != "":
+		# вид из-за спины, как в игре: раскачка корпуса видна лучше всего
+		cam.ov_pos = lk + Vector3(-sin(player.face_yaw), 0, -cos(player.face_yaw)) * -4.5 + Vector3(0, 0.9, 0)
+		var m = player.model
+		print("GV %.2f %s hz=%.3f tz=%.3f hy=%.3f ty=%.3f hx=%.3f yaw=%.3f yr=%.3f" % [pgt, ph, m.hips.rotation.z, m.torso.rotation.z, m.hips.rotation.y, m.torso.rotation.y, m.hips.position.x, player.face_yaw, player._yaw_rate])
 	if ph == "end":
 		print("GAIT_DONE")
 		get_tree().quit()

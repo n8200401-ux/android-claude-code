@@ -674,7 +674,9 @@ func tick(dt: float) -> void:
 		var want := atan2(-hv2.x, -hv2.z)
 		# разворачивается телом, а не мгновенно: на бегу медленнее
 		var turn := lerpf(11.0, 6.5, clampf(hv2.length() / RUN, 0.0, 1.0)) * (2.0 if mode != "ground" else 1.0)
-		face_yaw = rotate_toward(face_yaw, want, turn * dt)
+		# плавно: мелкая поправка — медленный доворот, крутой разворот — с предельной скоростью
+		var diff := angle_difference(face_yaw, want)
+		face_yaw += clampf(diff * minf(1.0, dt * 9.0), -turn * dt, turn * dt)
 		model.rotation.y = face_yaw
 	# ускорение в осях тела и скорость поворота — для наклонов и крена
 	if dt > 0.0:

@@ -439,13 +439,13 @@ func _carry(s: float, g: float, r: float) -> void:
 	match weapon_id:
 		"blades":
 			# покой: клинки вниз у бёдер; шаг: руки чуть вперёд, клинки ровно перед собой, почти без маха;
-			# бег: руки отведены прямо за спину, клинки назад вдоль руки — так меньше сопротивление
-			_cr_la = 0.04 * idle + (0.28 - sw * 0.06) * walk + (-1.2 + sw * 0.05) * run
-			_cr_ra = 0.04 * idle + (0.28 + sw * 0.06) * walk + (-1.2 - sw * 0.05) * run
-			_cr_el = -0.18 * idle - 0.6 * walk - 0.12 * run
+			# бег: руки отведены назад-вниз за спину, клинки продолжают линию рук — так меньше сопротивление
+			_cr_la = 0.04 * idle + (0.28 - sw * 0.06) * walk + (-0.55 + sw * 0.04) * run
+			_cr_ra = 0.04 * idle + (0.28 + sw * 0.06) * walk + (-0.55 - sw * 0.04) * run
+			_cr_el = -0.18 * idle - 0.6 * walk - 0.08 * run
 			_cr_er = _cr_el
-			_cr_side = 0.08 * idle + 0.14 * walk + 0.32 * run
-			_cr_bw = -1.0 * idle - 0.22 * walk - 3.4 * run
+			_cr_side = 0.08 * idle + 0.14 * walk + 0.13 * run
+			_cr_bw = -1.0 * idle - 0.22 * walk - 2.62 * run
 			_cr_lean = 0.2 * run
 		"great", "hammer", "scythe":
 			# тяжёлое — на правом плече, остриём назад-вверх; левая рука работает в шаге
@@ -638,7 +638,7 @@ func animate(dt: float, state: String, speed: float) -> void:
 	if moving:
 		# шаг: ниже всего, когда ноги расставлены; бег: проседание в опоре, взлёт в полёте
 		bob = lerpf(-0.035 * absf(s), 0.06 * (absf(s) - 0.55), r) - 0.05 * r
-	var pel_yaw := s * lerpf(0.13, 0.2, r) * g
+	var pel_yaw := s * lerpf(0.12, 0.1, r) * g
 	var pel_roll := c * 0.045 * g * (1.0 - r * 0.5)
 	var sway := c * 0.025 * g * (1.0 - r * 0.6)
 	# --- покой: дыхание, перенос веса с ноги на ногу, взгляд по сторонам ---
@@ -658,7 +658,9 @@ func animate(dt: float, state: String, speed: float) -> void:
 		_look = randf_range(-0.6, 0.6) if randf() < 0.6 else 0.0
 	# --- наклон корпуса от ускорения, крен в повороте ---
 	var lean_t := 0.05 + r * 0.14 * g + clampf(acc.x * 0.022, -0.3, 0.32)
-	var bank_t := clampf(-yr * speed * 0.03, -0.38, 0.38)
+	# крен только в настоящем повороте: мелкие поправки джойстиком корпус не раскачивают
+	var yr_d := signf(yr) * maxf(0.0, absf(yr) - 0.5)
+	var bank_t := clampf(-yr_d * speed * 0.018, -0.3, 0.3)
 	var hip_lean := 0.0
 	var torso_x := 0.0
 	var head_x := 0.0
@@ -871,8 +873,12 @@ func animate(dt: float, state: String, speed: float) -> void:
 		fa = minf(1.0, dt * 30.0)
 	# --- пружины веса ---
 	var lean := _spr("lean", lean_t, 70.0, 0.55, dt)
-	var bank := _spr("bank", bank_t, 60.0, 0.6, dt)
-	var twist := _spr("tw", tw - pel_yaw * 1.6, 260.0, 0.7, dt)
+	var bank := _spr("bank", bank_t, 40.0, 0.9, dt)
+	# плечи держат направление: корпус сразу гасит поворот таза (без пружины — она входила
+	# в резонанс с шагом и плечи мотались не в такт). У героя с оружием руки не машут — плечи ровнее.
+	var calm := 0.9 if is_hero and ground else 0.75
+	var tws := _spr("tw", tw, 260.0, 0.7, dt)
+	var twist := tws - pel_yaw * calm
 	# приземление: таз проседает и пружинит обратно
 	_land_v += (-90.0 * _land - 2.0 * sqrt(90.0) * 0.75 * _land_v) * dt
 	_land = clampf(_land + _land_v * dt, -0.05, 0.42)
@@ -920,7 +926,7 @@ func animate(dt: float, state: String, speed: float) -> void:
 	# голова держит горизонт и смотрит туда, куда поворачиваем
 	var look_y := _spr("look", clampf(yr * 0.16, -0.55, 0.55) + _look * idle, 30.0, 0.8, dt)
 	head.rotation.x = _spr("hx", lean * 0.7 + head_x - bob * 0.8, 120.0, 0.7, dt)
-	head.rotation.y = look_y - twist * 0.6
+	head.rotation.y = look_y - tws * 0.6 - pel_yaw * (1.0 - calm)
 	head.rotation.z = -bank * 0.5 - torso.rotation.z * 0.5
 	# при ударе рабочий клинок разворачивается вдоль руки и режет горизонтально
 	if wpn:
