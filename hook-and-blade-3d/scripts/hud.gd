@@ -35,6 +35,11 @@ var menu_open := false
 var menu: PanelContainer
 var map_view: Control
 var font: Font
+const Gear = preload("res://scripts/gear.gd")
+var panel: PanelContainer        # кузница / герой / трактир — общее окно со списком
+var panel_box: VBoxContainer
+var panel_kind := ""
+var panel_open := false
 
 func _ready() -> void:
 	layer = 2
@@ -54,6 +59,7 @@ func _ready() -> void:
 		if e is InputEventMouseButton and e.pressed: close_map())
 	add_child(map_view)
 	_build_menu()
+	_build_panel()
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 
@@ -70,7 +76,12 @@ func _layout() -> void:
 		"act": {"pos": br + Vector2(-190, -200) * sc, "r": r0 * 0.6, "label": ""},
 		"menu": {"pos": Vector2(vs.x - 50 * sc, 46 * sc), "r": 30 * sc, "label": "≡"},
 		"map": {"pos": Vector2(vs.x - 50 * sc - 260 * sc, 46 * sc), "r": 30 * sc, "label": "🗺"},
+		"hero": {"pos": Vector2(vs.x - 50 * sc - 330 * sc, 46 * sc), "r": 30 * sc, "label": "☺"},
+		"swap": {"pos": br + Vector2(80, -170) * sc, "r": r0 * 0.55, "label": "⇄"},
 	}
+	if panel:
+		panel.position = Vector2(vs.x * 0.5 - 330 * sc, 30 * sc)
+		panel.size = Vector2(660 * sc, vs.y - 60 * sc)
 	if menu:
 		menu.position = Vector2(vs.x * 0.5 - 260 * sc, vs.y * 0.5 - 250 * sc)
 		menu.custom_minimum_size = Vector2(520 * sc, 0)
@@ -179,8 +190,177 @@ func close_map() -> void:
 	map_open = false
 	map_view.visible = false
 
+# ---------- окно: кузница, герой, трактир ----------
+func _build_panel() -> void:
+	panel = PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.07, 0.05, 0.1, 0.96)
+	sb.set_corner_radius_all(18)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	sb.content_margin_top = 16
+	sb.content_margin_bottom = 16
+	panel.add_theme_stylebox_override("panel", sb)
+	var sc2 := ScrollContainer.new()
+	sc2.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(sc2)
+	panel_box = VBoxContainer.new()
+	panel_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel_box.add_theme_constant_override("separation", 8)
+	sc2.add_child(panel_box)
+	panel.visible = false
+	add_child(panel)
+
+func open_panel(kind: String) -> void:
+	panel_kind = kind
+	panel_open = true
+	panel.visible = true
+	_release_all()
+	_fill_panel()
+	_layout()
+
+func close_panel() -> void:
+	panel_open = false
+	panel.visible = false
+	G.save_game(main.missions.serialize())
+
+func _lbl(t: String, size: int, col := Color("#e6e1f0"), wrap := false) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.add_theme_font_size_override("font_size", int(size * sc))
+	l.add_theme_color_override("font_color", col)
+	if wrap:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel_box.add_child(l)
+	return l
+
+## строка: слева заголовок и пояснение, справа кнопка
+func _row(title: String, text: String, btn: String, enabled: bool, f: Callable, col := Color("#ffe08a")) -> void:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 12)
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var a := Label.new()
+	a.text = title
+	a.add_theme_font_size_override("font_size", int(21 * sc))
+	a.add_theme_color_override("font_color", col)
+	v.add_child(a)
+	if text != "":
+		var b := Label.new()
+		b.text = text
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.add_theme_font_size_override("font_size", int(16 * sc))
+		b.add_theme_color_override("font_color", Color("#b9b3c6"))
+		v.add_child(b)
+	h.add_child(v)
+	if btn != "":
+		var bt := Button.new()
+		bt.text = btn
+		bt.disabled = not enabled
+		bt.custom_minimum_size = Vector2(170 * sc, 52 * sc)
+		bt.add_theme_font_size_override("font_size", int(19 * sc))
+		bt.pressed.connect(func():
+			f.call()
+			_fill_panel())
+		h.add_child(bt)
+	panel_box.add_child(h)
+
+func _close_btn() -> void:
+	var b := Button.new()
+	b.text = "Закрыть"
+	b.custom_minimum_size.y = 58 * sc
+	b.add_theme_font_size_override("font_size", int(22 * sc))
+	b.pressed.connect(close_panel)
+	panel_box.add_child(b)
+
+func _fill_panel() -> void:
+	for ch in panel_box.get_children(): ch.queue_free()
+	var h: Dictionary = G.hero
+	var shards := int(G.stats.shards)
+	match panel_kind:
+		"shop":
+			_lbl("Кузница Грома", 30, Color("#ffe08a"))
+			_lbl("Осколков: %d ◆" % shards, 20)
+			_lbl("Оружие", 24, Color("#ef8f80"))
+			for w in Gear.WEAPONS:
+				var own: bool = h.weapons.has(w.id)
+				var lvl := int(h.weapons.get(w.id, 0))
+				var cost := int(w.cost) if not own else Gear.weapon_up_cost(lvl)
+				var t: String = w.name + ("" if not own else ("  +%d" % lvl if lvl > 0 else "  (твоё)"))
+				var btn := ("Купить %d ◆" % cost) if not own else (("Заточить %d ◆" % cost) if cost > 0 else "Предел")
+				var wid: String = w.id
+				_row(t, w.desc + ("" if not own else "  Урон +%d%%." % (lvl * 20)), btn, cost > 0 and shards >= cost, func():
+					G.stats.shards -= cost
+					if not own:
+						G.hero.weapons[wid] = 0
+						if Gear.weapon(wid).type == "ranged": G.hero.ammo[wid] = int(Gear.weapon(wid).mag)
+						main.toast("Куплено: %s. Смена — кнопкой ⇄" % Gear.weapon(wid).name, 2.4)
+					else:
+						G.hero.weapons[wid] = lvl + 1
+						main.toast("%s: заточка +%d" % [Gear.weapon(wid).name, lvl + 1], 2.0))
+			_lbl("УПМ", 24, Color("#8fe3f0"))
+			for u in Gear.UPM:
+				var lvl := Gear.up(h, u.id)
+				var mx := int(u.max)
+				var cost: int = int(u.cost[lvl]) if lvl < mx else -1
+				var uid: String = u.id
+				_row("%s  %d/%d" % [u.title, lvl, mx], u.text, ("%d ◆" % cost) if cost > 0 else "Предел", cost > 0 and shards >= cost, func():
+					G.stats.shards -= cost
+					G.hero.upm[uid] = lvl + 1
+					if uid == "spare": player.tanks += 1
+					if uid == "tank": player.gas = player.steam_max()
+					main.toast("УПМ улучшен: " + str(Gear.UPM.filter(func(q): return q.id == uid)[0].title), 2.0), Color("#bff7ec"))
+		"hero":
+			var st := Gear.stats(h)
+			_lbl("Стриж — уровень %d" % int(h.level), 30, Color("#ffe08a"))
+			_lbl("Опыт: %d / %d   ·   очков навыка: %d" % [int(h.xp), Gear.xp_need(int(h.level)), int(h.pts)], 20)
+			_lbl("Здоровье %d · пар %d · баллонов %d · трос %d м · осколков %d ◆" % [int(st.max_hp), int(st.steam_max), int(st.tanks), int(st.hook_range), shards], 17, Color("#b9b3c6"), true)
+			_lbl("Навыки", 24, Color("#ef8f80"))
+			for k in Gear.SKILLS:
+				var lvl := Gear.sk(h, k.id)
+				var kid: String = k.id
+				_row("%s  %d/%d" % [k.name, lvl, int(k.max)], k.text, "+ очко" if lvl < int(k.max) else "Предел", lvl < int(k.max) and int(h.pts) > 0, func():
+					G.hero.pts = int(G.hero.pts) - 1
+					G.hero.skills[kid] = lvl + 1
+					if kid == "vit": player.hp += 15.0)
+			_lbl("Оружие", 24, Color("#8fe3f0"))
+			for w in Gear.WEAPONS:
+				if not h.weapons.has(w.id): continue
+				var wid: String = w.id
+				var cur: bool = str(h.weapon) == wid
+				var lvl := int(h.weapons[wid])
+				_row(w.name + ("  +%d" % lvl if lvl > 0 else ""), w.desc, "В руках" if cur else "Взять", not cur, func():
+					G.hero.weapon = wid
+					player.model.set_weapon(wid)
+					if Gear.weapon(wid).type == "ranged" and not G.hero.ammo.has(wid): G.hero.ammo[wid] = int(Gear.weapon(wid).mag))
+		"post":
+			_lbl("Почтовая повозка", 30, Color("#ffe08a"))
+			_lbl("Везёт в любое знакомое безопасное место. 1 ◆ за поездку. Осколков: %d ◆" % shards, 18, Color("#b9b3c6"), true)
+			var pp: Vector2 = player.px()
+			for i in G.W.safePoints.size():
+				var sp: Dictionary = G.W.safePoints[i]
+				var known: bool = i == 0 or G.flags.get("sp:" + str(sp.name), false)
+				var dist := Vector2(sp.x - pp.x, sp.y - pp.y).length() * Gear.S
+				var here := dist < 40.0
+				_row(str(sp.name).capitalize() if known else "???", ("%d м отсюда" % int(dist)) if known else "Сперва найди это место сам",
+					"Ты здесь" if here else ("Ехать 1 ◆" if known else "—"), known and not here and shards >= 1, func():
+						main.travel(sp)
+						close_panel())
+		"tavern":
+			_lbl("Трактир «Тёплый котёл»", 30, Color("#ffe08a"))
+			_lbl("Здоровье %d / %d   ·   осколков %d ◆" % [int(player.hp), int(player.max_hp()), shards], 20)
+			for f in main.FOOD:
+				var fd: Dictionary = f
+				var free: bool = int(fd.cost) == 0
+				var used: bool = free and int(G.flags.get("soupDay", -1)) == G.day()
+				var btn := "Взять" if free else "%d ◆" % int(fd.cost)
+				if used: btn = "Завтра"
+				_row(fd.name, fd.text, btn, not used and shards >= int(fd.cost) and player.hp < player.max_hp(), func(): main.eat(fd))
+	_close_btn()
+
 func blocked() -> bool:
-	return menu_open or map_open or main.cine.active or main.cine.log_open() or main.missions.choice_bg.visible
+	return menu_open or map_open or panel_open or main.cine.active or main.cine.log_open() or main.missions.choice_bg.visible
 
 func _release_all() -> void:
 	joy_id = -1
@@ -307,11 +487,29 @@ func _draw_hud() -> void:
 	var x0 := 24 * sc
 	_bar(c, Vector2(x0, 22 * sc), 300 * sc, 22 * sc, player.hp / player.max_hp(), Color("#e0574a"))
 	_txt(c, Vector2(x0 + 8 * sc, 40 * sc), "%d" % int(player.hp), int(17 * sc), Color.WHITE)
-	_bar(c, Vector2(x0, 50 * sc), 300 * sc, 16 * sc, player.gas / 100.0, Color("#8fe3f0") if player.reload_t <= 0.0 else Color("#6a7a80"))
+	_bar(c, Vector2(x0, 50 * sc), 300 * sc, 16 * sc, player.gas / player.steam_max(), Color("#8fe3f0") if player.reload_t <= 0.0 else Color("#6a7a80"))
 	for i in player.max_tanks():
 		var col := Color("#c07a4a") if i < player.tanks else Color(0.3, 0.3, 0.35, 0.6)
 		c.draw_rect(Rect2(Vector2(x0 + 310 * sc + i * 20 * sc, 46 * sc), Vector2(14 * sc, 24 * sc)), col)
 	_txt(c, Vector2(x0, 96 * sc), "%s  ·  осколков: %d  ·  ур. %d" % [G.clock_str(), int(G.stats.shards), int(G.hero.level)], int(18 * sc), Color("#e6e1f0"))
+	# бафы с оставшимся временем
+	var bx := x0 + 430 * sc
+	for bd in [["dmg", "Заточка", "#ffb070"], ["wind", "Ветер", "#bff7ec"], ["herb", "Отвар", "#9be07a"], ["see", "Зоркость", "#ffe08a"]]:
+		var tl: float = main.buff.get(bd[0], 0.0)
+		if tl > 0.0:
+			_txt(c, Vector2(bx, 40 * sc), "%s %d:%02d" % [bd[1], int(tl) / 60, int(tl) % 60], int(16 * sc), Color(bd[2]))
+			bx += 130 * sc
+	# цифры урона, лечения, опыта — всплывают над целью
+	for n in main.nums:
+		var np: Vector3 = n.pos + Vector3(0, n.t * 1.6, 0)
+		if main.cam.camera.is_position_behind(np): continue
+		var sp: Vector2 = main.cam.camera.unproject_position(np)
+		var a := clampf(1.0 - (n.t - 0.6) / 0.5, 0.0, 1.0)
+		var nc: Color = n.col
+		nc.a = a
+		var fsz := int((26 if n.txt.is_valid_int() else 18) * sc)
+		_txt(c, sp + Vector2(-80 * sc + 2, 2), n.txt, fsz, Color(0, 0, 0, a * 0.6), HORIZONTAL_ALIGNMENT_CENTER, 160 * sc)
+		_txt(c, sp + Vector2(-80 * sc, 0), n.txt, fsz, nc, HORIZONTAL_ALIGNMENT_CENTER, 160 * sc)
 	# задание
 	var q = info.get("quest")
 	if q != null:
@@ -356,6 +554,16 @@ func _draw_hud() -> void:
 			if action_label == "": continue
 			lbl = action_label
 		if k == "jump" and player.can_climb(): lbl = "ЛЕЗТЬ"
+		if k == "swap":
+			# оружие в руках, заряды или перезарядка
+			var w: Dictionary = player.weapon()
+			lbl = str(w.short)
+			var sub := ""
+			if w.type == "ranged":
+				sub = "заряжаю" if player.gun_reload > 0.0 else "%d/%d" % [player.ammo(), int(w.mag)]
+			elif int(G.hero.weapons.get(w.id, 0)) > 0: sub = "+%d" % int(G.hero.weapons[w.id])
+			if sub != "": _txt(c, b.pos + Vector2(-b.r * 1.5, b.r + 20 * sc), sub, int(16 * sc), Color("#ffe08a"), HORIZONTAL_ALIGNMENT_CENTER, b.r * 3)
+		if k == "hero" and int(G.hero.pts) > 0: c.draw_circle(b.pos + Vector2(b.r * 0.7, -b.r * 0.7), 8 * sc, Color("#e0574a"))
 		var on := pressed.has(k)
 		var bc := Color(1, 1, 1, 0.16 if not on else 0.38)
 		if k == "hook" and aim: bc = Color(1, 0.88, 0.54, 0.3 if not on else 0.5)
@@ -363,6 +571,7 @@ func _draw_hud() -> void:
 		c.draw_circle(b.pos, b.r, bc)
 		c.draw_arc(b.pos, b.r, 0, TAU, 32, Color(1, 1, 1, 0.5), 2.0 * sc)
 		var fs := int((20 if b.r > 40 * sc else 15) * sc)
+		if k in ["hero", "map", "menu"]: fs = int(24 * sc)
 		if k == "act":
 			_txt(c, b.pos + Vector2(-b.r * 2.2, b.r + 22 * sc), lbl, int(18 * sc), Color("#bff7ec"), HORIZONTAL_ALIGNMENT_CENTER, b.r * 4.4)
 			_txt(c, b.pos + Vector2(-b.r, 8 * sc), "✋", int(26 * sc), Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, b.r * 2)
@@ -387,6 +596,7 @@ func _draw_hud() -> void:
 		c.draw_rect(Rect2(Vector2.ZERO, vs), Color(0.8, 0.1, 0.1, hurt_flash * 0.35))
 	if player.mode == "dead":
 		_txt(c, Vector2(0, vs.y * 0.45), "Стриж пал…", int(44 * sc), Color("#ffb0a0"), HORIZONTAL_ALIGNMENT_CENTER, vs.x)
+		_txt(c, Vector2(0, vs.y * 0.45 + 46 * sc), "Очнёшься: " + str(main.nearest_safe().name), int(22 * sc), Color("#e6e1f0"), HORIZONTAL_ALIGNMENT_CENTER, vs.x)
 
 func _wrap(c: CanvasItem, p: Vector2, s: String, size: int, col: Color, w: float) -> void:
 	var words := s.split(" ")
@@ -447,6 +657,20 @@ func _draw_map() -> void:
 		_txt(c, to_m.call(s.x, s.y) + Vector2(-60, 0), s.name, int(13 * sc), Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_CENTER, 120)
 	for s in G.W.safeZones:
 		c.draw_arc(to_m.call(s.x, s.y), s.r * k, 0, TAU, 24, Color("#8fd6b6"), 2)
+	# значки: трактир, кузница, места отдыха, насосы, тайники (если куплена карта)
+	var icon := func(x: float, y: float, t: String, col: Color) -> void:
+		var q: Vector2 = to_m.call(x, y)
+		c.draw_rect(Rect2(q - Vector2(10, 10) * sc, Vector2(20, 20) * sc), Color(0.08, 0.06, 0.1, 0.85))
+		c.draw_rect(Rect2(q - Vector2(10, 10) * sc, Vector2(20, 20) * sc), col, false, 2.0)
+		_txt(c, q + Vector2(-10 * sc, 6 * sc), t, int(14 * sc), col, HORIZONTAL_ALIGNMENT_CENTER, 20 * sc)
+	icon.call(G.W.tavern.door.x, G.W.tavern.door.y, "Т", Color("#ffb070"))
+	for n in G.W.npcs:
+		if n.name == "Кузнец Гром": icon.call(n.x, n.y, "К", Color("#ef8f80"))
+	for pm in G.W.pumps: icon.call(pm.x, pm.y, "Н", Color("#8fe3f0"))
+	for hv in G.W.havens: icon.call(hv.x, hv.y, "◇", Color("#bff7ec"))
+	if G.flags.get("chestmap", false):
+		for ch in main.world.chests:
+			if ch.node.visible: c.draw_circle(to_m.call(ch.x, ch.y), 5 * sc, Color("#ffe08a"))
 	for m in info.get("marks", []):
 		var q: Vector2 = to_m.call(m.x, m.y)
 		c.draw_circle(q, 11 * sc, Color.html(m.col))
@@ -463,7 +687,8 @@ func _draw_map() -> void:
 	var ly := 60 * sc
 	_txt(c, Vector2(lx, ly), "Карта", int(30 * sc), Color("#ffe08a"))
 	ly += 44 * sc
-	for row in [[Color.WHITE, "ты"], [Color("#ffe08a"), "цель задания"], [Color("#8fd6b6"), "безопасное место"], [Color("#ef8f80"), "буква — начать задание"]]:
+	for row in [[Color.WHITE, "ты"], [Color("#ffe08a"), "цель задания"], [Color("#8fd6b6"), "безопасное место"], [Color("#ef8f80"), "буква — начать задание"],
+			[Color("#ffb070"), "Т — трактир, К — кузница"], [Color("#8fe3f0"), "Н — насос для баллонов"], [Color("#bff7ec"), "◇ — место с особой силой"]]:
 		c.draw_circle(Vector2(lx + 10 * sc, ly - 7 * sc), 8 * sc, row[0])
 		_txt(c, Vector2(lx + 28 * sc, ly), row[1], int(18 * sc), Color("#e6e1f0"))
 		ly += 32 * sc
@@ -471,4 +696,11 @@ func _draw_map() -> void:
 	for m in info.get("marks", []):
 		_txt(c, Vector2(lx, ly), "%s — «%s»%s" % [m.letter, m.title, " (ночью)" if m.night else ""], int(16 * sc), Color.html(m.col))
 		ly += 26 * sc
+	ly += 10 * sc
+	_txt(c, Vector2(lx, ly), "Места силы", int(20 * sc), Color("#bff7ec"))
+	ly += 26 * sc
+	for hv in G.W.havens:
+		if ly > vs.y - 60 * sc: break
+		_txt(c, Vector2(lx, ly), "%s — %s" % [hv.name, hv.get("perk", "")], int(13 * sc), Color("#b9b3c6"))
+		ly += 20 * sc
 	_txt(c, Vector2(lx, vs.y - 30 * sc), "Коснись, чтобы закрыть", int(16 * sc), Color(1, 1, 1, 0.6))

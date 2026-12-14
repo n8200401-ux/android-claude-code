@@ -26,6 +26,14 @@ var elbow_r: Node3D
 var phase := 0.0
 var atk_t := 0.0     # >0 — идёт удар (сек до конца)
 var atk_side := 1.0
+var atk_kind := "slash"   # slash heavy thrust spin shoot throw
+var atk_dur := 0.42
+var aim_t := 0.0          # >0 — держит оружие на прицеле (дальнобойное)
+var weapon_id := "blades"
+var wpn: Node3D = null    # оружие в правой руке (кроме парных клинков)
+var _wpn_nodes := {}
+const TWO_HANDED := ["great", "hammer", "scythe", "spear", "shotgun", "musket", "crossbow"]
+const GUNS := ["crossbow", "shotgun", "musket"]
 
 static var _mat: ShaderMaterial
 
@@ -399,9 +407,170 @@ func _add(parent: Node3D, k: MeshKit) -> void:
 	parent.add_child(mi)
 
 const ATK := 0.42
-func attack(side: float) -> void:
-	atk_t = ATK
+func attack(side: float, kind := "slash", dur := ATK) -> void:
+	atk_dur = maxf(0.15, dur)
+	atk_t = atk_dur
 	atk_side = side
+	atk_kind = kind
+	if kind in ["shoot", "throw"]: aim_t = 1.4
+
+# ---------- как герой несёт оружие на ходу ----------
+# Углы рук и угол оружия к горизонту (0 — вперёд, -PI/2 — вниз, -PI — назад) для покоя, шага и бега.
+var _cr_la := 0.0
+var _cr_ra := 0.0
+var _cr_el := 0.0
+var _cr_er := 0.0
+var _cr_yl := 0.0
+var _cr_yr := 0.0
+var _cr_side := 0.07
+var _cr_bw := -0.42
+var _cr_lean := 0.0
+func _carry(s: float, g: float, r: float) -> void:
+	var sw := s * g                      # фаза шага: для лёгкого покачивания
+	var idle := 1.0 - g
+	var walk := g * (1.0 - r)
+	var run := g * r
+	_cr_yl = 0.0
+	_cr_yr = 0.0
+	_cr_lean = 0.0
+	# свободная левая рука (для оружия в одной правой): обычный мах, чуть сдержанный
+	var free_l := -s * lerpf(0.3, 0.75, r) * g
+	var free_el := -(0.25 + r * 1.05) * g - 0.18 * idle
+	match weapon_id:
+		"blades":
+			# покой: клинки вниз у бёдер; шаг: руки чуть вперёд, клинки ровно перед собой, почти без маха;
+			# бег: руки отведены прямо за спину, клинки назад вдоль руки — так меньше сопротивление
+			_cr_la = 0.04 * idle + (0.28 - sw * 0.06) * walk + (-1.2 + sw * 0.05) * run
+			_cr_ra = 0.04 * idle + (0.28 + sw * 0.06) * walk + (-1.2 - sw * 0.05) * run
+			_cr_el = -0.18 * idle - 0.6 * walk - 0.12 * run
+			_cr_er = _cr_el
+			_cr_side = 0.08 * idle + 0.14 * walk + 0.32 * run
+			_cr_bw = -1.0 * idle - 0.22 * walk - 3.4 * run
+			_cr_lean = 0.2 * run
+		"great", "hammer", "scythe":
+			# тяжёлое — на правом плече, остриём назад-вверх; левая рука работает в шаге
+			_cr_ra = 0.5 + sw * 0.03
+			_cr_er = -2.25
+			_cr_yr = 0.18
+			_cr_la = free_l * 0.8
+			_cr_el = free_el
+			_cr_side = 0.1 + 0.08 * run
+			_cr_bw = -3.75 if weapon_id != "scythe" else -3.55
+			_cr_lean = 0.06 * g
+		"spear":
+			# копьё у пояса наконечником вперёд-вверх; на бегу — опускается почти горизонтально
+			_cr_ra = 0.12 + sw * 0.08
+			_cr_er = -1.35
+			_cr_la = free_l
+			_cr_el = free_el
+			_cr_side = 0.09
+			_cr_bw = lerpf(0.4, 0.12, r * g)
+		"crossbow", "shotgun", "musket":
+			# наготове двумя руками: ствол вперёд-вниз, приклад у бедра
+			_cr_ra = 0.7 + sw * 0.04
+			_cr_er = -1.0
+			_cr_la = 0.92 + sw * 0.04
+			_cr_el = -1.35
+			_cr_yl = 0.55
+			_cr_side = 0.06
+			_cr_bw = -0.45 + 0.15 * r * g
+			_cr_lean = 0.05 * run
+		_:
+			# ножи, склянки — в одной руке, мах обеими руками естественный, но сдержанный
+			_cr_la = free_l
+			_cr_ra = -free_l * 0.8
+			_cr_el = free_el
+			_cr_er = free_el - 0.2
+			_cr_side = 0.08 + 0.1 * run
+			_cr_bw = -0.7
+
+## что держит в руке; модели строятся при первом выборе
+func set_weapon(id: String) -> void:
+	weapon_id = id
+	if not is_hero: return
+	if blade_l:
+		blade_l.visible = id == "blades"
+		blade_r.visible = id == "blades"
+	for k in _wpn_nodes: _wpn_nodes[k].visible = false
+	wpn = null
+	if id == "blades": return
+	if not _wpn_nodes.has(id):
+		var n := _node(elbow_r, Vector3(0, -0.33, -0.03))
+		var k := MeshKit.new()
+		_weapon_mesh(k, id)
+		_add(n, k)
+		_wpn_nodes[id] = n
+	wpn = _wpn_nodes[id]
+	wpn.visible = true
+
+## Модель оружия в кулаке: рукоять в начале координат, «вперёд» — к -Z (как клинок), вверх — +Y
+func _weapon_mesh(k: MeshKit, id: String) -> void:
+	var steel := Color.html("#dfe3ee")
+	var iron := Color.html("#5b5f6b")
+	var dark := Color.html("#2c2e35")
+	var wood := Color.html("#6e4a2e")
+	var wood_d := Color.html("#4a3020")
+	var brass := Color.html("#c9a25a")
+	match id:
+		"great":
+			# длинная рукоять на две руки, широкая гарда, тяжёлый клинок с долом
+			k.rod(Vector3(0, 0, 0.32), Vector3(0, 0, -0.04), 0.024, Color.html("#3c3026"), 8)
+			k.ell(Vector3(0, 0, 0.34), Vector3(0.04, 0.04, 0.04), Basis(), brass)
+			k.box(Vector3(0, -0.03, -0.07), Vector3(0.3, 0.06, 0.05), iron, 0.0, false, steel)
+			k.box(Vector3(0, -0.055, -0.86), Vector3(0.022, 0.11, 1.55), steel, 0.0, false, Color.WHITE)
+			k.box(Vector3(0, -0.012, -0.8), Vector3(0.026, 0.022, 1.3), Color.html("#b8bdc9"))
+		"scythe":
+			# древко почти в рост, рукоятки, изогнутое лезвие поперёк на конце
+			k.rod(Vector3(0, 0, 0.7), Vector3(0, 0, -1.25), 0.022, wood, 8)
+			k.rod(Vector3(0, 0, 0.05), Vector3(0, 0.16, 0.05), 0.016, wood_d, 6)
+			k.box(Vector3(0, -0.05, -1.3), Vector3(0.05, 0.1, 0.1), iron)
+			k.curve([Vector3(0, 0.0, -1.27), Vector3(0, -0.28, -1.22), Vector3(0, -0.55, -1.02), Vector3(0, -0.72, -0.72)], 0.05, 0.006, steel, 8)
+		"spear":
+			k.rod(Vector3(0, 0, 0.75), Vector3(0, 0, -1.45), 0.02, wood, 8)
+			k.rod(Vector3(0, 0, -1.45), Vector3(0, 0, -1.55), 0.032, iron, 8)
+			k.rod(Vector3(0, 0, -1.55), Vector3(0, 0, -1.95), 0.045, steel, 4, 0.0)
+			k.box(Vector3(0, -0.02, -1.52), Vector3(0.16, 0.04, 0.03), iron)
+			k.curve([Vector3(0, 0, -1.48), Vector3(0.05, -0.06, -1.44), Vector3(0.03, -0.16, -1.42)], 0.012, 0.004, Color.html("#b03a2e"), 4)
+		"hammer":
+			k.rod(Vector3(0, 0, 0.3), Vector3(0, 0, -0.98), 0.024, wood, 8)
+			k.box(Vector3(0, -0.12, -1.1), Vector3(0.17, 0.3, 0.22), iron, 0.0, false, steel)
+			k.box(Vector3(0, 0.18, -1.1), Vector3(0.12, 0.12, 0.16), dark)
+			k.rod(Vector3(0, -0.12, -1.1), Vector3(0, -0.2, -1.1), 0.08, iron, 8)
+		"crossbow":
+			# ложе вдоль руки, дуга поперёк, тетива, болт в желобе
+			k.box(Vector3(0, -0.04, -0.12), Vector3(0.05, 0.07, 0.62), wood)
+			k.box(Vector3(0, -0.1, 0.14), Vector3(0.05, 0.12, 0.16), wood_d)
+			k.curve([Vector3(-0.32, 0.0, -0.36), Vector3(-0.16, 0.0, -0.44), Vector3(0, 0.0, -0.47), Vector3(0.16, 0.0, -0.44), Vector3(0.32, 0.0, -0.36)], 0.018, 0.012, iron, 6)
+			k.rod(Vector3(-0.32, 0.0, -0.36), Vector3(0, 0.01, -0.08), 0.004, Color.html("#d9d0b8"), 4)
+			k.rod(Vector3(0.32, 0.0, -0.36), Vector3(0, 0.01, -0.08), 0.004, Color.html("#d9d0b8"), 4)
+			k.rod(Vector3(0, 0.035, -0.08), Vector3(0, 0.035, -0.5), 0.008, Color.html("#8a6a48"), 4)
+			k.rod(Vector3(0, 0.035, -0.5), Vector3(0, 0.035, -0.56), 0.014, steel, 4, 0.0)
+		"knives":
+			k.box(Vector3(0, -0.02, -0.02), Vector3(0.03, 0.04, 0.1), dark)
+			k.box(Vector3(0, -0.015, -0.2), Vector3(0.008, 0.035, 0.26), steel, 0.0, false, Color.WHITE)
+			# ещё два за поясом на ремне руки
+			k.box(Vector3(0.03, 0.06, 0.12), Vector3(0.02, 0.03, 0.16), steel)
+			k.box(Vector3(-0.03, 0.06, 0.12), Vector3(0.02, 0.03, 0.16), steel)
+		"shotgun", "musket":
+			var ln := 0.75 if id == "shotgun" else 1.15
+			k.box(Vector3(0, -0.12, 0.16), Vector3(0.05, 0.13, 0.3), wood)
+			k.box(Vector3(0, -0.04, -0.15), Vector3(0.055, 0.07, 0.4), wood_d)
+			k.box(Vector3(0, -0.01, -0.06), Vector3(0.04, 0.05, 0.12), iron)
+			if id == "shotgun":
+				for bx in [-0.016, 0.016]:
+					k.rod(Vector3(bx, 0.03, -0.1), Vector3(bx, 0.03, -0.1 - ln), 0.017, dark, 8)
+			else:
+				k.rod(Vector3(0, 0.03, -0.1), Vector3(0, 0.03, -0.1 - ln), 0.016, dark, 8)
+				k.rod(Vector3(0, 0.03, -0.1 - ln), Vector3(0, 0.03, -0.14 - ln), 0.02, brass, 8)
+				k.box(Vector3(0, -0.02, -0.5), Vector3(0.04, 0.03, 0.6), wood)
+			k.curve([Vector3(0, -0.06, -0.02), Vector3(0, -0.1, 0.0), Vector3(0, -0.08, 0.04)], 0.006, 0.006, iron, 4)
+		"bombs":
+			# склянка с мутной искрящейся жидкостью, горлышко с фитилём
+			k.ell(Vector3(0, -0.02, -0.07), Vector3(0.065, 0.065, 0.065), Basis(), Color.html("#6fb7c9"))
+			k.rod(Vector3(0, 0.03, -0.07), Vector3(0, 0.1, -0.07), 0.022, Color.html("#9ad0dc"), 8)
+			k.rod(Vector3(0, 0.1, -0.07), Vector3(0, 0.13, -0.07), 0.026, Color.html("#8a6a48"), 8)
+			k.curve([Vector3(0, 0.13, -0.07), Vector3(0.02, 0.17, -0.06), Vector3(0.0, 0.2, -0.05)], 0.006, 0.004, Color.html("#e0c160"), 4)
+			k.box(Vector3(0.0, 0.0, 0.16), Vector3(0.12, 0.1, 0.1), Color.html("#4f3122"))
 
 # ---------- живое движение ----------
 # Всё, что «весит», идёт через пружины с лёгким перехлёстом: наклон, крен, высота таза,
@@ -499,6 +668,19 @@ func animate(dt: float, state: String, speed: float) -> void:
 	var spread := 0.05 * idle + 0.015 * g
 	# клинки: угол к горизонту «вперёд» (0 — вперёд, -PI/2 — вниз, ниже — назад к земле)
 	var bw := lerpf(-0.42, -2.75, r * g)
+	var bc := 0.7                 # насколько кисть доворачивает оружие против маха руки (1 — держит угол точно)
+	if is_hero and ground:
+		_carry(s, g, r)
+		la = _cr_la
+		ra = _cr_ra
+		el = _cr_el
+		er = _cr_er
+		ya_l = _cr_yl
+		ya_r = _cr_yr
+		arm_side = _cr_side
+		bw = _cr_bw
+		bc = 1.0
+		lean_t += _cr_lean
 	match state:
 		"air":
 			# вверх — подбирает ноги, вниз — тянется к земле и раскидывает руки для баланса
@@ -576,32 +758,116 @@ func animate(dt: float, state: String, speed: float) -> void:
 	# --- удар: замах с переносом веса, рез с доворотом корпуса, возврат ---
 	var fa := minf(1.0, dt * 14.0)
 	var atk_dip := 0.0
+	var spin := 0.0
+	var wpn_x := -99.0           # угол оружия в правой руке (-99 — как клинки в покое)
+	aim_t = maxf(0.0, aim_t - dt)
+	var gun := weapon_id in GUNS
+	if aim_t > 0.0 and atk_t <= 0.0 and gun and state in ["idle", "walk", "run", "air"]:
+		# держит ружьё на прицеле: правая рука вперёд, левая поддерживает ствол
+		ra = 1.5
+		ya_r = 0.05
+		er = -0.05
+		la = 1.38
+		ya_l = 0.55
+		el = -0.7
+		arm_side = 0.06
+		wpn_x = -PI * 0.5
+		tw = 0.25
 	if atk_t > 0.0:
 		atk_t = maxf(0.0, atk_t - dt)
-		var k := 1.0 - atk_t / ATK
-		# замах (0–.3): корпус уводит назад, таз садится; рез (.3–.5) — резко; дальше — проводка и возврат
-		var wind := smoothstep(0.0, 0.3, k)
-		var sweep := smoothstep(0.28, 0.5, k)
+		var k := 1.0 - atk_t / atk_dur
 		var back := smoothstep(0.72, 1.0, k)
-		var y := lerpf(lerpf(0.0, 1.1, wind), -1.15, sweep) * (1.0 - back)
-		var lift := lerpf(lerpf(0.9, 1.5, wind), 1.3, sweep) * (1.0 - back * 0.6)
-		tw = lerpf(lerpf(0.0, 0.7, wind), -0.65, sweep) * (1.0 - back) * atk_side
-		lean_t += lerpf(-0.06 * wind, 0.26, sweep) * (1.0 - back)
-		atk_dip = (0.05 * wind + 0.05 * sweep) * (1.0 - back)
-		spread = 0.09
-		if atk_side > 0:
-			ra = lift
-			ya_r = y
-			la = 0.9
-			ya_l = -0.25
-		else:
-			la = lift
-			ya_l = -y
-			ra = 0.9
-			ya_r = 0.25
-		arm_side = 0.08
-		el = -0.25
-		er = -0.25
+		match atk_kind:
+			"spin":
+				# круговой удар: всё тело проворачивается, руки с оружием в стороны
+				spin = smoothstep(0.08, 0.8, k) * TAU * atk_side
+				la = 1.45 * (1.0 - back)
+				ra = 1.45 * (1.0 - back)
+				arm_side = 1.1 * (1.0 - back) + 0.08
+				el = -0.1
+				er = -0.1
+				lean_t += 0.22 * sin(k * PI)
+				atk_dip = 0.1 * sin(k * PI)
+				wpn_x = -1.25
+				spread = 0.12
+			"heavy":
+				# двуручный: замах из-за плеча, тяжёлый косой рез сверху вниз через всё тело
+				var wind := smoothstep(0.0, 0.38, k)
+				var cut := smoothstep(0.36, 0.56, k)
+				var up := lerpf(lerpf(0.9, 2.7, wind), 0.35, cut) * (1.0 - back) + 0.1 * back
+				var yy := lerpf(lerpf(0.0, 0.6, wind), -0.7, cut) * (1.0 - back)
+				ra = up
+				la = up - 0.1
+				ya_r = yy
+				ya_l = yy + 0.5
+				el = -0.6
+				er = -0.25
+				arm_side = 0.05
+				tw = lerpf(lerpf(0.0, 0.75, wind), -0.6, cut) * (1.0 - back)
+				lean_t += lerpf(-0.1 * wind, 0.4, cut) * (1.0 - back)
+				atk_dip = (0.04 * wind + 0.1 * cut) * (1.0 - back)
+				wpn_x = -1.25
+				spread = 0.12
+			"thrust":
+				# укол: рука отводится назад, корпус закручивается — и резкий выпад вперёд
+				var wind := smoothstep(0.0, 0.35, k)
+				var hit := smoothstep(0.33, 0.5, k)
+				ra = lerpf(lerpf(0.4, 0.9, wind), 1.55, hit) * (1.0 - back * 0.7)
+				er = lerpf(lerpf(-0.2, -1.5, wind), 0.0, hit)
+				la = lerpf(0.9, 1.3, hit)
+				ya_l = 0.5
+				el = -0.6
+				tw = lerpf(lerpf(0.0, 0.55, wind), -0.45, hit) * (1.0 - back)
+				lean_t += lerpf(-0.05 * wind, 0.35, hit) * (1.0 - back)
+				atk_dip = 0.07 * hit * (1.0 - back)
+				wpn_x = -PI * 0.5
+				spread = 0.14
+			"shoot":
+				# выстрел: отдача подбрасывает руки и толкает плечо назад
+				var kick := exp(-k * 9.0) * (1.0 - smoothstep(0.0, 0.05, k) * 0.0)
+				ra = 1.5 + kick * 0.45
+				la = 1.38 + kick * 0.35
+				ya_l = 0.55
+				el = -0.7
+				er = -0.05
+				arm_side = 0.06
+				tw = 0.25 + kick * 0.25
+				lean_t -= kick * 0.18
+				wpn_x = -PI * 0.5
+			"throw":
+				# бросок: замах за голову, хлёст вперёд всем корпусом
+				var wind := smoothstep(0.0, 0.35, k)
+				var rel := smoothstep(0.33, 0.55, k)
+				ra = lerpf(lerpf(0.5, 2.8, wind), 1.0, rel) * (1.0 - back * 0.6)
+				er = lerpf(lerpf(-0.3, -1.6, wind), -0.1, rel)
+				la = lerpf(0.4, 1.0, wind) * (1.0 - rel * 0.5)
+				tw = lerpf(lerpf(0.0, 0.7, wind), -0.55, rel) * (1.0 - back)
+				lean_t += lerpf(-0.12 * wind, 0.3, rel) * (1.0 - back)
+				wpn_x = -1.0
+			_:
+				# замах (0–.3): корпус уводит назад, таз садится; рез (.3–.5) — резко; дальше — проводка и возврат
+				var wind := smoothstep(0.0, 0.3, k)
+				var sweep := smoothstep(0.28, 0.5, k)
+				var y := lerpf(lerpf(0.0, 1.1, wind), -1.15, sweep) * (1.0 - back)
+				var lift := lerpf(lerpf(0.9, 1.5, wind), 1.3, sweep) * (1.0 - back * 0.6)
+				tw = lerpf(lerpf(0.0, 0.7, wind), -0.65, sweep) * (1.0 - back) * atk_side
+				lean_t += lerpf(-0.06 * wind, 0.26, sweep) * (1.0 - back)
+				atk_dip = (0.05 * wind + 0.05 * sweep) * (1.0 - back)
+				spread = 0.09
+				if atk_side > 0 or weapon_id != "blades":
+					ra = lift
+					ya_r = y
+					la = 0.9
+					ya_l = -0.25
+				else:
+					la = lift
+					ya_l = -y
+					ra = 0.9
+					ya_r = 0.25
+				el = -0.25
+				er = -0.25
+				wpn_x = -1.25
+		if atk_kind != "slash" and atk_kind != "shoot": arm_side = maxf(arm_side, 0.05)
 		fa = minf(1.0, dt * 30.0)
 	# --- пружины веса ---
 	var lean := _spr("lean", lean_t, 70.0, 0.55, dt)
@@ -644,7 +910,7 @@ func animate(dt: float, state: String, speed: float) -> void:
 	elbow_r.rotation.x = lerpf(elbow_r.rotation.x, -er, f)
 	# таз несёт ноги; корпус наклоняется сам, ноги остаются под телом
 	hips.rotation.x = lerpf(hips.rotation.x, -hip_lean, minf(1.0, dt * 6.0))
-	hips.rotation.y = pel_yaw
+	hips.rotation.y = pel_yaw + spin
 	hips.rotation.z = pel_roll + bank * 0.35
 	hips.position.y = hy
 	hips.position.x = sway
@@ -657,11 +923,14 @@ func animate(dt: float, state: String, speed: float) -> void:
 	head.rotation.y = look_y - twist * 0.6
 	head.rotation.z = -bank * 0.5 - torso.rotation.z * 0.5
 	# при ударе рабочий клинок разворачивается вдоль руки и режет горизонтально
-	if blade_r:
+	if wpn:
+		var wx := wpn_x if wpn_x > -50.0 else (bw - (arm_r.rotation.x + elbow_r.rotation.x + torso.rotation.x) * bc if bw > -50.0 else 0.0)
+		wpn.rotation.x = lerpf(wpn.rotation.x, wx, fa)
+	if blade_r and weapon_id == "blades":
 		# клинок держит свой угол к земле независимо от маха руки (кисть доворачивает), а в ударе
 		# рабочий разворачивается вдоль руки и режет горизонтально
-		var br := -1.25 if atk_t > 0.0 and atk_side > 0 else (bw - (arm_r.rotation.x + elbow_r.rotation.x) * 0.7 if bw > -50.0 else 0.0)
-		var bll := -1.25 if atk_t > 0.0 and atk_side < 0 else (bw - (arm_l.rotation.x + elbow_l.rotation.x) * 0.7 if bw > -50.0 else 0.0)
+		var br := -1.25 if atk_t > 0.0 and atk_side > 0 else (bw - (arm_r.rotation.x + elbow_r.rotation.x + torso.rotation.x) * bc if bw > -50.0 else 0.0)
+		var bll := -1.25 if atk_t > 0.0 and atk_side < 0 else (bw - (arm_l.rotation.x + elbow_l.rotation.x + torso.rotation.x) * bc if bw > -50.0 else 0.0)
 		blade_r.rotation.x = lerpf(blade_r.rotation.x, br, fa)
 		blade_l.rotation.x = lerpf(blade_l.rotation.x, bll, fa)
 	if cape:

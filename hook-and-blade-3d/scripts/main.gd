@@ -27,6 +27,19 @@ var _anchors_cache: Array = []
 var _anchors_frame := -1
 
 var buff := {"dmg": 0.0, "wind": 0.0, "herb": 0.0}
+const Gear = preload("res://scripts/gear.gd")
+var proj: Node3D                  # снаряды
+const FOOD := [
+	{"id": "soup", "name": "Похлёбка", "text": "+20 здоровья. Раз в день — бесплатно", "cost": 0, "hp": 20},
+	{"id": "bread", "name": "Хлеб с салом", "text": "+40 здоровья", "cost": 1, "hp": 40},
+	{"id": "roast", "name": "Жаркое", "text": "+75 здоровья", "cost": 2, "hp": 75},
+	{"id": "feast", "name": "Пир", "text": "Здоровье полное", "cost": 4, "hp": 9999},
+]
+var nums: Array = []
+var pickups: Array = []           # осколки из поверженного Колосса: разлетаются и тянутся к герою
+var chat_t := 14.0                # жители иногда сами заговаривают с героем
+var interior: Node3D = null       # зал трактира (строится при первом входе)
+var inside := false              # цифры урона, лечения и опыта: {pos, v, col, t, key, txt}
 var lure = null                   # {x, y, t}
 var scan_t := 0.0
 var save_t := 0.0
@@ -80,6 +93,9 @@ func _ready() -> void:
 	world = preload("res://scripts/world.gd").new()
 	world.name = "World"
 	add_child(world)
+	proj = preload("res://scripts/projectiles.gd").new()
+	proj.main = self
+	add_child(proj)
 	print("BUILD_MS ", Time.get_ticks_msec() - t0)
 	_build_anchors()
 
@@ -104,6 +120,7 @@ func _ready() -> void:
 	player.hurt.connect(func(_d: float): hud.hurt_flash = 0.5)
 
 	for d in G.W.npcs: add_npc(d)
+	_build_interior()
 	var i := 0
 	for z in G.W.zones:
 		var kind: String = z.get("kind", "brute" if z.get("big", false) else ROLL[randi() % ROLL.size()])
@@ -125,6 +142,8 @@ func _ready() -> void:
 	hud.player = player
 	add_child(hud)
 	G.toast.connect(func(t: String, sec: float): toast(t, sec))
+	G.xp_gained.connect(func(n: int):
+		if player and n > 0: add_num(player.global_position + Vector3(0, 2.2, 0), "+%d опыта" % n, Color("#c9a7ff")))
 
 	mark_mat = StandardMaterial3D.new()
 	mark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -133,7 +152,7 @@ func _ready() -> void:
 	mark_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mark_mat.vertex_color_use_as_albedo = true
 	mark_mat.albedo_color = Color(1, 1, 1, 0.55)
-	if G.autoshot.find("gal") >= 0 or G.autoshot.find("pose") >= 0 or G.autoshot.find("climb") >= 0 or G.autoshot.find("survey") >= 0 or G.autoshot.find("gait") >= 0:
+	if G.autoshot.find("gal") >= 0 or G.autoshot.find("pose") >= 0 or G.autoshot.find("climb") >= 0 or G.autoshot.find("survey") >= 0 or G.autoshot.find("gait") >= 0 or G.autoshot.find("arms") >= 0 or G.autoshot.find("tavern") >= 0:
 		missions.started = true
 		G.set_hour(12.0)
 	_update_light(0.0)
@@ -193,6 +212,10 @@ func _update_light(_dt: float) -> void:
 	sky_mat.set_shader_parameter("top_col", Color(0.42, 0.62, 0.86).lerp(Color(0.05, 0.06, 0.15), dk))
 	sky_mat.set_shader_parameter("hor_col", Color(0.8, 0.86, 0.9).lerp(Color(0.98, 0.7, 0.5), eve * 0.6 * (1.0 - dk)).lerp(Color(0.1, 0.12, 0.22), dk))
 	RenderingServer.global_shader_parameter_set("night_k", dk)
+	if inside:
+		# в зале — только огонь и фонари, солнце не светит сквозь потолок
+		sun.light_energy = 0.0
+		env.ambient_light_color = Color(0.34, 0.26, 0.2)
 
 # ---------- зацепки ----------
 func _build_anchors() -> void:
@@ -324,6 +347,7 @@ func toast(t: String, sec := 2.4) -> void:
 
 func on_cine(on: bool) -> void:
 	if on:
+		if inside: leave_tavern()
 		hud._release_all()
 		player.in_hook = false
 		player.in_climb = false
@@ -336,6 +360,7 @@ func on_cine(on: bool) -> void:
 func save() -> void:
 	var p: Vector2 = player.px()
 	G.hero["pos"] = [p.x, p.y, maxf(0.0, player.pz())]
+	if inside: G.hero["pos"] = [G.W.tavern.door.x, G.W.tavern.door.y + 24.0, 0.0]
 	G.save_game(missions.serialize())
 
 func set_quality(q: int) -> void:
@@ -368,6 +393,10 @@ func on_button(name: String, on: bool) -> void:
 			if on: hud.open_menu()
 		"map":
 			if on: hud.open_map()
+		"hero":
+			if on: hud.open_panel("hero")
+		"swap":
+			if on: player.swap_weapon()
 
 func _unhandled_input(e: InputEvent) -> void:
 	if not started: return
@@ -379,17 +408,31 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_K: on_button("hook", on)
 		KEY_L: on_button("steam", on)
 		KEY_E: on_button("act", on)
+		KEY_Q: on_button("swap", on)
+		KEY_H:
+			if on and hud.panel_open: hud.close_panel()
+			elif on: on_button("hero", true)
 		KEY_M:
 			if on and hud.map_open: hud.close_map()
 			elif on: on_button("map", true)
 		KEY_ESCAPE:
-			if on and hud.menu_open: hud.close_menu()
+			if on and hud.panel_open: hud.close_panel()
+			elif on and hud.menu_open: hud.close_menu()
 			elif on: on_button("menu", true)
 
 # ---------- кнопка «Использовать» ----------
 func find_action():
 	if cine.active or missions.busy(): return null
 	if player.mode == "dead": return null
+	if inside:
+		var gp: Vector3 = player.global_position
+		if interior.near_door(gp): return {"kind": "exit", "label": "Выйти"}
+		if interior.near_keeper(gp): return {"kind": "order", "label": "Заказать"}
+		var pi2: Vector2 = player.px()
+		for n in interior.npcs:
+			if not n.has_meta("keeper") and Vector2(n.x - pi2.x, n.y - pi2.y).length() < 34.0:
+				return {"kind": "talk", "n": n, "label": "Говорить"}
+		return null
 	var ma = missions.action()
 	if ma != null: return ma
 	var p: Vector2 = player.px()
@@ -406,14 +449,14 @@ func find_action():
 				return {"kind": "berry", "b": b, "label": "Съесть"}
 		var d: Dictionary = G.W.tavern.door
 		if z < 4.0 and Vector2(d.x - p.x, d.y - p.y).length() < 40.0:
-			return {"kind": "tavern", "label": "Поесть"}
+			return {"kind": "enter", "label": "Войти"}
 		for pm in G.W.pumps:
 			if z < 4.0 and Vector2(pm.x - p.x, pm.y + 8.0 - p.y).length() < 46.0:
 				return {"kind": "pump", "label": "Накачать"}
 		for h in G.W.havens:
 			if z < 8.0 and Vector2(h.ax - p.x, h.ay - p.y).length() < 52.0:
 				return {"kind": "haven", "h": h, "label": h.act}
-	if player.reload_t <= 0.0 and player.tanks > 0 and player.gas < 60.0 and player.mode != "climb":
+	if player.reload_t <= 0.0 and player.tanks > 0 and player.gas < player.steam_max() * 0.6 and player.mode != "climb":
 		return {"kind": "reload", "label": "Сменить"}
 	return null
 
@@ -427,6 +470,9 @@ func do_action(a: Dictionary) -> void:
 			var n = a.n
 			n.face_to(player.px().x - n.x, player.px().y - n.y)
 			if missions.talk(n): return
+			if n.npc_name == "Кузнец Гром":
+				hud.open_panel("shop")
+				return
 			missions.sub_q.append({"key": "", "who": {"name": n.npc_name, "col": "#ffe08a"}, "text": n.next_line()})
 		"chest":
 			var c: Dictionary = a.c
@@ -437,7 +483,7 @@ func do_action(a: Dictionary) -> void:
 			G.stats.shards += n
 			toast("Тайник! +%d осколков" % n, 2.2)
 			_burst(c.node.global_position + Vector3(0, 0.5, 0), Color("#ffe08a"), 16)
-			G.gain_xp(40)
+			G.gain_xp(Gear.XP.chest)
 			save()
 		"berry":
 			var b: Dictionary = a.b
@@ -447,6 +493,9 @@ func do_action(a: Dictionary) -> void:
 				player.hp = minf(player.max_hp(), player.hp + 15.0)
 				toast("Ягоды. Кисло, но полезно", 1.8)
 			else: toast("Ягоды. Вкусно и бесполезно.", 1.6)
+		"enter": enter_tavern()
+		"exit": leave_tavern()
+		"order": hud.open_panel("tavern")
 		"tavern":
 			if player.hp >= player.max_hp():
 				toast("Трактир «Тёплый котёл». Сыт, спасибо.", 1.8)
@@ -458,16 +507,16 @@ func do_action(a: Dictionary) -> void:
 				player.hp = player.max_hp()
 				toast("Жаркое и квас за 1 осколок: здоровье полное", 2.0)
 		"pump":
-			if player.gas >= 100.0 and player.tanks >= player.max_tanks():
+			if player.gas >= player.steam_max() and player.tanks >= player.max_tanks():
 				toast("Баллоны и так полные", 1.4)
 			else:
-				player.gas = 100.0
+				player.gas = player.steam_max()
 				player.tanks = player.max_tanks()
 				player.reload_t = 1.2
 				toast("Баллоны накачаны", 1.6)
 		"reload":
 			player.tanks -= 1
-			player.gas = 100.0
+			player.gas = player.steam_max()
 			player.reload_t = 0.9
 			toast("Баллон сменён (запасных: %d)" % player.tanks, 1.4)
 		"haven": _use_haven(a.h)
@@ -504,30 +553,15 @@ func _use_haven(h: Dictionary) -> void:
 				toast("На дне блеснуло: +3 осколка", 2.4)
 			elif r < 0.85:
 				player.hp = player.max_hp()
-				toast("Вода исцеляет: здоровье полное", 2.4)
+				buff.herb = 60.0
+				toast("Вода исцеляет: здоровье полное, и раны затягиваются ещё минуту", 2.6)
 			elif r < 0.95:
 				G.hero.pts += 1
 				toast("Колодец исполнил желание: +1 очко навыка!", 2.8)
 			else: toast("Тишина. Только эхо смеётся в ответ…", 2.4)
 			save()
 		"post":
-			if G.stats.shards < 1:
-				toast("Повозка стоит 1 осколок", 1.8)
-				return
-			var p: Vector2 = player.px()
-			var best = null
-			var bd := INF
-			for sp in G.W.safePoints:
-				var d := Vector2(sp.x - p.x, sp.y - p.y).length()
-				if d > 600.0 and d < bd and Vector2(sp.x - G.W.start.x, sp.y - G.W.start.y).length() < 400.0:
-					bd = d
-					best = sp
-			if best == null: best = G.W.safePoints[0]
-			G.stats.shards -= 1
-			player.set_px(best.x, best.y, 0.0)
-			cam.snap()
-			toast("Повозка довезла: " + str(best.name), 2.2)
-			save()
+			hud.open_panel("post")
 		"chapel":
 			if not G.is_night():
 				player.hp = minf(player.max_hp(), player.hp + 30.0)
@@ -556,9 +590,10 @@ func reward(m: Dictionary) -> void:
 	var r: Dictionary = m.get("reward", {})
 	if r.has("weapon"):
 		if not G.hero.weapons.has(r.weapon):
-			G.hero.weapons.append(r.weapon)
-			G.hero.dmg = float(G.hero.dmg) * 1.15
-			toast("Новое оружие: клинки бьют на 15% сильнее", 2.6)
+			G.hero.weapons[r.weapon] = 0
+			var w := Gear.weapon(r.weapon)
+			if w.type == "ranged": G.hero.ammo[w.id] = int(w.mag)
+			toast("Новое оружие: %s — смена кнопкой ⇄" % w.name, 3.0)
 		else: G.stats.shards += 8
 	if r.has("shards"): G.stats.shards += int(r.shards)
 	if r.has("hp"):
@@ -566,10 +601,30 @@ func reward(m: Dictionary) -> void:
 		player.hp = player.max_hp()
 	if r.has("rope"): G.hero.rope += int(r.rope)
 	if r.has("pts"): G.hero.pts += int(r.pts)
-	for _u in r.get("upm", []): G.hero.motor += 1
-	G.gain_xp(60)
+	for u in r.get("upm", []):
+		var lvl: int = Gear.up(G.hero, u)
+		var mx := 0
+		for d in Gear.UPM:
+			if d.id == u: mx = int(d.max)
+		if lvl < mx: G.hero.upm[u] = lvl + 1
+		else: G.stats.shards += 6
+	G.gain_xp(Gear.XP.quest)
 	toast("Задание выполнено! " + str(r.get("text", m.get("title", ""))), 3.4)
 	save()
+
+## расстояние (px) до ближайшей цели впереди героя — чтобы выпад не проносил мимо
+func target_ahead(pp: Vector2, yaw: float) -> float:
+	var best := INF
+	var face := Vector2(-sin(yaw), -cos(yaw))
+	for d in world.dummies:
+		var v := Vector2(d.x - pp.x, d.y - pp.y)
+		if v.length() < best and (v.length() < 14.0 or face.dot(v.normalized()) > 0.3): best = v.length()
+	for c in colossi:
+		if not c.alive: continue
+		var cp: Vector3 = c.global_position
+		var v := Vector2(cp.x / S - pp.x, cp.z / S - pp.y)
+		if v.length() < best and face.dot(v.normalized()) > 0.3: best = v.length()
+	return best
 
 func _in_arc(p: Vector2, yaw: float, tx: float, ty: float, r: float, arc := 2.2) -> bool:
 	var d := Vector2(tx - p.x, ty - p.y)
@@ -578,20 +633,21 @@ func _in_arc(p: Vector2, yaw: float, tx: float, ty: float, r: float, arc := 2.2)
 	var face := Vector2(-sin(yaw), -cos(yaw))
 	return absf(face.angle_to(d)) < arc * 0.5 + 0.3
 
-func blade_hit(p) -> void:
+## Удар ближнего боя: a = {r, arc, dmg, w} — дальность (px), ширина дуги, урон, оружие
+func melee_hit(p, a: Dictionary) -> void:
+	if a.is_empty(): return
+	var w: Dictionary = a.w
 	var pp: Vector2 = p.px()
 	var pz: float = p.pz()
 	var hit := false
-	var reach := 46.0
+	var reach: float = a.r
+	var arc: float = a.arc
 	for d in world.dummies:
-		if pz < 40.0 and _in_arc(pp, p.face_yaw, d.x, d.y, reach + 10.0):
-			d.wob = 1.0
-			d.hits += 1
-			G.stats.dummyHits += 1
+		if pz < 40.0 and _in_arc(pp, p.face_yaw, d.x, d.y, reach + 10.0, arc):
+			dummy_hit(d)
 			hit = true
-			_burst(G.p3(d.x, d.y, 30), Color("#e0c160"), 10)
 	var speed: float = p.velocity.length()
-	var base := 40.0 * float(G.hero.dmg) * (1.25 if buff.dmg > 0.0 else 1.0)
+	var base := Gear.damage(G.hero, float(a.dmg), w, buff.dmg > 0.0) * Gear.MELEE_3D
 	for c in colossi:
 		if not c.alive or c.state == "dying": continue
 		var cp: Vector3 = c.core_pos()
@@ -599,41 +655,177 @@ func blade_hit(p) -> void:
 		var cz := cp.y / S
 		var part := ""
 		if absf(pz - cz) < 70.0 and cpx.distance_to(pp) < 56.0 + c.H * 0.1: part = "core"
-		elif pz < 70.0 and _in_arc(pp, p.face_yaw, c.x, c.y, reach + c.body_r() / S): part = "leg"
+		elif pz < 70.0 and _in_arc(pp, p.face_yaw, c.x, c.y, reach + c.body_r() / S, arc): part = "leg"
 		if part == "": continue
 		hit = true
 		if part == "core":
+			# на скорости (с тросом) ядро режется глубже
 			var fast := speed > 20.0
-			var dmg := base * (1.0 + speed / 20.0) * (1.5 if fast else 1.0)
+			var dmg: float = roundf(base * float(w.core) * (1.0 + speed / 40.0) * (1.5 if fast else 1.0))
 			_burst(cp, Color("#4ff0d1"), 18)
+			add_num(cp + Vector3(0, 1.0, 0), str(int(dmg)), Color("#4ff0d1"), "c%d" % c.get_instance_id())
 			if fast: toast("Удар на скорости по ядру!", 1.2)
 			if c.hurt("core", dmg): _kill(c)
 		else:
-			_burst(p.global_position + Vector3(0, 1.0, 0) - p.model.global_transform.basis.z * 1.2, Color("#f4f1fa"), 10)
+			var dmg: float = roundf(base * float(w.leg))
+			var hp3: Vector3 = p.global_position + Vector3(0, 1.0, 0) - p.model.global_transform.basis.z * 1.2
+			_burst(hp3, Color("#f4f1fa"), 10)
+			add_num(hp3 + Vector3(0, 1.4, 0), str(int(dmg)), Color("#fff3c4"), "l%d" % c.get_instance_id())
 			var was: String = c.state
-			c.hurt("leg", 30.0 * (1.25 if buff.dmg > 0.0 else 1.0))
+			c.hurt("leg", dmg)
 			if c.state == "stagger" and was != "stagger": toast("Колосс рухнул на колено — бей в ядро!", 2.0)
 	for n in npcs:
 		if pz < 30.0 and Vector2(n.x - pp.x, n.y - pp.y).length() < reach + 14.0 and not n.held:
 			missions.sub_q.append({"key": "", "who": {"name": n.npc_name, "col": "#ffb0a0"}, "text": ["Эй! Убери железку!", "Я гражданский! Гражданский я!", "Мама!", "Тренируйся на соломе, Стриж!"][randi() % 4]})
 	if hit:
-		hitstop = 0.05
-		shake(4.0)
+		hitstop = 0.07 if w.id in ["great", "hammer"] else 0.05
+		shake(6.0 if w.id in ["great", "hammer"] else 4.0)
+
+func eat(f: Dictionary) -> void:
+	if int(f.cost) == 0:
+		if int(G.flags.get("soupDay", -1)) == G.day(): return
+		G.flags["soupDay"] = G.day()
+	elif G.stats.shards < int(f.cost): return
+	G.stats.shards -= int(f.cost)
+	var before: float = player.hp
+	player.hp = minf(player.max_hp(), player.hp + float(f.hp))
+	add_num(player.global_position + Vector3(0, 2.0, 0), "+%d" % int(player.hp - before), Color("#9be07a"))
+	toast(str(f.name) + ": +%d здоровья" % int(player.hp - before), 1.8)
+
+func _drop_shards(at: Vector3, n: int) -> void:
+	var m := BoxMesh.new()
+	m.size = Vector3(0.22, 0.22, 0.22)
+	var mt := StandardMaterial3D.new()
+	mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mt.albedo_color = Color("#4ff0d1")
+	m.material = mt
+	for i in n:
+		var mi := MeshInstance3D.new()
+		mi.mesh = m
+		add_child(mi)
+		mi.global_position = at
+		var a := randf() * TAU
+		pickups.append({"node": mi, "vel": Vector3(cos(a) * randf_range(3, 7), randf_range(6, 11), sin(a) * randf_range(3, 7)), "t": 0.0})
+
+func _update_pickups(dt: float) -> void:
+	var hp3: Vector3 = player.global_position + Vector3(0, 1.0, 0)
+	for i in range(pickups.size() - 1, -1, -1):
+		var pk: Dictionary = pickups[i]
+		pk.t += dt
+		var mi: MeshInstance3D = pk.node
+		var v: Vector3 = pk.vel
+		if pk.t < 0.9:
+			v.y -= 18.0 * dt
+			if mi.global_position.y < 0.15 and v.y < 0.0: v = Vector3(v.x * 0.5, -v.y * 0.35, v.z * 0.5)
+		else:
+			# тянутся к герою, всё быстрее
+			var to := hp3 - mi.global_position
+			v = v.lerp(to.normalized() * minf(40.0, 8.0 + pk.t * 18.0), minf(1.0, dt * 6.0))
+		pk.vel = v
+		mi.global_position += v * dt
+		mi.rotate_y(dt * 6.0)
+		if (pk.t > 0.9 and mi.global_position.distance_to(hp3) < 1.2) or pk.t > 8.0:
+			G.stats.shards += 1
+			add_num(hp3 + Vector3(0, 1.0, 0), "+1 ◆", Color("#4ff0d1"), "shard")
+			mi.queue_free()
+			pickups.remove_at(i)
+
+func _ambient_chat(dt: float) -> void:
+	chat_t -= dt
+	if chat_t > 0.0 or inside: return
+	chat_t = randf_range(12.0, 20.0)
+	var p: Vector2 = player.px()
+	for n in npcs:
+		if n.held or n.scarecrow or Vector2(n.x - p.x, n.y - p.y).length() > 200.0: continue
+		if randf() < 0.5:
+			missions.sub_q.append({"key": "", "who": {"name": n.npc_name, "col": "#ffe08a"}, "text": n.next_line()})
+		return
+
+func dummy_hit(d: Dictionary) -> void:
+	d.wob = 1.0
+	d.hits += 1
+	G.stats.dummyHits += 1
+	_burst(G.p3(d.x, d.y, 30), Color("#e0c160"), 10)
+
+## выстрел героя
+func shoot(p, w: Dictionary, dir: Vector3) -> void:
+	proj.fire(p, w, dir)
+	sound("shot")
+
+## попадание снаряда
+func shot_hit(c, part: String, dmg: float, pos: Vector3) -> void:
+	dmg = maxf(1.0, dmg)
+	if part == "core":
+		_burst(pos, Color("#4ff0d1"), 4)
+		add_num(pos + Vector3(0, 1.0, 0), str(int(dmg)), Color("#4ff0d1"), "c%d" % c.get_instance_id())
+		if c.hurt("core", dmg): _kill(c)
+	else:
+		_burst(pos, Color("#e6e2f0"), 3)
+		add_num(pos + Vector3(0, 1.0, 0), str(int(dmg)), Color("#fff3c4"), "l%d" % c.get_instance_id())
+		var was: String = c.state
+		c.hurt("leg", dmg)
+		if c.state == "stagger" and was != "stagger": toast("Колосс рухнул на колено — бей в ядро!", 2.0)
+
+## всплывающая цифра; одинаковый key за 0.15 с — складываем (дробь)
+func add_num(pos: Vector3, txt: String, col: Color, key := "") -> void:
+	if key != "":
+		for n in nums:
+			if n.key == key and n.t < 0.15 and n.txt.is_valid_int() and txt.is_valid_int():
+				n.txt = str(int(n.txt) + int(txt))
+				n.t = 0.0
+				return
+	nums.append({"pos": pos + Vector3(randf_range(-0.4, 0.4), 0, randf_range(-0.4, 0.4)), "txt": txt, "col": col, "t": 0.0, "key": key})
+
+func burst(pos: Vector3, col: Color, n: int) -> void:
+	_burst(pos, col, n)
+
+## клуб дыма
+func puff(pos: Vector3, r: float) -> void:
+	if int(G.settings.get("quality", 1)) == 0: return
+	var pr := CPUParticles3D.new()
+	pr.one_shot = true
+	pr.amount = 10
+	pr.lifetime = 1.0
+	pr.explosiveness = 0.9
+	pr.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	pr.emission_sphere_radius = r * 0.5
+	pr.direction = Vector3.UP
+	pr.spread = 60.0
+	pr.initial_velocity_min = 0.5
+	pr.initial_velocity_max = 1.5
+	pr.gravity = Vector3(0, 0.6, 0)
+	pr.scale_amount_min = 1.0
+	pr.scale_amount_max = 2.0
+	var m := SphereMesh.new()
+	m.radius = 0.25
+	m.height = 0.5
+	m.radial_segments = 6
+	m.rings = 3
+	var mt := StandardMaterial3D.new()
+	mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mt.albedo_color = Color(0.85, 0.83, 0.88, 0.45)
+	m.material = mt
+	pr.mesh = m
+	pr.position = pos
+	add_child(pr)
+	pr.emitting = true
+	get_tree().create_timer(1.6).timeout.connect(pr.queue_free)
 
 func _kill(c) -> void:
 	shake(10.0)
 	var K: Dictionary = G.KINDS[c.kind]
 	G.stats.kills += 1
-	G.stats.shards += int(K.shards)
+	_drop_shards(c.core_pos(), int(K.shards))
 	_burst(c.core_pos(), Color("#4ff0d1"), 30)
-	toast("%s повержен! +%d осколков" % [K.name, int(K.shards)], 2.6)
+	toast("%s повержен! Собери осколки ядра" % K.name, 2.6)
 	G.gain_xp(int(K.xp))
 
 func _col_event(e: Dictionary) -> void:
 	var p: Vector2 = player.px()
 	var pz: float = player.pz()
 	var d := Vector2(e.x - p.x, e.y - p.y).length()
-	var calm: bool = cine.active or missions.busy()
+	var calm: bool = cine.active or missions.busy() or inside
 	match e.type:
 		"stomp":
 			if d < 900.0: shake(maxf(2.0, 14.0 - d / 60.0))
@@ -659,7 +851,51 @@ func _col_event(e: Dictionary) -> void:
 					roar_seen = true
 					toast("Колосс тебя заметил! Беги, лезь повыше — или руби ноги.", 3.2)
 
-func respawn() -> void:
+# ---------- трактир изнутри ----------
+## зал строится заранее: твёрдые стены и пол должны попасть в физику до того, как герой войдёт
+func _build_interior() -> void:
+	interior = preload("res://scripts/interior.gd").new()
+	interior.main = self
+	var d: Dictionary = G.W.tavern.door
+	add_child(interior)
+	interior.build(G.p3(d.x, d.y), [world.mat_toon, world.mat_glow, world.mat_fire])
+	interior.update(0.0, false)
+
+func enter_tavern() -> void:
+	if interior == null: _build_interior()
+	inside = true
+	player.detach(false)
+	player.stop_rope()
+	player.velocity = Vector3.ZERO
+	player.mode = "ground"
+	player.global_position = interior.door_in()
+	player.face_yaw = 0.0
+	player.model.rotation.y = 0.0
+	cam.yaw = 0.0
+	cam.snap()
+	toast("Трактир «Тёплый котёл». Тепло, шумно, пахнет жарким.", 2.6)
+
+func leave_tavern() -> void:
+	if not inside: return
+	inside = false
+	var d: Dictionary = G.W.tavern.door
+	player.velocity = Vector3.ZERO
+	player.set_px(d.x, d.y + 26.0, 0.0)
+	player.face_yaw = PI
+	player.model.rotation.y = PI
+	cam.yaw = PI
+	cam.snap()
+
+## повозка: в любое уже знакомое безопасное место за 1 осколок
+func travel(sp: Dictionary) -> void:
+	if G.stats.shards < 1: return
+	G.stats.shards -= 1
+	player.set_px(sp.x, sp.y, 0.0)
+	cam.snap()
+	toast("Повозка довезла: " + str(sp.name), 2.2)
+	save()
+
+func nearest_safe() -> Dictionary:
 	var p: Vector2 = player.px()
 	var b: Dictionary = G.W.safePoints[0]
 	var bd := INF
@@ -668,10 +904,15 @@ func respawn() -> void:
 		if d < bd:
 			bd = d
 			b = s
+	return b
+
+func respawn() -> void:
+	var b := nearest_safe()
 	player.set_px(b.x, b.y, 0.0)
 	player.hp = player.max_hp()
-	player.gas = 100.0
-	player.tanks = player.max_tanks()
+	player.gas = player.steam_max()
+	player.tanks = maxi(player.tanks, 1)
+	player.inv_t = 2.0
 	cam.snap()
 	toast("Очнулся: " + str(b.name), 2.2)
 
@@ -807,7 +1048,8 @@ func _world_marks(t: float) -> Array:
 # ---------- кадр ----------
 func _physics_process(dt: float) -> void:
 	if not started: return
-	if cine.log_open() or hud.menu_open or hud.map_open:
+	if cine.log_open() or hud.menu_open or hud.map_open or hud.panel_open:
+		if G.autotest and hud.panel_open: _autotest(dt)
 		return
 	if hitstop > 0.0:
 		hitstop -= dt
@@ -816,7 +1058,14 @@ func _physics_process(dt: float) -> void:
 	for k in buff:
 		if buff[k] > 0.0: buff[k] -= dt
 	player.speed_mul = 1.2 if buff.wind > 0.0 else 1.0
-	if buff.herb > 0.0 and player.mode != "dead": player.hp = minf(player.max_hp(), player.hp + 1.5 * dt)
+	if buff.herb > 0.0 and player.mode != "dead": player.hp = minf(player.max_hp(), player.hp + 6.0 * dt)
+	proj.update(dt)
+	_update_pickups(dt)
+	if not (cine.active or missions.busy()): _ambient_chat(dt)
+	if interior: interior.update(dt, inside)
+	for i in range(nums.size() - 1, -1, -1):
+		nums[i].t += dt
+		if nums[i].t > 1.1: nums.remove_at(i)
 	if lure != null:
 		lure.t -= dt
 		if lure.t <= 0.0: lure = null
@@ -907,6 +1156,9 @@ func _scan() -> void:
 		if not G.flags.get(key, false) and Vector2(s.x - p.x, s.y - p.y).length() < s.r:
 			G.flags[key] = true
 			toast(("Безопасное место: " if s.get("safe", false) else "Место: ") + str(s.name), 2.6)
+			G.gain_xp(Gear.XP.site)
+	for sp in G.W.safePoints:
+		if Vector2(sp.x - p.x, sp.y - p.y).length() < 320.0: G.flags["sp:" + str(sp.name)] = true
 	if player.on_roof:
 		G.flags["roof"] = true
 		missions.event("roof")
@@ -956,6 +1208,7 @@ func _process(dt: float) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST and started:
 		if hud.map_open: hud.close_map()
+		elif hud.panel_open: hud.close_panel()
 		elif hud.menu_open: hud.close_menu()
 		elif cine.log_open(): cine.close_log()
 		else: hud.open_menu()
@@ -1336,7 +1589,149 @@ func _gait(dt: float) -> void:
 		gt_shot += 0.1
 		_shot("g_%03d_%s" % [int(round(pgt * 10.0)), ph])
 
+## Тест оружия: каждое — покой, шаг, бег, серия ударов (или выстрелы), удар в прыжке. Кадр каждые 0.1 с.
+## Снимки: <shot>a_<оружие>_<сек*10>_<фаза>.png. ARMS_ONLY=blades,spear — только эти.
+var at_i := -1
+var at_t := 0.0
+var at_shot := 0.0
+var at_list: Array = []
+const ARMS := [[0.6, "idle", Vector2.ZERO], [1.8, "walk", Vector2(0.55, 0)], [3.4, "run", Vector2(1, 0)], [4.2, "stop", Vector2.ZERO],
+	[6.0, "attack", Vector2.ZERO], [7.6, "air", Vector2.ZERO]]
+func _arms(dt: float) -> void:
+	if at_i < 0:
+		at_list = Gear.WEAPONS.map(func(w): return w.id)
+		var only := OS.get_environment("ARMS_ONLY")
+		if only != "": at_list = at_list.filter(func(id): return id in only.split(","))
+		for id in at_list: G.hero.weapons[id] = 0
+		hud.visible = false
+		cam.override = true
+		for c in colossi:
+			c.visible = false
+			c.process_mode = Node.PROCESS_MODE_DISABLED
+			c.position.y = -500.0
+		at_i = 0
+		at_t = -1.0
+	if at_i >= at_list.size():
+		print("ARMS_DONE")
+		get_tree().quit()
+		return
+	var wid: String = at_list[at_i]
+	if at_t < 0.0:
+		G.hero.weapon = wid
+		Gear.migrate(G.hero)
+		player.model.set_weapon(wid)
+		G.hero.ammo[wid] = 99
+		player.position = G.p3(3000, 600, 0) + Vector3(0, 0.1, 0)
+		player.velocity = Vector3.ZERO
+		player.face_yaw = -PI * 0.5
+		player.mode = "ground"
+		cam.yaw = 0.0
+		at_t = 0.0
+		at_shot = 0.0
+	var ph := "end"
+	var mv := Vector2.ZERO
+	for g in ARMS:
+		if at_t < float(g[0]):
+			ph = g[1]
+			mv = g[2]
+			break
+	var pt := at_t
+	at_t += dt
+	player.in_move = mv
+	if ph == "attack":
+		for k in [4.3, 4.85, 5.4]:
+			if pt < k and at_t >= k:
+				player.face_yaw = -PI * 0.5
+				player.combo_t = 0.0
+				player.gun_cd = 0.0
+				player.attack()
+	if ph == "air":
+		if pt < 6.05 and at_t >= 6.05: player.jump_or_climb_pressed()
+		if pt < 6.35 and at_t >= 6.35: player.attack()
+	var lk := player.global_position
+	lk.y = G.p3(3000, 600, 0).y + 1.2
+	cam.ov_look = lk
+	cam.ov_pos = lk + Vector3(1.4, 0.5, 4.6)
+	if ph == "end":
+		at_i += 1
+		at_t = -1.0
+		return
+	if at_t >= at_shot:
+		at_shot += 0.1
+		_shot("a_%s_%03d_%s" % [wid, int(round(pt * 10.0)), ph])
+
+## Тест трактира: вход, виды зала, окно заказа, выход
+var tv_t := -1.0
+func _tavern_test(dt: float) -> void:
+	if tv_t < 0.0:
+		for c in colossi:
+			c.visible = false
+			c.process_mode = Node.PROCESS_MODE_DISABLED
+		var d: Dictionary = G.W.tavern.door
+		player.set_px(d.x, d.y + 30.0, 0.0)
+		tv_t = 0.0
+	var pt := tv_t
+	tv_t += dt
+	var hit := func(k: float) -> bool: return pt < k and tv_t >= k
+	if hit.call(1.0):
+		var a = find_action()
+		print("TAVERN_ACTION ", a.label if a != null else "none")
+		_shot("t_door")
+		if a != null and a.kind == "enter": do_action(a)
+	if hit.call(2.5):
+		_shot("t_in_cam")
+		var o: Vector3 = interior.origin
+		cam.override = true
+		hud.visible = false
+		cam.ov_pos = o + Vector3(0, 2.6, 4.0)
+		cam.ov_look = o + Vector3(0, 1.0, -2.0)
+	if hit.call(3.2): _shot("t_view1")
+	if hit.call(3.3):
+		var o: Vector3 = interior.origin
+		cam.ov_pos = o + Vector3(-6.0, 2.8, 3.8)
+		cam.ov_look = o + Vector3(2.0, 0.8, -1.0)
+	if hit.call(4.0): _shot("t_view2")
+	if hit.call(4.1):
+		var o: Vector3 = interior.origin
+		cam.ov_pos = o + Vector3(5.5, 2.4, 3.8)
+		cam.ov_look = o + Vector3(-3.0, 1.0, -2.5)
+	if hit.call(4.8): _shot("t_view3")
+	if hit.call(4.9):
+		var o: Vector3 = interior.origin
+		cam.ov_pos = o + Vector3(2.0, 1.6, -0.5)
+		cam.ov_look = o + Vector3(6.0, 0.8, 0.0)
+	if hit.call(5.6): _shot("t_view4")
+	if hit.call(5.7):
+		cam.override = false
+		hud.visible = true
+		player.global_position = interior.origin + Vector3(-2.6, 0.1, -1.6)
+		player.face_yaw = 0.0
+		cam.yaw = 0.0
+		cam.snap()
+	if hit.call(6.5):
+		var a = find_action()
+		print("TAVERN_KEEPER ", a.label if a != null else "none")
+		if a != null: do_action(a)
+	if hit.call(7.2): _shot("t_menu")
+	if hit.call(7.3):
+		hud.close_panel()
+		player.global_position = interior.door_in()
+	if hit.call(8.0):
+		var a = find_action()
+		print("TAVERN_EXIT ", a.label if a != null else "none")
+		if a != null: do_action(a)
+	if hit.call(9.0):
+		_shot("t_out")
+		print("TAVERN_DONE inside=", inside)
+		get_tree().quit()
+
 func _autotest(dt: float) -> void:
+	if G.autoshot.find("arms") >= 0:
+		_arms(dt)
+		return
+	if G.autoshot.find("tavern") >= 0:
+		_tavern_test(dt)
+		return
 	if G.autoshot.find("gait") >= 0:
 		_gait(dt)
 		return
@@ -1408,7 +1803,7 @@ func _autotest(dt: float) -> void:
 				auto_step = 6
 				auto_t = 0.0
 		6:
-			if fmod(auto_t, 0.4) < dt: player.attack()
+			if fmod(auto_t, 0.25) < dt: player.attack()
 			if auto_t > 6.0:
 				_shot("dummy")
 				print("DUMMY_HITS ", G.stats.dummyHits, " quest=", missions.current())

@@ -15,7 +15,8 @@ var river_segs: Array = []      # [ax, ay, bx, by]
 
 var clock_t := DAY * 8.0 / 24.0
 var stats := {"dummyHits": 0, "shards": 0, "kills": 0, "chests": 0}
-var hero := {"hp_bonus": 0, "rope": 0, "motor": 0, "dmg": 1.0, "xp": 0, "level": 1, "pts": 0, "tanks": 2, "weapons": []}
+const Gear = preload("res://scripts/gear.gd")
+var hero := {"hp_bonus": 0, "rope": 0, "motor": 0, "xp": 0, "level": 1, "pts": 0, "weapons": {"blades": 0}, "weapon": "blades", "skills": {}, "upm": {}, "ammo": {}, "v2": true}
 var flags := {}                 # открытые сундуки, увиденные места
 var save_mission: Dictionary = {}
 var settings := {"sens": 1.0, "quality": 1}
@@ -96,6 +97,9 @@ func in_safe(x: float, y: float) -> bool:
 	return false
 
 # ---------- время суток ----------
+func day() -> int:
+	return int(clock_t / DAY)
+
 func hour() -> float:
 	return fmod(clock_t / DAY, 1.0) * 24.0
 
@@ -119,16 +123,15 @@ func clock_str() -> String:
 	return "%02d:%02d" % [int(h), int(fmod(h, 1.0) * 6.0) * 10]
 
 # ---------- прокачка ----------
+signal xp_gained(n: int)
 func gain_xp(n: int) -> void:
 	hero.xp += n
-	var need: int = 200 + (hero.level - 1) * 150
-	while hero.xp >= need:
-		hero.xp -= need
+	xp_gained.emit(n)
+	while hero.xp >= Gear.xp_need(int(hero.level)):
+		hero.xp -= Gear.xp_need(int(hero.level))
 		hero.level += 1
 		hero.pts += 1
-		hero.hp_bonus += 5
-		toast.emit("Новый уровень: %d! +5 к здоровью" % hero.level, 2.6)
-		need = 200 + (hero.level - 1) * 150
+		toast.emit("Новый уровень: %d! Очко навыка — в панели «Герой»" % hero.level, 3.0)
 
 # ---------- сохранение ----------
 const SAVE := "user://save3d.json"
@@ -147,6 +150,7 @@ func _load() -> void:
 	clock_t = float(v.get("clock", clock_t))
 	for k in v.get("stats", {}): stats[k] = v.stats[k]
 	for k in v.get("hero", {}): hero[k] = v.hero[k]
+	Gear.migrate(hero)
 	flags = v.get("flags", {})
 	save_mission = v.get("m", {})
 	for k in v.get("settings", {}): settings[k] = v.settings[k]
@@ -156,6 +160,6 @@ func reset_save() -> void:
 	# G живёт между перезагрузками сцены — сбрасываем всё, что пишется в сохранение
 	clock_t = DAY * 8.0 / 24.0
 	stats = {"dummyHits": 0, "shards": 0, "kills": 0, "chests": 0}
-	hero = {"hp_bonus": 0, "rope": 0, "motor": 0, "dmg": 1.0, "xp": 0, "level": 1, "pts": 0, "tanks": 2, "weapons": []}
+	hero = {"hp_bonus": 0, "rope": 0, "motor": 0, "xp": 0, "level": 1, "pts": 0, "weapons": {"blades": 0}, "weapon": "blades", "skills": {}, "upm": {}, "ammo": {}, "v2": true}
 	flags = {}
 	save_mission = {}

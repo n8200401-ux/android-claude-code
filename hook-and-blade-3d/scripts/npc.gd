@@ -22,6 +22,8 @@ var goal = null           # {x, y, speed}
 var yaw := 0.0
 var walking := false
 var body: Node3D
+var pose := ""            # "sit" — сидит на скамье
+var home_yaw = null       # куда смотреть, когда герой отошёл
 
 func setup(d: Dictionary) -> void:
 	npc_name = d.get("name", "")
@@ -85,8 +87,10 @@ func tick(dt: float, hero: Vector2, cam_pos: Vector3) -> void:
 		var pd := Vector2(hero.x - x, hero.y - y).length()
 		if scarecrow:
 			face_to(hero.x - x, hero.y - y)
-		elif pd < 90.0:
+		elif pd < 90.0 and pose == "":
 			face_to(hero.x - x, hero.y - y)
+		elif home_yaw != null:
+			yaw = home_yaw
 		elif patrol != null:
 			if wait > 0.0:
 				wait -= dt
@@ -108,7 +112,7 @@ func tick(dt: float, hero: Vector2, cam_pos: Vector3) -> void:
 	rotation.y = lerp_angle(rotation.y, yaw, minf(1.0, dt * 8.0))
 	position = Vector3(x * S, z * S, y * S)
 	if not scarecrow:
-		body.animate(dt, "walk" if walking else "idle", 2.4 if walking else 0.0)
+		body.animate(dt, "walk" if walking else (pose if pose != "" else "idle"), 2.4 if walking else 0.0)
 
 func next_line() -> String:
 	var l: String = lines[li % lines.size()]

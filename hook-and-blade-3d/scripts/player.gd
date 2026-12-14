@@ -19,6 +19,8 @@ const ACCEL := 15.0      # разгон, м/с²
 const BRAKE := 22.0      # торможение
 const PIVOT := 30.0      # гашение скорости при развороте
 
+const Gear = preload("res://scripts/gear.gd")
+var st: Dictionary = {}      # статы от навыков и улучшений (Gear.stats), пересчёт каждый кадр
 var model: Node3D
 var cam: Node            # camera_rig
 var world: Node3D
@@ -73,10 +75,40 @@ signal died
 signal hurt(dmg: float)
 
 func max_hp() -> float:
-	return 100.0 + float(G.hero.hp_bonus)
+	return float(stats().max_hp)
 
 func max_tanks() -> int:
-	return int(G.hero.tanks)
+	return int(stats().tanks)
+
+func steam_max() -> float:
+	return float(stats().steam_max)
+
+func stats() -> Dictionary:
+	if st.is_empty(): st = Gear.stats(G.hero)
+	return st
+
+# ---------- оружие ----------
+var combo_i := 0
+var combo_t := 9.0       # сколько прошло после конца удара (серия — если меньше 0.38 с)
+var air_hits := 0        # удар в воздухе бьёт дважды
+var atk_a: Dictionary = {}
+var gun_cd := 0.0
+var gun_reload := 0.0
+
+func weapon() -> Dictionary:
+	return Gear.weapon(str(G.hero.weapon))
+
+func ammo() -> int:
+	return int(G.hero.ammo.get(str(G.hero.weapon), 0))
+
+func swap_weapon() -> void:
+	if held or mode == "dead": return
+	var w := Gear.next_weapon(G.hero)
+	model.set_weapon(w.id)
+	combo_i = 0
+	atk_hit_t = -1.0
+	gun_reload = 0.0
+	main.toast(w.name + (" — %d/%d" % [ammo(), int(w.mag)] if w.type == "ranged" else ""), 1.2)
 
 func px() -> Vector2:
 	return Vector2(position.x / S, position.z / S)
@@ -124,8 +156,12 @@ func _ready() -> void:
 	hook_head.top_level = true
 	hook_head.visible = false
 	add_child(hook_head)
+	Gear.migrate(G.hero)
+	st = Gear.stats(G.hero)
+	model.set_weapon(str(G.hero.weapon))
 	hp = max_hp()
 	tanks = max_tanks()
+	gas = steam_max()
 
 func set_px(x: float, y: float, z := 0.0) -> void:
 	position = Vector3(x * S, z * S, y * S)
@@ -153,7 +189,7 @@ func find_target() -> void:
 	var c: Camera3D = cam.camera
 	var from := c.global_position
 	var fwd := -c.global_transform.basis.z
-	var rng := HOOK_RANGE + float(G.hero.rope) * S * 2.0
+	var rng: float = stats().hook_range
 	var chest := global_position + Vector3(0, 1.2, 0)
 	var best := INF
 	var space := get_world_3d().direct_space_state
@@ -187,11 +223,14 @@ func find_target() -> void:
 			aim_node = a[1]
 
 func shoot_hook() -> bool:
+	if main.inside:
+		main.toast("Не в трактире же!", 1.0)
+		return false
 	if mode == "dead" or mode == "climb" or held or not rc.is_empty(): return false
 	if not aim_ok:
 		main.toast("Не за что зацепиться — наведи прицел", 1.2)
 		return false
-	if not use_gas(GAS_HOOK): return false
+	if not use_gas(GAS_HOOK * float(stats().steam_mul)): return false
 	hook_on = true
 	hook_point = aim_point
 	hook_node = aim_node
@@ -216,7 +255,7 @@ func use_gas(n: float) -> bool:
 	if gas < n:
 		if tanks > 0:
 			tanks -= 1
-			gas = 100.0
+			gas = steam_max()
 			reload_t = 0.9
 			main.toast("Баллон сменён (запасных: %d)" % tanks, 1.4)
 			return false
@@ -226,8 +265,9 @@ func use_gas(n: float) -> bool:
 	return true
 
 func steam() -> void:
+	if main.inside: return
 	if mode == "dead" or held or not rc.is_empty(): return
-	if not use_gas(GAS_DASH): return
+	if not use_gas(GAS_DASH * float(stats().steam_mul)): return
 	var d := move_dir()
 	if d == Vector3.ZERO:
 		d = -cam.camera.global_transform.basis.z
@@ -239,7 +279,7 @@ func steam() -> void:
 		velocity = Vector3(0, 9, 0)
 		mode = "air"
 	else:
-		velocity = d * DASH + Vector3(0, 4.0 if not is_on_floor() else 3.0, 0)
+		velocity = d * DASH * float(stats().speed_mul) + Vector3(0, 4.0 if not is_on_floor() else 3.0, 0)
 		if mode == "ground": mode = "air"
 	dash_t = 0.2
 	main.sound("steam")
@@ -253,16 +293,86 @@ func jump_or_climb_pressed() -> void:
 		velocity.y = 4.0
 
 func attack() -> void:
-	if held or mode == "dead" or atk_cd > 0.0 or mode == "climb": return
-	atk_cd = 0.36
-	atk_side = -atk_side
-	model.attack(atk_side)
-	# выпад: шаг вперёд вкладывает вес в удар
-	if is_on_floor() and mode == "ground":
-		var fw := Vector3(-sin(face_yaw), 0, -cos(face_yaw))
-		velocity += fw * 2.6
-	atk_hit_t = 0.12
+	if main.inside:
+		main.toast("Оружие в трактире не обнажают", 1.2)
+		return
+	if held or mode == "dead" or mode == "climb" or not rc.is_empty(): return
+	var w := weapon()
+	if w.type == "ranged":
+		_fire(w)
+		return
+	if atk_cd > 0.0: return
+	var fw := Vector3(-sin(face_yaw), 0, -cos(face_yaw))
+	if not is_on_floor() and mode in ["air", "hook"]:
+		# в полёте — круговой удар, бьёт дважды
+		var a: Dictionary = w.air
+		atk_a = {"r": float(a.r), "arc": 6.6, "dmg": float(a.dmg), "w": w}
+		atk_cd = float(a.dur)
+		air_hits = 2
+		atk_hit_t = float(a.dur) * 0.3
+		model.attack(atk_side, "spin", float(a.dur) * 1.15)
+		combo_i = 0
+	else:
+		if combo_t > 0.38: combo_i = 0
+		var a: Dictionary = w.combo[combo_i]
+		atk_a = {"r": float(a.r), "arc": float(a.arc), "dmg": float(a.dmg), "w": w}
+		atk_cd = float(a.dur)
+		air_hits = 1
+		atk_side = -atk_side
+		var kind := "slash"
+		if w.get("thrust", false): kind = "thrust"
+		elif float(a.arc) >= 6.0: kind = "spin"
+		elif w.id in ["great", "hammer", "scythe"]: kind = "heavy"
+		# удар приходится на середину движения: у тяжёлого — позже
+		atk_hit_t = float(a.dur) * (0.55 if kind == "heavy" else (0.42 if kind == "thrust" else 0.4))
+		model.attack(atk_side, kind, float(a.dur) * 1.25)
+		combo_i = (combo_i + 1) % 3
+		# выпад: шаг вперёд вкладывает вес в удар (копьё — дальше, молот — короче)
+		if is_on_floor() and mode == "ground":
+			var near: float = main.target_ahead(px(), face_yaw)
+			var lunge := clampf((near - 22.0) / 30.0, 0.0, 1.0)
+			velocity += fw * (4.0 if kind == "thrust" else (2.0 if kind == "heavy" else 2.6)) * lunge
+	combo_t = 0.0
 	main.sound("slash")
+
+## дальнобойное: заряд, пауза между выстрелами, перезарядка (быстрее с «Меткостью»)
+func _fire(w: Dictionary) -> void:
+	if gun_cd > 0.0 or gun_reload > 0.0: return
+	if ammo() <= 0:
+		gun_reload = float(w.reload) * float(stats().reload_mul)
+		return
+	G.hero.ammo[w.id] = ammo() - 1
+	gun_cd = float(w.cd)
+	var dir := _aim_dir()
+	face_yaw = atan2(-dir.x, -dir.z)
+	model.rotation.y = face_yaw
+	model.attack(1.0, "throw" if w.id in ["knives", "bombs"] else "shoot", 0.42 if w.id in ["knives", "bombs"] else 0.5)
+	# снаряд вылетает чуть позже — когда рука дошла (бросок) или сразу (выстрел)
+	var delay := 0.14 if w.id in ["knives", "bombs"] else 0.0
+	if delay > 0.0:
+		get_tree().create_timer(delay).timeout.connect(func():
+			if mode != "dead": main.shoot(self, w, _aim_dir()))
+	else: main.shoot(self, w, dir)
+	if w.has("recoil"):
+		velocity -= Vector3(dir.x, 0, dir.z).normalized() * float(w.recoil) * S * 0.5 * (0.6 if not is_on_floor() else 1.0)
+	if ammo() <= 0: gun_reload = float(w.reload) * float(stats().reload_mul)
+
+## куда стрелять: по прицелу камеры; рядом с прицелом ядро Колосса — мягко доводим на него
+func _aim_dir() -> Vector3:
+	var cf: Vector3 = -cam.camera.global_transform.basis.z
+	var from := global_position + Vector3(0, 1.3, 0)
+	var best := cf
+	var bs := 0.0
+	for c in main.colossi:
+		if not c.alive or c.state == "dying": continue
+		var to: Vector3 = c.core_pos() - from
+		var d := to.length()
+		if d > 70.0 or d < 1.0: continue
+		var dot := cf.dot(to / d)
+		if dot > 0.93 and dot > bs:
+			bs = dot
+			best = to / d
+	return best
 
 func hurt_by(dmg: float, from: Vector3) -> void:
 	if inv_t > 0.0 or mode == "dead" or held: return
@@ -367,7 +477,7 @@ func _rope_climb(dt: float) -> String:
 			return "hook"
 		1:
 			# подъём по тросу вдоль стены; к стене прижимаемся в начале
-			var sp := (CLIMB + 2.5) * (1.0 + 0.2 * float(G.hero.motor))
+			var sp := (CLIMB + 2.5) * float(st.climb_mul) * float(st.hook_mul)
 			var p0: Vector3 = rc.p0
 			var p1: Vector3 = rc.p1
 			var len := maxf(0.05, p0.distance_to(p1))
@@ -421,15 +531,26 @@ func can_climb() -> bool:
 func tick(dt: float) -> void:
 	inv_t = maxf(0.0, inv_t - dt)
 	atk_cd = maxf(0.0, atk_cd - dt)
+	if atk_cd <= 0.0: combo_t += dt
+	gun_cd = maxf(0.0, gun_cd - dt)
+	st = Gear.stats(G.hero)
+	if gun_reload > 0.0:
+		gun_reload -= dt
+		if gun_reload <= 0.0:
+			gun_reload = 0.0
+			var w := weapon()
+			if w.type == "ranged": G.hero.ammo[w.id] = int(w.mag)
 	reload_t = maxf(0.0, reload_t - dt)
 	dash_t = maxf(0.0, dash_t - dt)
 	var p := px()
 	# здоровье и пар понемногу восстанавливаются
 	if mode != "dead":
 		regen_t -= dt
-		if regen_t <= 0.0 and hp < max_hp(): hp = minf(max_hp(), hp + 2.5 * dt)
+		# сам лечишься только до небольшого запаса (+ «Закалка»), дальше — еда, травы, часовня
+		var cap: float = max_hp() * float(st.regen_cap)
+		if regen_t <= 0.0 and hp < cap: hp = minf(cap, hp + 2.5 * dt)
 		if G.in_safe(p.x, p.y) or G.in_ring(p.x, p.y):
-			if gas < 100.0 and mode == "ground": gas = minf(100.0, gas + 12.0 * dt)
+			if gas < steam_max() and mode == "ground": gas = minf(steam_max(), gas + 12.0 * dt)
 		elif mode == "ground" and gas < 30.0:
 			gas = minf(30.0, gas + 1.5 * dt)
 	if mode == "dead":
@@ -444,7 +565,10 @@ func tick(dt: float) -> void:
 		return
 	if atk_hit_t >= 0.0:
 		atk_hit_t -= dt
-		if atk_hit_t < 0.0: main.blade_hit(self)
+		if atk_hit_t < 0.0:
+			main.melee_hit(self, atk_a)
+			air_hits -= 1
+			if air_hits > 0: atk_hit_t = atk_cd * 0.6
 	var md := move_dir()
 	var running := in_move.length() > 0.85
 	var swim := G.water_at(p.x, p.y) and position.y < 0.6 and mode != "hook" and not (is_on_floor() and position.y > 0.1)
@@ -454,7 +578,7 @@ func tick(dt: float) -> void:
 	match mode:
 		"ground", "air":
 			if not swim and mode == "swim": mode = "ground"
-			var target := md * (RUN if running else WALK) * speed_mul
+			var target := md * (RUN if running else WALK) * speed_mul * float(st.speed_mul)
 			# удар «держит» ноги: во время замаха и реза почти не бежим
 			if atk_cd > 0.12: target *= 0.45
 			if land_t > 0.0: target *= 0.35
@@ -513,7 +637,7 @@ func tick(dt: float) -> void:
 				var n: Vector3 = w.normal
 				face_yaw = atan2(n.x, n.z)
 				model.rotation.y = face_yaw
-				velocity = -n * 1.0 + Vector3(0, CLIMB, 0)
+				velocity = -n * 1.0 + Vector3(0, CLIMB * float(st.climb_mul), 0)
 				# сбоку тоже можно смещаться
 				var side := Vector3(n.z, 0, -n.x)
 				velocity += side * in_move.x * 2.5
@@ -601,13 +725,13 @@ func _reel(dt: float, md: Vector3) -> void:
 	var to := hook_point - chest
 	var d := to.length()
 	var dir := to / maxf(d, 0.001)
-	var vmax := REEL_MAX * (1.0 + 0.2 * float(G.hero.motor))
+	var vmax := REEL_MAX * float(st.hook_mul)
 	if d < 1.6:
 		# долетел: висим на точке (или встаём, если сверху ровно)
 		velocity = velocity.lerp(Vector3.ZERO, minf(1.0, dt * 10.0))
 		if hook_node: velocity = (hook_point - chest) * 8.0
 		return
-	velocity += dir * REEL_ACC * dt
+	velocity += dir * REEL_ACC * float(st.hook_mul) * dt
 	velocity += md * 14.0 * dt
 	velocity.y -= GRAV * 0.25 * dt
 	# трос не растягивается: убираем скорость «от точки»
