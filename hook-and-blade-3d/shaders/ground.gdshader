@@ -39,7 +39,7 @@ void fragment() {
 		if (kind > 240.0) layer = 11;
 		vec3 t = tex(layer, wp.xz);
 		if (layer == 11 || layer == 13) t = mix(t, tex(layer, wp.xz * 0.31 + 0.37), 0.4);
-		vec3 rec = t * (c / max(SURF_REF[layer], vec3(0.04)));
+		vec3 rec = c * clamp(dot(t, vec3(0.3, 0.59, 0.11)) / max(dot(SURF_REF[layer], vec3(0.3, 0.59, 0.11)), 0.04), 0.0, 2.5);
 		d = mix(c, mix(t, rec, SURF_TINT[layer]), detail);
 	}
 	ALBEDO = d;

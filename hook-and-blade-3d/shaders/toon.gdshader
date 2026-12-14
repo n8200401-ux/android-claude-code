@@ -34,7 +34,7 @@ vec3 surface(vec3 c, float id, vec3 p, vec3 n) {
 	else if (abs(n.x) > abs(n.z)) uv = vec2(p.z * sign(n.x), -p.y);
 	else uv = vec2(-p.x * sign(n.z), -p.y);
 	vec3 t = texture(surf, vec3(uv * SURF_SCALE[layer], float(layer))).rgb;
-	vec3 rec = t * (c / max(SURF_REF[layer], vec3(0.04)));
+	vec3 rec = c * clamp(dot(t, vec3(0.3, 0.59, 0.11)) / max(dot(SURF_REF[layer], vec3(0.3, 0.59, 0.11)), 0.04), 0.0, 2.5);
 	return mix(t, rec, SURF_TINT[layer]);
 }
 

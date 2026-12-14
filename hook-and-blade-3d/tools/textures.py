@@ -389,25 +389,45 @@ def mortar_rows(a):
     l = a.mean(2).mean(1)
     return [i for i in range(2, len(l) - 2) if l[i] == l[i - 2:i + 3].min() and l[i] < l.mean() - 12]
 
+ROWED = ('stone_wall', 'thatch', 'roof_tiles')
+
+def seam(a, axis):
+    """Насколько стык краёв заметнее обычной разницы соседних пикселей."""
+    inner = np.abs(np.diff(a, axis=axis)).mean()
+    edge = np.abs(a.take(0, axis=axis) - a.take(-1, axis=axis)).mean()
+    return edge / max(inner, 0.5)
+
+def soft_seams(a):
+    """Почти бесшовную картинку сглаживает узкой полосой, явный шов — широкой."""
+    h, w, _ = a.shape
+    for axis in (1, 0):
+        r = seam(a, axis)
+        if r < 1.3: continue
+        n = a.shape[axis]
+        band = 24 if r < 3.0 else max(16, n // 14)
+        t = np.linspace(0, 1, band)
+        t = t[None, :, None] if axis == 1 else t[:, None, None]
+        if axis == 1:
+            a = np.concatenate([a[:, :band] * t + a[:, n - band:] * (1 - t), a[:, band:n - band]], axis=1)
+        else:
+            a = np.concatenate([a[:band] * t + a[n - band:] * (1 - t), a[band:n - band]], axis=0)
+    return a
+
 def load_painted(name):
     p = os.path.join(SRC, name + '.png')
     if not os.path.exists(p):
         p = os.path.join(SRC, name + '.jpg')
         if not os.path.exists(p): return None
     a = np.asarray(Image.open(p).convert('RGB')).astype(float)
-    if name == 'stone_wall':
+    if name in ROWED:
         rows = mortar_rows(a)
         if len(rows) >= 5:
-            # чётное число рядов кладки, чтобы перевязка швов совпала сверху и снизу
-            k = (len(rows) - 1) // 2 * 2
+            # целое число рядов (у кладки — чётное, чтобы перевязка швов совпала сверху и снизу)
+            k = len(rows) - 1
+            if name == 'stone_wall': k = k // 2 * 2
             a = a[rows[0]:rows[k]]
-            a = np.concatenate([a, a], axis=0) if a.shape[0] < a.shape[1] * 0.75 else a
-            band = max(8, a.shape[1] // 24)
-            t = np.linspace(0, 1, band)[None, :, None]
-            w = a.shape[1]
-            a = np.concatenate([a[:, :band] * t + a[:, w - band:] * (1 - t), a[:, band:w - band]], axis=1)
-    else:
-        a = crossfade(a, max(16, a.shape[0] // 14))
+            a = np.concatenate([a, a], axis=0) if a.shape[0] < a.shape[1] * 0.5 else a
+    a = soft_seams(a)
     return np.asarray(Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).resize((N, N), Image.LANCZOS)).astype(float)
 
 def main():
