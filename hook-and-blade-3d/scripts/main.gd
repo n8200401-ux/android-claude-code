@@ -1104,6 +1104,7 @@ var ct_t := 0.0
 var ct_y0 := 0.0
 var ct_ok := 0
 var ct_fail: Array = []
+var ct_nowall := 0
 func _climbtest(dt: float) -> void:
 	if ct_i < 0:
 		var per := {}
@@ -1125,7 +1126,7 @@ func _climbtest(dt: float) -> void:
 		ct_i = 0
 		ct_t = -1.0
 	if ct_i >= ct_list.size():
-		print("CLIMB ok=%d of %d" % [ct_ok, ct_list.size()])
+		print("CLIMB ok=%d of %d (стены не нашлось у %d)" % [ct_ok, ct_list.size() - ct_nowall, ct_nowall])
 		for f in ct_fail: print("CLIMB_FAIL ", f)
 		get_tree().quit()
 		return
@@ -1151,16 +1152,25 @@ func _climbtest(dt: float) -> void:
 				set_meta("ct%d" % int(tt * 10), true)
 				_shot("ct_%02d" % int(tt * 10))
 		if ct_t > 3.5: set_meta("ctshot", true)
-	if ct_t > 0.5 and ct_y0 < -900.0:
-		ct_y0 = player.global_position.y
+	if ct_t > 0.3 and ct_y0 < -900.0:
+		# подходим вплотную, пока впереди не окажется стена (до 4 м)
 		player.face_dir2(c[3], c[4])
+		if player.wall_ahead().is_empty() and ct_t < 1.6:
+			player.global_position += Vector3(c[3], 0, c[4]) * 0.05
+			return
+		if player.wall_ahead().is_empty():
+			ct_nowall += 1
+			ct_i += 1
+			ct_t = -1.0
+			return
+		ct_y0 = player.global_position.y
+		ct_t = 0.5
 		player.in_climb = true
-	if ct_t > 0.5 and ct_t < 0.6: player.face_dir2(c[3], c[4])
 	var done: bool = ct_t > 1.2 and player.mode == "ground" and player.rc.is_empty() and player.global_position.y > ct_y0 + 1.0
 	if done:
 		ct_ok += 1
 	elif ct_t > 14.0 or (ct_t > 1.5 and player.mode == "ground" and player.rc.is_empty() and player.global_position.y < ct_y0 + 0.3):
-		ct_fail.append([c[0], int(c[1]), int(c[2]), player.mode, snappedf(player.global_position.y - ct_y0, 0.1), player.wall_ahead().is_empty()])
+		ct_fail.append([c[0], int(c[1]), int(c[2]), player.mode, snappedf(player.global_position.y - ct_y0, 0.1), player.wall_ahead().is_empty(), player.last_wall.get("position", Vector3.ZERO), player.last_wall.get("normal", Vector3.ZERO), player.global_position, player.find_top(player.last_wall) if not player.last_wall.is_empty() else {}])
 		done = true
 	if done:
 		player.in_climb = false

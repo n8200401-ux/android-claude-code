@@ -297,7 +297,6 @@ func _solid(s: Dictionary) -> void:
 			"house", "cottage", "barracks", "church", "crypt":
 				_house(k, s, kind)
 			"ruin":
-				_box_shape(base + Vector3(0, size.y * 0.5, 0), size)
 				var n: int = maxi(2, int(s.w / 25))
 				for i in n:
 					var fx := (float(i) + 0.5) / n - 0.5
@@ -306,6 +305,7 @@ func _solid(s: Dictionary) -> void:
 					var off := Vector3(fx * size.x, 0, 0) if horiz2 else Vector3(0, 0, fx * size.z)
 					var piece := Vector3(size.x / n, hh, size.z) if horiz2 else Vector3(size.x, hh, size.z / n)
 					k.box(base + off, piece, c("stone"), 0.0, false, c("moss"))
+					_box_shape(base + off + Vector3(0, hh * 0.5, 0), piece)
 			"tent":
 				_tent(k, base, size, s)
 			"stall":
