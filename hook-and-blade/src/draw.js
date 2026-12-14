@@ -10,6 +10,7 @@ const WT = RING.t, WH = RING.h;
 // ---------- Кэш спрайтов: деревья и камни рисуются один раз в картинку ----------
 const cache = new Map();
 let cacheScale = 1, cacheLw = 1.5;
+export function dropCache() { cache.clear(); }
 export function setCacheScale(s, lw) { if (Math.abs(s - cacheScale) > 1e-3 || lw !== cacheLw) { cache.clear(); cacheScale = s; cacheLw = lw; } }
 function cached(P, key, x0, y0, x1, y1, fn, wx, wy) {
   let c = cache.get(key);

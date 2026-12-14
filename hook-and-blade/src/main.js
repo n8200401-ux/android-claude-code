@@ -63,6 +63,15 @@ const input = createInput({
 });
 if (seen('hint3')) hint.classList.add('hide');
 D.makePatterns(ctx, world);
+// Телефон может стереть холсты, пока игра в фоне (звонок, шторка, свернули).
+// Тогда спрайты домов и деревьев становятся пустыми или чёрными — рисуем их заново.
+function rebuildGfx(full) {
+  D.dropCache(); R25.dropSprites();
+  if (full) D.makePatterns(ctx, world);
+  if (ready) safeRender();
+}
+canvas.addEventListener('contextrestored', () => rebuildGfx(true));
+let hiddenAt = 0;
 
 // ---------- размер холста и камера ----------
 let cw = 0, ch = 0, baseZoom = 1, zoom = 1, zoomMul = 1;
@@ -78,6 +87,8 @@ function resize() {
   if (Math.max(cw, ch) / baseZoom > 900) baseZoom = Math.max(cw, ch) / 900;
   D.setCacheScale(qs * baseZoom, 1.7 / baseZoom);
   R25.setSpriteScale(qs * baseZoom, 1.7 / baseZoom);
+  // смена размера стирает холст: рисуем кадр сразу, иначе на паузе (меню открыто) остаётся чёрный экран
+  if (ready) safeRender();
 }
 addEventListener('resize', resize);
 resize();
@@ -1044,6 +1055,16 @@ function doSave() {
 }
 
 // ---------- цикл ----------
+// Ошибка в одном кадре не должна оставлять экран чёрным или полурисованным:
+// сбрасываем состояние холста и рисуем дальше, ошибку пишем в консоль (не чаще раза в 2 с).
+let errT = 0;
+function reportErr(e) { const t = performance.now(); if (t - errT > 2000) { errT = t; console.error(e); } (window.__hbErrs = window.__hbErrs || []).push(String(e && e.stack || e).slice(0, 300)); }
+function safeRender() {
+  try { render(); } catch (e) {
+    reportErr(e);
+    if (ctx.reset) ctx.reset(); else { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
+  }
+}
 let last = performance.now(), frames = 0, fpsT = 0;
 function loop(now) {
   requestAnimationFrame(loop);
@@ -1055,8 +1076,8 @@ function loop(now) {
   if (paused) { if (net.connected) sendNet(Math.min(0.05, raw)); return; }
   let dt = Math.min(0.05, raw);
   if (hitStop > 0) { hitStop -= dt; dt *= 0.1; }
-  update(dt);
-  render();
+  try { update(dt); } catch (e) { reportErr(e); }
+  safeRender();
   frames++; fpsT += raw;
   if (fpsT > 0.5) {
     const f = frames / fpsT, low = settings.fps === 30 ? 25 : 42;
@@ -1069,7 +1090,10 @@ function loop(now) {
 }
 ready = true;
 requestAnimationFrame(loop);
-document.addEventListener('visibilitychange', () => { if (document.hidden) { audio.suspend(); doSave(); } else { audio.unlock(); last = performance.now(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { audio.suspend(); doSave(); hiddenAt = performance.now(); }
+  else { audio.unlock(); last = performance.now(); if (hiddenAt && last - hiddenAt > 8000) rebuildGfx(false); }
+});
 addEventListener('pagehide', doSave);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

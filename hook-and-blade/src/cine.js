@@ -202,6 +202,8 @@ export function createCine(env) {
   function play(src, onEnd) {
     const cmds = parseScript(src);
     if (!S.hold) { S.cols.length = 0; S.fires.length = 0; S.lights.length = 0; }
+    // затемнение от прошлой сцены (например, пропущенной посреди «@fade out») не должно перейти в новую
+    if (!S.hold) { S.fade = 0; S.fadeTo = 0; }
     Object.assign(S, { active: true, cmds, i: 0, wait: 0, block: null, onEnd, follow: null, to: null, hold: false });
     if (log.length && !log[log.length - 1].sep && cmds.some((c) => c.text)) log.push({ sep: '· · ·' });
     if (!S.cmds.some((c) => c.op === 'cam') || !S.kept) { S.view.x = player.x; S.view.y = player.y - player.z * 0.75 - 20; S.view.z = 1; }

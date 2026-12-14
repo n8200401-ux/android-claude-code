@@ -47,6 +47,7 @@ const LIT = 1.07, DARK = 0.78; // запад освещён солнцем, во
 // ---------- кэш спрайтов ----------
 const cache = new Map();
 let cScale = 1, cLw = 1.5;
+export function dropSprites() { cache.clear(); }
 export function setSpriteScale(s, lw) { if (Math.abs(s - cScale) > 1e-3 || lw !== cLw) { cache.clear(); cScale = s; cLw = lw; } }
 // Спрайт рисуется один раз в своих координатах (x0..x1, y0..y1), потом ставится в (X, Y) с масштабом s
 function sprite(P, key, x0, y0, x1, y1, fn, X, Y, s = 1) {
