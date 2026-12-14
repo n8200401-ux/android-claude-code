@@ -398,75 +398,197 @@ func _add(parent: Node3D, k: MeshKit) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 
+const ATK := 0.42
 func attack(side: float) -> void:
-	atk_t = 0.32
+	atk_t = ATK
 	atk_side = side
+
+# ---------- живое движение ----------
+# Всё, что «весит», идёт через пружины с лёгким перехлёстом: наклон, крен, высота таза,
+# поворот плеч, голова. Шаг привязан к пройденному пути — ступни не скользят.
+var motion := {"acc": Vector2.ZERO, "yaw_rate": 0.0, "vy": 0.0}   # пишет player.gd: ускорение (вперёд, вбок), м/с²
+var _sp := {}
+var _t := 0.0
+var _look_t := 0.0
+var _look := 0.0
+var _land := 0.0        # сжатие после приземления (м)
+var _land_v := 0.0
+var _gait := 0.0        # 0 — стоит, 1 — идёт/бежит (плавно)
+
+## пружина: значение догоняет цель с инерцией (k — жёсткость, z — демпфирование; z < 1 — перехлёст)
+func _spr(key: String, target: float, k: float, z: float, dt: float) -> float:
+	var e: Array = _sp.get(key, [target, 0.0])
+	var c := 2.0 * sqrt(k) * z
+	var steps := maxi(1, int(ceil(dt / 0.008)))
+	var h := dt / steps
+	for i in steps:
+		e[1] += (k * (target - e[0]) - c * e[1]) * h
+		e[0] += e[1] * h
+	_sp[key] = e
+	return e[0]
+
+## удар о землю: скорость падения, м/с
+func land(impact: float) -> void:
+	_land_v += clampf(impact, 0.0, 30.0) * 0.26
 
 ## state: idle walk run air hook climb swim dead sit; speed — м/с
 func animate(dt: float, state: String, speed: float) -> void:
-	var tgt := {}
-	var swing := 0.0
-	match state:
-		"walk", "run":
-			phase += dt * (6.0 + speed * 1.1)
-			swing = clampf(speed / 8.0, 0.3, 1.0) * (0.9 if state == "run" else 0.6)
+	_t += dt
+	var acc: Vector2 = motion.acc
+	var yr: float = motion.yaw_rate
+	var vy: float = motion.vy
+	var ground := state in ["idle", "walk", "run"]
+	var moving := state in ["walk", "run"] and speed > 0.3
+	_gait = move_toward(_gait, 1.0 if moving else 0.0, dt * (4.0 if moving else 2.5))
+	var r := smoothstep(4.2, 7.6, speed)               # 0 — шаг, 1 — бег
+	# фаза шага по пройденному пути: длина шага растёт со скоростью
+	var stride := lerpf(0.75, 1.55, clampf(speed / 8.6, 0.0, 1.0)) * (0.8 if kid else 1.0)
+	if moving: phase += speed / (2.0 * stride) * TAU * dt
+	elif _gait > 0.01: phase += dt * 4.0 * _gait
 	var s := sin(phase)
-	var la := s * swing
-	var ra := -s * swing
-	var lleg := -s * swing
-	var rleg := s * swing
-	var lean := 0.0
-	var arm_side := 0.07
+	var c := cos(phase)
+	var g := _gait
+	# --- ноги и руки в цикле шага ---
+	var amp_leg := lerpf(0.42, 0.78, r) * g
+	var lleg := s * amp_leg + 0.06 * g * r
+	var rleg := -s * amp_leg + 0.06 * g * r
+	# колено: на выносе ноги вперёд сгибается сильно (на бегу — пятка к ягодице), в опоре — чуть-чуть
+	var swing_l := maxf(0.0, sin(phase + 1.3))
+	var swing_r := maxf(0.0, sin(phase + 1.3 + PI))
+	var kl := (0.12 + r * 0.25 + swing_l * lerpf(0.75, 1.75, r)) * g
+	var kr := (0.12 + r * 0.25 + swing_r * lerpf(0.75, 1.75, r)) * g
+	var amp_arm := lerpf(0.32, 0.85, r) * g
+	var la := -s * amp_arm + 0.08 * r * g
+	var ra := s * amp_arm + 0.08 * r * g
+	var el := -(0.25 + r * 1.05 + maxf(0.0, -s) * 0.25 * (1.0 - r)) * g - 0.18 * (1.0 - g)
+	var er := -(0.25 + r * 1.05 + maxf(0.0, s) * 0.25 * (1.0 - r)) * g - 0.18 * (1.0 - g)
+	var arm_side := 0.07 + 0.16 * r * g
+	# --- таз: качание вверх-вниз, поворот, перенос веса ---
 	var hip_y := 0.95
+	var bob := 0.0
+	if moving:
+		# шаг: ниже всего, когда ноги расставлены; бег: проседание в опоре, взлёт в полёте
+		bob = lerpf(-0.035 * absf(s), 0.06 * (absf(s) - 0.55), r) - 0.05 * r
+	var pel_yaw := s * lerpf(0.13, 0.2, r) * g
+	var pel_roll := c * 0.045 * g * (1.0 - r * 0.5)
+	var sway := c * 0.025 * g * (1.0 - r * 0.6)
+	# --- покой: дыхание, перенос веса с ноги на ногу, взгляд по сторонам ---
+	var idle := (1.0 - g) * (1.0 if ground else 0.0)
+	var breath := sin(_t * 1.7) * 0.5 + 0.5
+	sway += idle * sin(_t * 0.37) * 0.022
+	pel_roll += idle * sin(_t * 0.37) * 0.03
+	lleg += idle * (0.03 + sin(_t * 0.37) * 0.025)
+	rleg += idle * (-0.02 - sin(_t * 0.37) * 0.025)
+	kl += idle * (0.1 + maxf(0.0, -sin(_t * 0.37)) * 0.12)
+	kr += idle * (0.1 + maxf(0.0, sin(_t * 0.37)) * 0.12)
+	la += idle * (sin(_t * 1.7 + 0.5) * 0.025)
+	ra += idle * (sin(_t * 1.7 + 0.9) * 0.025)
+	_look_t -= dt
+	if _look_t <= 0.0:
+		_look_t = randf_range(2.5, 6.0)
+		_look = randf_range(-0.6, 0.6) if randf() < 0.6 else 0.0
+	# --- наклон корпуса от ускорения, крен в повороте ---
+	var lean_t := 0.05 + r * 0.14 * g + clampf(acc.x * 0.022, -0.3, 0.32)
+	var bank_t := clampf(-yr * speed * 0.03, -0.38, 0.38)
+	var hip_lean := 0.0
+	var torso_x := 0.0
+	var head_x := 0.0
+	var tw := 0.0
+	var ya_l := 0.0
+	var ya_r := 0.0
+	var spread := 0.05 * idle + 0.015 * g
+	# клинки: угол к горизонту «вперёд» (0 — вперёд, -PI/2 — вниз, ниже — назад к земле)
+	var bw := lerpf(-0.42, -2.75, r * g)
 	match state:
-		"run": lean = 0.25
 		"air":
-			lleg = 0.5
-			rleg = -0.2
-			la = 0.4
-			ra = 0.4
-			arm_side = 0.7
+			# вверх — подбирает ноги, вниз — тянется к земле и раскидывает руки для баланса
+			var up := clampf(vy / 7.0, -1.0, 1.0)
+			var fall := clampf(-vy / 14.0, 0.0, 1.0)
+			lleg = lerpf(0.35, 0.75, maxf(up, 0.0)) - fall * 0.2
+			rleg = lerpf(-0.1, 0.25, maxf(up, 0.0)) + fall * 0.15
+			kl = lerpf(0.6, 1.3, maxf(up, 0.0)) - fall * 0.3
+			kr = lerpf(0.35, 0.9, maxf(up, 0.0)) - fall * 0.15
+			la = 0.5 + fall * 0.6 + sin(_t * 9.0) * 0.12 * fall
+			ra = 0.3 + fall * 0.8 - sin(_t * 8.0) * 0.12 * fall
+			arm_side = 0.45 + fall * 0.55
+			bw = -0.5 - fall * 0.6
+			spread = 0.08 + fall * 0.06
+			el = -0.5
+			er = -0.4
+			lean_t = 0.12 - up * 0.08 + clampf(acc.x * 0.015, -0.2, 0.2)
+			hip_y = 0.95
 		"hook":
-			lleg = 0.35
-			rleg = 0.15
-			la = 2.6
-			ra = 0.5
+			# висит на тросе: тело маятником отстаёт от рывков, ноги волочатся
+			lleg = 0.45 + clampf(-acc.x * 0.012, -0.3, 0.3)
+			rleg = 0.2 + clampf(-acc.x * 0.012, -0.3, 0.3)
+			kl = 0.8
+			kr = 1.1
+			la = 2.7
+			ra = 0.6
 			arm_side = 0.4
-			lean = 0.3
+			bw = -1.6
+			el = -0.15
+			er = -0.8
+			lean_t = 0.25 + clampf(acc.x * 0.02, -0.4, 0.4)
+			bank_t = clampf(-acc.y * 0.02, -0.4, 0.4)
 		"climb":
-			phase += dt * 8.0
-			la = 2.6 + sin(phase) * 0.5
-			ra = 2.6 - sin(phase) * 0.5
-			lleg = 0.6 + sin(phase) * 0.4
-			rleg = 0.6 - sin(phase) * 0.4
+			phase += dt * 7.0
+			var cs := sin(phase)
+			la = 2.55 + cs * 0.45
+			ra = 2.55 - cs * 0.45
+			el = -0.5 - maxf(0.0, cs) * 0.6
+			er = -0.5 - maxf(0.0, -cs) * 0.6
+			lleg = 0.55 + cs * 0.4
+			rleg = 0.55 - cs * 0.4
+			kl = 1.1 + maxf(0.0, cs) * 0.6
+			kr = 1.1 + maxf(0.0, -cs) * 0.6
+			lean_t = -0.08
+			bank_t = cs * 0.05
+			arm_side = 0.2
+			bw = -99.0
 		"swim":
-			phase += dt * 5.0
-			la = 2.0 + sin(phase) * 1.2
-			ra = 2.0 - sin(phase) * 1.2
-			lean = 1.2
+			phase += dt * 4.2
+			la = 2.0 + sin(phase) * 1.1
+			ra = 2.0 - sin(phase) * 1.1
+			lleg = sin(phase * 2.0) * 0.25
+			rleg = -sin(phase * 2.0) * 0.25
+			kl = 0.35 + sin(phase * 2.0) * 0.25
+			kr = 0.35 - sin(phase * 2.0) * 0.25
+			hip_lean = 1.15
+			bw = -99.0
+			lean_t = 0.0
 			hip_y = 0.5
 		"sit":
 			lleg = 1.5
 			rleg = 1.5
+			kl = 1.5
+			kr = 1.5
 			hip_y = 0.45
+			bw = -99.0
+			lean_t = 0.05
 		"dead":
-			lean = -1.5
+			hip_lean = -1.5
 			hip_y = 0.2
-	# удар: рабочая рука замахивается поперёк груди и режет наружу по горизонтали,
-	# вторая держит клинок в защите; корпус лишь немного доворачивает
-	var ya_l := 0.0
-	var ya_r := 0.0
-	var tw := 0.0
+			lean_t = 0.0
+			kl = 0.3
+			kr = 0.0
+			bw = -99.0
+	# --- удар: замах с переносом веса, рез с доворотом корпуса, возврат ---
 	var fa := minf(1.0, dt * 14.0)
+	var atk_dip := 0.0
 	if atk_t > 0.0:
 		atk_t = maxf(0.0, atk_t - dt)
-		var k := 1.0 - atk_t / 0.32
-		# 0..0.22 замах, 0.22..0.55 рез, дальше возврат
-		var sweep := smoothstep(0.22, 0.55, k)
-		var back := smoothstep(0.7, 1.0, k)
-		var y := lerpf(0.85, -1.05, sweep) * (1.0 - back)
-		var lift := lerpf(1.25, 1.45, sweep) * (1.0 - back * 0.6)
-		tw = lerpf(0.3, -0.35, sweep) * (1.0 - back) * atk_side
+		var k := 1.0 - atk_t / ATK
+		# замах (0–.3): корпус уводит назад, таз садится; рез (.3–.5) — резко; дальше — проводка и возврат
+		var wind := smoothstep(0.0, 0.3, k)
+		var sweep := smoothstep(0.28, 0.5, k)
+		var back := smoothstep(0.72, 1.0, k)
+		var y := lerpf(lerpf(0.0, 1.1, wind), -1.15, sweep) * (1.0 - back)
+		var lift := lerpf(lerpf(0.9, 1.5, wind), 1.3, sweep) * (1.0 - back * 0.6)
+		tw = lerpf(lerpf(0.0, 0.7, wind), -0.65, sweep) * (1.0 - back) * atk_side
+		lean_t += lerpf(-0.06 * wind, 0.26, sweep) * (1.0 - back)
+		atk_dip = (0.05 * wind + 0.05 * sweep) * (1.0 - back)
+		spread = 0.09
 		if atk_side > 0:
 			ra = lift
 			ya_r = y
@@ -478,64 +600,75 @@ func animate(dt: float, state: String, speed: float) -> void:
 			ra = 0.9
 			ya_r = 0.25
 		arm_side = 0.08
+		el = -0.25
+		er = -0.25
 		fa = minf(1.0, dt * 30.0)
-	torso.rotation.y = lerp_angle(torso.rotation.y, tw, minf(1.0, dt * 16.0))
-	# при ударе рабочий клинок разворачивается вдоль руки и режет горизонтально
-	if blade_r:
-		var br := -1.25 if atk_t > 0.0 and atk_side > 0 else 0.0
-		var bll := -1.25 if atk_t > 0.0 and atk_side < 0 else 0.0
-		blade_r.rotation.x = lerpf(blade_r.rotation.x, br, fa)
-		blade_l.rotation.x = lerpf(blade_l.rotation.x, bll, fa)
-	var f := minf(1.0, dt * 14.0)
+	# --- пружины веса ---
+	var lean := _spr("lean", lean_t, 70.0, 0.55, dt)
+	var bank := _spr("bank", bank_t, 60.0, 0.6, dt)
+	var twist := _spr("tw", tw - pel_yaw * 1.6, 260.0, 0.7, dt)
+	# приземление: таз проседает и пружинит обратно
+	_land_v += (-90.0 * _land - 2.0 * sqrt(90.0) * 0.75 * _land_v) * dt
+	_land = clampf(_land + _land_v * dt, -0.05, 0.42)
+	var drop := maxf(0.0, _land) + atk_dip + (0.03 * breath * idle)
+	var hy := _spr("hy", hip_y + bob - drop, 400.0, 0.65, dt) if state != "dead" else lerpf(hips.position.y, hip_y, minf(1.0, dt * 6.0))
+	# ноги подгибаются под просевший таз, чтобы ступни остались на земле
+	if ground or state == "air":
+		var dd := clampf(0.95 - hy, 0.0, 0.5) if ground else 0.0
+		var a := acos(clampf(1.0 - dd / 0.95, -1.0, 1.0))
+		lleg += a
+		rleg += a
+		kl += a * 2.0
+		kr += a * 2.0
+		lean += a * 0.35
+		# удар о землю: руки вперёд и в стороны для равновесия, корпус клюёт вперёд
+		var ld := clampf(_land, 0.0, 0.42)
+		la += ld * 2.2
+		ra += ld * 2.0
+		arm_side += ld * 1.2
+		lean += ld * 1.1
+	var f := minf(1.0, dt * 16.0)
 	leg_l.rotation.x = lerpf(leg_l.rotation.x, lleg, f)
 	leg_r.rotation.x = lerpf(leg_r.rotation.x, rleg, f)
+	leg_l.rotation.z = lerpf(leg_l.rotation.z, -spread, f)
+	leg_r.rotation.z = lerpf(leg_r.rotation.z, spread, f)
+	knee_l.rotation.x = lerpf(knee_l.rotation.x, -kl, f)
+	knee_r.rotation.x = lerpf(knee_r.rotation.x, -kr, f)
 	arm_l.rotation.x = lerpf(arm_l.rotation.x, la, fa)
 	arm_r.rotation.x = lerpf(arm_r.rotation.x, ra, fa)
 	arm_l.rotation.y = lerpf(arm_l.rotation.y, ya_l, fa)
 	arm_r.rotation.y = lerpf(arm_r.rotation.y, ya_r, fa)
-	arm_l.rotation.z = lerpf(arm_l.rotation.z, -arm_side, fa)
-	arm_r.rotation.z = lerpf(arm_r.rotation.z, arm_side, fa)
-	# колени и локти: сгибаются при шаге, в прыжке, на тросе
-	var kl := 0.15
-	var kr := 0.15
-	var el := -0.35
-	var er := -0.35
-	match state:
-		"walk", "run":
-			kl = 0.1 + maxf(0.0, sin(phase + 1.2)) * swing * 1.4
-			kr = 0.1 + maxf(0.0, sin(phase + 1.2 + PI)) * swing * 1.4
-			el = -0.3 - swing * (0.9 if state == "run" else 0.3)
-			er = el
-		"air":
-			kl = 0.9
-			kr = 0.5
-		"hook":
-			kl = 0.7
-			kr = 1.0
-			el = -0.2
-			er = -0.7
-		"climb", "sit":
-			kl = 1.5
-			kr = 1.5
-		"swim":
-			kl = 0.4 + sin(phase) * 0.3
-			kr = 0.4 - sin(phase) * 0.3
-		"dead":
-			kl = 0.3
-			kr = 0.0
-	if atk_t > 0.0:
-		el = -0.25
-		er = -0.25
-	knee_l.rotation.x = lerpf(knee_l.rotation.x, -kl, f)
-	knee_r.rotation.x = lerpf(knee_r.rotation.x, -kr, f)
+	arm_l.rotation.z = lerpf(arm_l.rotation.z, -arm_side - bank * 0.3, fa)
+	arm_r.rotation.z = lerpf(arm_r.rotation.z, arm_side - bank * 0.3, fa)
 	elbow_l.rotation.x = lerpf(elbow_l.rotation.x, -el, f)
 	elbow_r.rotation.x = lerpf(elbow_r.rotation.x, -er, f)
-	hips.rotation.x = lerpf(hips.rotation.x, -lean, f)
-	hips.position.y = lerpf(hips.position.y, hip_y + (absf(sin(phase)) * 0.04 if state == "run" else 0.0), f)
+	# таз несёт ноги; корпус наклоняется сам, ноги остаются под телом
+	hips.rotation.x = lerpf(hips.rotation.x, -hip_lean, minf(1.0, dt * 6.0))
+	hips.rotation.y = pel_yaw
+	hips.rotation.z = pel_roll + bank * 0.35
+	hips.position.y = hy
+	hips.position.x = sway
+	torso.rotation.x = -lean - breath * 0.018 * idle
+	torso.rotation.y = twist
+	torso.rotation.z = bank * 0.65 - pel_roll * 0.8
+	# голова держит горизонт и смотрит туда, куда поворачиваем
+	var look_y := _spr("look", clampf(yr * 0.16, -0.55, 0.55) + _look * idle, 30.0, 0.8, dt)
+	head.rotation.x = _spr("hx", lean * 0.7 + head_x - bob * 0.8, 120.0, 0.7, dt)
+	head.rotation.y = look_y - twist * 0.6
+	head.rotation.z = -bank * 0.5 - torso.rotation.z * 0.5
+	# при ударе рабочий клинок разворачивается вдоль руки и режет горизонтально
+	if blade_r:
+		# клинок держит свой угол к земле независимо от маха руки (кисть доворачивает), а в ударе
+		# рабочий разворачивается вдоль руки и режет горизонтально
+		var br := -1.25 if atk_t > 0.0 and atk_side > 0 else (bw - (arm_r.rotation.x + elbow_r.rotation.x) * 0.7 if bw > -50.0 else 0.0)
+		var bll := -1.25 if atk_t > 0.0 and atk_side < 0 else (bw - (arm_l.rotation.x + elbow_l.rotation.x) * 0.7 if bw > -50.0 else 0.0)
+		blade_r.rotation.x = lerpf(blade_r.rotation.x, br, fa)
+		blade_l.rotation.x = lerpf(blade_l.rotation.x, bll, fa)
 	if cape:
-		# плащ отлетает назад, сильнее в полёте и на тросе
+		# плащ отлетает назад, сильнее в полёте и на тросе; при торможении захлёстывает вперёд
 		var flow := clampf(speed / 12.0, 0.0, 1.0) * (1.35 if state in ["air", "hook"] else 1.0)
-		cape_bend = lerpf(cape_bend, 0.05 + flow * 1.1, minf(1.0, dt * 4.0))
+		var cb := 0.05 + flow * 1.1 + clampf(acc.x * 0.03, -0.25, 0.3) + clampf(-vy * 0.02, -0.2, 0.35)
+		cape_bend = _spr("cape", cb, 18.0, 0.35, dt)
 		cape_wave += dt * (3.0 + speed * 0.6)
 		_cape_build()
 

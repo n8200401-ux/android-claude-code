@@ -133,7 +133,7 @@ func _ready() -> void:
 	mark_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mark_mat.vertex_color_use_as_albedo = true
 	mark_mat.albedo_color = Color(1, 1, 1, 0.55)
-	if G.autoshot.find("gal") >= 0 or G.autoshot.find("pose") >= 0 or G.autoshot.find("climb") >= 0 or G.autoshot.find("survey") >= 0:
+	if G.autoshot.find("gal") >= 0 or G.autoshot.find("pose") >= 0 or G.autoshot.find("climb") >= 0 or G.autoshot.find("survey") >= 0 or G.autoshot.find("gait") >= 0:
 		missions.started = true
 		G.set_hour(12.0)
 	_update_light(0.0)
@@ -1128,6 +1128,13 @@ func _climbtest(dt: float) -> void:
 				ct_list.append([kd, float(sd.x) + float(sd.w) + 9.0, float(sd.y) + float(sd.d) * 0.5, -1.0, 0.0])
 			else:
 				ct_list.append([kd, float(sd.x), float(sd.y) - float(sd.r) - 9.0, 0.0, 1.0])
+		var only: String = OS.get_environment("CLIMB_ONLY")
+		if only != "": ct_list = ct_list.filter(func(e): return e[0] in only.split(","))
+		# Колоссы в этом тесте только мешают: проверяем лазание, а не бой
+		for co in colossi:
+			co.visible = false
+			co.process_mode = Node.PROCESS_MODE_DISABLED
+			co.position.y = -500.0
 		if DisplayServer.get_name() != "headless":
 			# со снимками — только пара домов, иначе долго
 			ct_list = ct_list.filter(func(e): return e[0] == "house").slice(0, 2)
@@ -1279,7 +1286,60 @@ func _survey(dt: float) -> void:
 		sv_i += 1
 		sv_t = 0.0
 
+## Тест походки: герой по сценарию стоит, идёт, бежит, разворачивается, тормозит, прыгает и бьёт.
+## Камера сбоку; кадр каждые 0.1 с: <shot>g_<сек*10>_<фаза>.png
+var gt := -1.0
+var gt_shot := 0.0
+const GAIT := [[1.5, "idle", Vector2.ZERO], [3.8, "walk", Vector2(0.55, 0)], [6.3, "run", Vector2(1, 0)],
+	[7.8, "pivot", Vector2(-1, 0)], [9.3, "stop", Vector2.ZERO], [11.3, "jump", Vector2.ZERO],
+	[13.0, "attack", Vector2.ZERO], [14.6, "drop", Vector2.ZERO], [16.0, "end", Vector2.ZERO]]
+func _gait(dt: float) -> void:
+	if gt < 0.0:
+		gt = 0.0
+		hud.visible = false
+		cam.override = true
+		cam.yaw = 0.0
+		player.position = G.p3(3000, 600, 0) + Vector3(0, 0.1, 0)
+		player.velocity = Vector3.ZERO
+		player.face_yaw = -PI * 0.5
+		for c in colossi:
+			c.visible = false
+			c.process_mode = Node.PROCESS_MODE_DISABLED
+			c.position.y = -500.0
+	var ph := "end"
+	var mv := Vector2.ZERO
+	for g in GAIT:
+		if gt < float(g[0]):
+			ph = g[1]
+			mv = g[2]
+			break
+	var pgt := gt
+	gt += dt
+	player.in_move = mv
+	if ph == "jump" and pgt < 9.4 and gt >= 9.4: player.jump_or_climb_pressed()
+	if ph == "attack":
+		for k in [11.4, 11.85, 12.3]:
+			if pgt < k and gt >= k: player.attack()
+	if pgt < 13.1 and gt >= 13.1:
+		player.position += Vector3(0, 4.5, 0)
+		player.velocity = Vector3.ZERO
+		player.mode = "air"
+	var lk := player.global_position
+	lk.y = G.p3(3000, 600, 0).y + 1.3
+	cam.ov_look = lk
+	cam.ov_pos = lk + Vector3(0.6, 0.35, 5.2)
+	if ph == "end":
+		print("GAIT_DONE")
+		get_tree().quit()
+		return
+	if gt >= gt_shot:
+		gt_shot += 0.1
+		_shot("g_%03d_%s" % [int(round(pgt * 10.0)), ph])
+
 func _autotest(dt: float) -> void:
+	if G.autoshot.find("gait") >= 0:
+		_gait(dt)
+		return
 	if G.autoshot.find("survey") >= 0:
 		_survey(dt)
 		return

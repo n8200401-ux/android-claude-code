@@ -15,6 +15,9 @@ const REEL_MAX := 30.0
 const DASH := 17.0
 const GAS_HOOK := 6.0
 const GAS_DASH := 15.0
+const ACCEL := 15.0      # разгон, м/с²
+const BRAKE := 22.0      # торможение
+const PIVOT := 30.0      # гашение скорости при развороте
 
 var model: Node3D
 var cam: Node            # camera_rig
@@ -38,6 +41,12 @@ var held := false        # кат-сцена держит героя
 var goal = null          # куда идти в кат-сцене {x, y, speed} (пиксели)
 var on_roof := false
 var speed_mul := 1.0
+var land_t := 0.0        # тяжёлое приземление: пару мгновений не разбежаться
+var _prev_hv := Vector3.ZERO
+var _acc_s := Vector2.ZERO
+var _yaw_rate := 0.0
+var _was_floor := true
+var _fall_v := 0.0
 
 # трос
 var hook_on := false
@@ -248,6 +257,10 @@ func attack() -> void:
 	atk_cd = 0.36
 	atk_side = -atk_side
 	model.attack(atk_side)
+	# выпад: шаг вперёд вкладывает вес в удар
+	if is_on_floor() and mode == "ground":
+		var fw := Vector3(-sin(face_yaw), 0, -cos(face_yaw))
+		velocity += fw * 2.6
 	atk_hit_t = 0.12
 	main.sound("slash")
 
@@ -442,10 +455,20 @@ func tick(dt: float) -> void:
 		"ground", "air":
 			if not swim and mode == "swim": mode = "ground"
 			var target := md * (RUN if running else WALK) * speed_mul
+			# удар «держит» ноги: во время замаха и реза почти не бежим
+			if atk_cd > 0.12: target *= 0.45
+			if land_t > 0.0: target *= 0.35
 			if is_on_floor() and dash_t <= 0.0:
-				var k := minf(1.0, dt * 12.0)
-				velocity.x = lerpf(velocity.x, target.x, k)
-				velocity.z = lerpf(velocity.z, target.z, k)
+				# вес: разгон и торможение с инерцией, резкий разворот сперва гасит скорость
+				var hv := Vector3(velocity.x, 0, velocity.z)
+				var cur := hv.length()
+				var rate := ACCEL
+				if target.length() < 0.1: rate = BRAKE
+				elif cur > 3.0 and hv.normalized().dot(target.normalized()) < 0.0: rate = PIVOT
+				elif target.length() < cur: rate = BRAKE * 0.7
+				hv = hv.move_toward(target, rate * dt)
+				velocity.x = hv.x
+				velocity.z = hv.z
 				mode = "ground"
 			else:
 				velocity.x += md.x * 12.0 * dt
@@ -497,10 +520,23 @@ func tick(dt: float) -> void:
 		"hook":
 			_reel(dt, md)
 	var rc_state := ""
+	var vy_before := velocity.y
 	if not rc.is_empty():
 		rc_state = _rope_climb(dt)
 	else:
 		move_and_slide()
+	# приземление: чем выше падали, тем глубже присед и дольше «отходим»
+	var on_fl := is_on_floor()
+	if on_fl and not _was_floor and mode != "climb" and rc.is_empty():
+		var imp := -minf(vy_before, _fall_v)
+		if imp > 3.0:
+			model.land(imp)
+			if imp > 12.0:
+				land_t = clampf((imp - 12.0) * 0.03, 0.08, 0.35)
+				main.shake(minf(9.0, imp * 0.4))
+	_fall_v = minf(velocity.y, 0.0) if not on_fl else 0.0
+	_was_floor = on_fl
+	land_t = maxf(0.0, land_t - dt)
 	# стою на крыше?
 	on_roof = false
 	if is_on_floor():
@@ -509,10 +545,22 @@ func tick(dt: float) -> void:
 			if col.get_collider() == world.roofs and col.get_normal().y > 0.4: on_roof = true
 	# поворот модели
 	var hv2 := Vector3(velocity.x, 0, velocity.z)
+	var prev_yaw := face_yaw
 	if mode != "climb" and hv2.length() > 0.6:
 		var want := atan2(-hv2.x, -hv2.z)
-		face_yaw = lerp_angle(face_yaw, want, minf(1.0, dt * 12.0))
+		# разворачивается телом, а не мгновенно: на бегу медленнее
+		var turn := lerpf(11.0, 6.5, clampf(hv2.length() / RUN, 0.0, 1.0)) * (2.0 if mode != "ground" else 1.0)
+		face_yaw = rotate_toward(face_yaw, want, turn * dt)
 		model.rotation.y = face_yaw
+	# ускорение в осях тела и скорость поворота — для наклонов и крена
+	if dt > 0.0:
+		var a3 := (hv2 - _prev_hv) / dt
+		var fwd := Vector3(-sin(face_yaw), 0, -cos(face_yaw))
+		var rgt := Vector3(cos(face_yaw), 0, -sin(face_yaw))
+		_acc_s = _acc_s.lerp(Vector2(a3.dot(fwd), a3.dot(rgt)), minf(1.0, dt * 10.0))
+		_yaw_rate = lerpf(_yaw_rate, angle_difference(prev_yaw, face_yaw) / dt, minf(1.0, dt * 8.0))
+	_prev_hv = hv2
+	model.motion = {"acc": _acc_s, "yaw_rate": _yaw_rate, "vy": velocity.y}
 	var st := "idle"
 	var spd := hv2.length()
 	match mode:

@@ -265,10 +265,13 @@ func _key_move() -> Vector2:
 	return v
 
 # ---------- кадр ----------
+var _kb_on := false
 func tick(dt: float, info: Dictionary) -> void:
 	if joy_id < 0 and not blocked():
 		var kv := _key_move()
-		if kv != Vector2.ZERO or player.in_move != Vector2.ZERO and joy_id < 0: player.in_move = kv
+		# клавиатура пишет направление, пока клавиши зажаты, и обнуляет его один раз — когда их отпустили
+		if kv != Vector2.ZERO or _kb_on: player.in_move = kv
+		_kb_on = kv != Vector2.ZERO
 	hurt_flash = maxf(0.0, hurt_flash - dt)
 	for t in toasts: t.t -= dt
 	toasts = toasts.filter(func(t): return t.t > 0.0)
