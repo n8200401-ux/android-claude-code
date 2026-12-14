@@ -33,7 +33,11 @@ func setup(d: Dictionary) -> void:
 	patrol = d.get("patrol", null)
 	kid = d.get("kid", false)
 	scarecrow = d.get("scarecrow", false)
-	var look: Dictionary = d.get("look", {})
+	var look: Dictionary = (d.get("look", {}) as Dictionary).duplicate()
+	# по имени: «Веда», «Торговка», «Ольха» — женщины
+	var last: String = npc_name.split(" ")[-1] if npc_name != "" else ""
+	if not look.has("female"): look["female"] = last.ends_with("а") or last.ends_with("я")
+	look["seed"] = absi(hash(npc_name))
 	body = preload("res://scripts/humanoid.gd").new()
 	body.setup(look, false, kid)
 	add_child(body)

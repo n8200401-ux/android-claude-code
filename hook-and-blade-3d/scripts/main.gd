@@ -1003,6 +1003,7 @@ func _gallery(dt: float) -> void:
 
 ## проверка поз: палатка, удар по кадрам, плащ на бегу и в полёте
 var poses: Array = []
+var faces: Array = []
 func _poses(dt: float) -> void:
 	auto_t += dt
 	if auto_step == 0:
@@ -1055,8 +1056,46 @@ func _poses(dt: float) -> void:
 	if auto_t > 3.25 and not has_meta("ai"):
 		set_meta("ai", true)
 		_shot("p_air")
-	if auto_t > 3.3:
-		get_tree().quit()
+	# лица крупным планом
+	if auto_t > 3.3 and faces.is_empty():
+		var looks := [
+			{"skin": "#f1c7a0", "hair": "#3b2a26", "cloth": "#9c6b44", "pants": "#ece4d4", "cloak": "#3f6b5a", "hero": true},
+			{"skin": "#f1c7a0", "hair": "#2e2522", "cloth": "#3f6b5a", "pants": "#3d4a5a", "hat": "none", "female": true, "seed": 1},
+			{"skin": "#e0b08a", "hair": "#8a8a8a", "cloth": "#6a4a3a", "pants": "#3d4a5a", "hat": "none", "seed": 3},
+			{"skin": "#f5d3b5", "hair": "#a8643a", "cloth": "#5a6f8f", "pants": "#4a4038", "hat": "hood", "female": true, "seed": 2},
+			{"skin": "#e0b08a", "hair": "#2e2522", "cloth": "#8a5a7a", "pants": "#4a4038", "hat": "kerchief", "female": true, "apron": true, "seed": 5},
+			{"skin": "#c99a72", "hair": "#2e2522", "cloth": "#5a6f8f", "pants": "#3d4a5a", "hat": "cap", "seed": 4},
+		]
+		for i in looks.size():
+			var h = preload("res://scripts/humanoid.gd").new()
+			h.setup(looks[i], looks[i].get("hero", false))
+			add_child(h)
+			h.global_position = G.p3(3000.0 + i * 30.0, 1500.0, 0.0)
+			# лицом к солнцу, чтобы лица было видно
+			var sd3: Vector3 = sun.global_basis.z
+			h.rotation.y = atan2(-sd3.x, -sd3.z) + 0.5
+			faces.append(h)
+	if not faces.is_empty():
+		for h in faces: h.animate(dt, "idle", 0.0)
+		var fi := int((auto_t - 3.4) / 0.35)
+		if fi >= 0 and fi < faces.size():
+			var hd: Vector3 = faces[fi].head.global_position + Vector3(0, 0.15, 0)
+			cam.ov_look = hd
+			var fw: Vector3 = -faces[fi].global_basis.z
+			cam.ov_pos = hd + fw * 0.62 + faces[fi].global_basis.x * 0.18 + Vector3(0, 0.03, 0)
+			if fmod(auto_t - 3.4, 0.35) > 0.28 and not has_meta("f%d" % fi):
+				set_meta("f%d" % fi, true)
+				_shot("p_face%d" % fi)
+		elif fi == faces.size():
+			var mid: Vector3 = faces[2].global_position + Vector3(0.5 * 0, 1.0, 0)
+			var fw2: Vector3 = -faces[2].global_basis.z
+			cam.ov_look = mid + Vector3(0.75, 0, 0)
+			cam.ov_pos = mid + Vector3(0.75, 0.3, 0) + fw2 * 4.2
+			if fmod(auto_t - 3.4, 0.35) > 0.28 and not has_meta("fall"):
+				set_meta("fall", true)
+				_shot("p_group")
+		elif fi > faces.size():
+			get_tree().quit()
 
 func _autotest(dt: float) -> void:
 	if G.autoshot.find("pose") >= 0:

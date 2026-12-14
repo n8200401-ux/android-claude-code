@@ -12,6 +12,7 @@ uniform vec4 tint : source_color = vec4(1.0);
 uniform vec4 glow : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform float glow_day = 0.0;
 uniform float rim = 0.18;
+uniform float soft = 0.0;   // 1 — мягкий переход света в тень (лица людей)
 
 varying vec3 wp;
 varying vec3 wn;
@@ -51,5 +52,7 @@ void fragment() {
 void light() {
 	float d = dot(NORMAL, LIGHT);
 	float t = smoothstep(-0.03, 0.1, d) * (0.82 + 0.18 * clamp(d, 0.0, 1.0));
+	float ts = smoothstep(-0.55, 0.75, d) * (0.85 + 0.15 * clamp(d, 0.0, 1.0));
+	t = mix(t, ts, soft);
 	DIFFUSE_LIGHT += LIGHT_COLOR * ATTENUATION * t / PI;
 }

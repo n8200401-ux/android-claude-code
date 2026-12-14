@@ -289,6 +289,98 @@ func sheet(a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
 	quad(a, b, c, d, col, mid_p - n)
 	quad(a, b, c, d, col.darkened(0.12), mid_p + n)
 
+## Гладкая поверхность по функции f(u, v) -> Vector3: u идёт по кругу [0, 1), v — от края до края [0, 1].
+## col — Color или Callable(u, v) -> Color (цвет берётся в центре клетки).
+## Нормали считаются по соседним узлам и смотрят от центра кольца наружу.
+## two_side — изнанка тоже видна (пряди, капюшон), wrap_u — замкнуть по u.
+func surf(f: Callable, nu: int, nv: int, col, two_side := false, wrap_u := true) -> void:
+	if dry: return
+	var cu := nu if wrap_u else nu + 1
+	var g: Array = []
+	for j in nv + 1:
+		var row: Array[Vector3] = []
+		for i in cu:
+			row.append(f.call(float(i) / nu, float(j) / nv))
+		g.append(row)
+	var ctr: Array[Vector3] = []
+	var rad: Array[float] = []
+	for j in nv + 1:
+		var c := Vector3.ZERO
+		for i in cu: c += g[j][i]
+		c /= cu
+		var r := 0.0
+		for i in cu: r = maxf(r, (g[j][i] - c).length())
+		ctr.append(c)
+		rad.append(r)
+	var nrm: Array = []
+	for j in nv + 1:
+		var row2: Array[Vector3] = []
+		# у полюса кольцо стянуто в точку — центр берём у соседнего кольца
+		var ref: Vector3 = ctr[j]
+		if rad[j] < 1e-5: ref = ctr[1] if j == 0 else ctr[maxi(0, nv - 1)]
+		for i in cu:
+			var ip := (i + 1) % cu if wrap_u else mini(i + 1, cu - 1)
+			var im := (i - 1 + cu) % cu if wrap_u else maxi(i - 1, 0)
+			var jp := mini(j + 1, nv)
+			var jm := maxi(j - 1, 0)
+			var du: Vector3 = g[j][ip] - g[j][im]
+			var dv: Vector3 = g[jp][i] - g[jm][i]
+			var n := du.cross(dv)
+			var out: Vector3 = g[j][i] - ref
+			if n.length_squared() < 1e-14: n = out
+			n = n.normalized()
+			if n.dot(out) < 0.0: n = -n
+			row2.append(n)
+		nrm.append(row2)
+	var cc: Color = col if col is Color else Color.WHITE
+	for j in nv:
+		for i in nu:
+			var i1 := (i + 1) % cu if wrap_u else i + 1
+			if col is Callable: cc = col.call((i + 0.5) / nu, (j + 0.5) / nv)
+			var a: Vector3 = g[j][i]
+			var b: Vector3 = g[j][i1]
+			var c2: Vector3 = g[j + 1][i1]
+			var d: Vector3 = g[j + 1][i]
+			var na: Vector3 = nrm[j][i]
+			var nb: Vector3 = nrm[j][i1]
+			var nc: Vector3 = nrm[j + 1][i1]
+			var nd: Vector3 = nrm[j + 1][i]
+			tri_n(a, b, c2, na, nb, nc, cc)
+			tri_n(a, c2, d, na, nc, nd, cc)
+			if two_side:
+				var ci := cc.darkened(0.25)
+				tri_n(a, b, c2, -na, -nb, -nc, ci)
+				tri_n(a, c2, d, -na, -nc, -nd, ci)
+
+static func _cr(a, b, c, d, s: float):
+	return 0.5 * (2.0 * b + (c - a) * s + (2.0 * a - 5.0 * b + 4.0 * c - d) * s * s + (3.0 * b - a - 3.0 * c + d) * s * s * s)
+
+## Гладкое тело по кольцам [центр, полуширина, перёд, зад] — туловище, руки, ноги.
+## Кольца перпендикулярны оси Y; u = 0 смотрит вперёд (-Z). Чтобы закрыть торец, дайте кольцо нулевого размера.
+## col — Color или Callable(u, t) -> Color, где t — дробный номер кольца.
+func loft(rings: Array, col, nu := 14, per := 3) -> void:
+	if dry: return
+	var n := rings.size()
+	var f := func(u: float, v: float) -> Vector3:
+		var t := v * (n - 1)
+		var i := mini(int(t), n - 2)
+		var s := t - i
+		var q0: Array = rings[maxi(i - 1, 0)]
+		var q1: Array = rings[i]
+		var q2: Array = rings[i + 1]
+		var q3: Array = rings[mini(i + 2, n - 1)]
+		var c: Vector3 = _cr(q0[0], q1[0], q2[0], q3[0], s)
+		var rx: float = maxf(0.0, _cr(q0[1], q1[1], q2[1], q3[1], s))
+		var rf: float = maxf(0.0, _cr(q0[2], q1[2], q2[2], q3[2], s))
+		var rb: float = maxf(0.0, _cr(q0[q0.size() - 1], q1[q1.size() - 1], q2[q2.size() - 1], q3[q3.size() - 1], s))
+		var th := u * TAU
+		var cz := cos(th)
+		return c + Vector3(sin(th) * rx, 0.0, -cz * (rf if cz > 0.0 else rb))
+	var cf = col
+	if col is Callable:
+		cf = func(u: float, v: float) -> Color: return col.call(u, v * (n - 1))
+	surf(f, nu, (n - 1) * per, cf)
+
 func build(mat: Material, glow_mat: Material) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	if n_main > 0:
