@@ -23,14 +23,48 @@ void fragment() {
 	vec2 uv = wp.xz / world_size;
 	vec2 uk = (wp.xz + jit * 0.9) / world_size;
 	vec3 c = texture(cmap, uv).rgb;
-	float kind = texture(kmap, uk).a * 255.0;
+	// берег: доля воды по 4 соседним клеткам карты (билинейно) — контур плавный, без «лесенки»
+	vec2 ts = vec2(textureSize(kmap, 0));
+	vec2 pt = uk * ts - 0.5;
+	ivec2 i0 = ivec2(floor(pt));
+	vec2 f = fract(pt);
+	ivec2 im = ivec2(ts) - 1;
+	float k00 = texelFetch(kmap, clamp(i0, ivec2(0), im), 0).a * 255.0;
+	float k10 = texelFetch(kmap, clamp(i0 + ivec2(1, 0), ivec2(0), im), 0).a * 255.0;
+	float k01 = texelFetch(kmap, clamp(i0 + ivec2(0, 1), ivec2(0), im), 0).a * 255.0;
+	float k11 = texelFetch(kmap, clamp(i0 + ivec2(1, 1), ivec2(0), im), 0).a * 255.0;
+	float wv = mix(mix(step(k00, 139.0), step(k10, 139.0), f.x), mix(step(k01, 139.0), step(k11, 139.0), f.x), f.y);
+	float kind = max(max(k00, k10), max(k01, k11));
+	if (wv < 0.5) {
+		// суша: ближайшая клетка, а если она — вода, то любая соседняя суша
+		float kn = texture(kmap, uk).a * 255.0;
+		if (kn >= 140.0) kind = kn;
+	} else {
+		kind = 0.0;
+	}
 	float dist = length(wp - CAMERA_POSITION_WORLD);
-	float detail = 1.0 - smoothstep(120.0, 240.0, dist);
 	vec3 d = c;
 	if (kind < 140.0) {
-		float w = sin(wp.x * 0.9 + TIME * 1.4) * sin(wp.z * 1.1 - TIME * 1.1);
-		float w2 = sin(wp.x * 2.3 - TIME * 2.0 + wp.z * 1.7);
-		d = mix(c, vec3(0.86, 0.97, 0.96), smoothstep(0.8, 0.95, w) * 0.55 + smoothstep(0.92, 0.99, w2) * 0.3);
+		// блики — пятнами шума, а не правильной сеткой полос
+		vec2 q = wp.xz * 0.35 + vec2(TIME * 0.05, -TIME * 0.04);
+		float n1 = vnoise2(q * 2.0 + vec2(vnoise2(q * 0.7 + TIME * 0.03)) * 1.5);
+		float n2 = vnoise2(wp.xz * 1.3 - vec2(TIME * 0.12, TIME * 0.09));
+		float gl = smoothstep(0.74, 0.86, n1) * 0.5 + smoothstep(0.82, 0.9, n2 * n1 * 1.4) * 0.35;
+		// глубина — мягким переходом, а не ступенями клеток карты (усредняем только водные клетки)
+		vec3 acc = vec3(0.0);
+		float wn = 0.0;
+		for (int i = 0; i < 8; i++) {
+			float an = float(i) * 0.785398 + 0.3;
+			float rr = (i % 2 == 0) ? 1.8 : 3.6;
+			vec2 su = uv + vec2(cos(an), sin(an)) * rr / ts;
+			float sw = step(texture(kmap, su).a * 255.0, 139.0);
+			acc += texture(cmap, su).rgb * sw;
+			wn += sw;
+		}
+		vec3 wc = wn > 0.5 ? acc / wn : vec3(0.36, 0.64, 0.68);
+		d = mix(wc, vec3(0.86, 0.97, 0.96), gl * (1.0 - smoothstep(60.0, 160.0, dist)));
+		// узкая светлая кромка у берега
+		d = mix(d, vec3(0.78, 0.9, 0.86), smoothstep(0.62, 0.5, wv) * 0.5);
 	} else {
 		int layer = 15;
 		if (kind > 165.0) layer = 14;
@@ -40,7 +74,8 @@ void fragment() {
 		vec3 t = tex(layer, wp.xz);
 		if (layer == 11 || layer == 13) t = mix(t, tex(layer, wp.xz * 0.31 + 0.37), 0.4);
 		vec3 rec = c * clamp(dot(t, vec3(0.3, 0.59, 0.11)) / max(dot(SURF_REF[layer], vec3(0.3, 0.59, 0.11)), 0.04), 0.0, 2.5);
-		d = mix(c, mix(t, rec, SURF_TINT[layer]), detail);
+		vec3 far = mix(SURF_REF[layer], c, SURF_TINT[layer]);
+		d = mix(mix(t, rec, SURF_TINT[layer]), far, smoothstep(450.0, 750.0, dist));
 	}
 	ALBEDO = d;
 }

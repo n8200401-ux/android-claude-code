@@ -24,7 +24,8 @@ void vertex() {
 
 // текстура поверхности по её виду (альфа цвета вершины), наложение по координатам мира;
 // текстура перекрашивается в цвет вершины, чтобы дома, крыши и листва оставались разноцветными
-vec3 surface(vec3 c, float id, vec3 p, vec3 n) {
+// вдали (за 450–750 м) текстура плавно сменяется её средним цветом — без «провала» в чистый цвет вершины
+vec3 surface(vec3 c, float id, vec3 p, vec3 n, float dist) {
 	int k = int(floor(id * 20.0 + 0.5));
 	if (k >= 20) return c;
 	int layer = k / 2;
@@ -36,14 +37,15 @@ vec3 surface(vec3 c, float id, vec3 p, vec3 n) {
 	else uv = vec2(-p.x * sign(n.z), -p.y);
 	vec3 t = texture(surf, vec3(uv * SURF_SCALE[layer], float(layer))).rgb;
 	vec3 rec = c * clamp(dot(t, vec3(0.3, 0.59, 0.11)) / max(dot(SURF_REF[layer], vec3(0.3, 0.59, 0.11)), 0.04), 0.0, 2.5);
-	return mix(t, rec, SURF_TINT[layer]);
+	vec3 near = mix(t, rec, SURF_TINT[layer]);
+	vec3 far = mix(SURF_REF[layer], c, SURF_TINT[layer]);
+	return mix(near, far, smoothstep(450.0, 750.0, dist));
 }
 
 void fragment() {
 	vec3 base = COLOR.rgb * tint.rgb;
 	float dist = length(wp - CAMERA_POSITION_WORLD);
-	float detail = 1.0 - smoothstep(110.0, 220.0, dist);
-	vec3 c = mix(base, surface(base, COLOR.a, wp, normalize(wn)), detail);
+	vec3 c = surface(base, COLOR.a, wp, normalize(wn), dist);
 	ALBEDO = c;
 	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 	EMISSION = glow.rgb * mix(glow_day, 1.0, night_k) + c * fres * rim * (1.0 - night_k * 0.6);

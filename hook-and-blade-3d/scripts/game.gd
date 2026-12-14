@@ -153,3 +153,9 @@ func _load() -> void:
 
 func reset_save() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
+	# G живёт между перезагрузками сцены — сбрасываем всё, что пишется в сохранение
+	clock_t = DAY * 8.0 / 24.0
+	stats = {"dummyHits": 0, "shards": 0, "kills": 0, "chests": 0}
+	hero = {"hp_bonus": 0, "rope": 0, "motor": 0, "dmg": 1.0, "xp": 0, "level": 1, "pts": 0, "tanks": 2, "weapons": []}
+	flags = {}
+	save_mission = {}

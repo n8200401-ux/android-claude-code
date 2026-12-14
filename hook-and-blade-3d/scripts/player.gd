@@ -121,8 +121,15 @@ func _ready() -> void:
 func set_px(x: float, y: float, z := 0.0) -> void:
 	position = Vector3(x * S, z * S, y * S)
 	velocity = Vector3.ZERO
+	stop_rope()
 	detach(false)
 	mode = "ground"
+
+## Прервать подъём по тросу (перенос героя, сцена): иначе он вернётся к стене.
+func stop_rope() -> void:
+	if not rc.is_empty():
+		rc = {}
+		hook_on = false
 
 func face_dir2(dx: float, dy: float) -> void:
 	if absf(dx) + absf(dy) > 0.001:
@@ -427,7 +434,7 @@ func tick(dt: float) -> void:
 		if atk_hit_t < 0.0: main.blade_hit(self)
 	var md := move_dir()
 	var running := in_move.length() > 0.85
-	var swim := G.water_at(p.x, p.y) and position.y < 0.6 and mode != "hook"
+	var swim := G.water_at(p.x, p.y) and position.y < 0.6 and mode != "hook" and not (is_on_floor() and position.y > 0.1)
 	if swim and mode != "swim":
 		mode = "swim"
 		velocity.y = minf(velocity.y, 0.0)
@@ -519,9 +526,17 @@ func tick(dt: float) -> void:
 	model.visible = inv_t <= 0.0 or fmod(inv_t, 0.16) > 0.06
 	_draw_rope()
 
+## Крюк держится за Колосса — отцепиться, как только тот гибнет (тело прячется, но не удаляется).
+func _col_dead(n: Node) -> bool:
+	while n != null:
+		if "alive" in n and "state" in n:
+			return not n.alive or n.state == "dying"
+		n = n.get_parent()
+	return false
+
 func _reel(dt: float, md: Vector3) -> void:
 	if hook_node:
-		if not is_instance_valid(hook_node) or not hook_node.is_inside_tree():
+		if not is_instance_valid(hook_node) or not hook_node.is_inside_tree() or not hook_node.is_visible_in_tree() or _col_dead(hook_node):
 			detach()
 			return
 		hook_point = hook_node.global_transform * hook_local

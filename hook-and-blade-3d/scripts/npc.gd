@@ -52,8 +52,14 @@ func face_to(dx: float, dy: float) -> void:
 	if absf(dx) + absf(dy) > 0.01: yaw = atan2(-dx, -dy)
 
 ## шаг к цели; true — дошёл
+var _step_at := Vector2i(-1, -1)
+## Шаг к цели. Один раз за кадр: сцену, сопровождение и сам житель могут звать его в одном кадре —
+## иначе житель идёт вдвое быстрее задуманного.
 func step(dt: float) -> bool:
 	if goal == null: return true
+	var fr := Vector2i(Engine.get_physics_frames(), Engine.get_process_frames())
+	if fr == _step_at: return false
+	_step_at = fr
 	var dx: float = goal.x - x
 	var dy: float = goal.y - y
 	var d := sqrt(dx * dx + dy * dy)

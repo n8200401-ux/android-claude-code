@@ -56,7 +56,15 @@ func tick(dt: float, speed: float) -> void:
 	rotation.y = yaw
 	pitch_node.rotation.x = pitch
 	arm.spring_length = lerpf(arm.spring_length, 5.2 + clampf(speed - 8.0, 0.0, 20.0) * 0.12, minf(1.0, dt * 3.0))
-	arm.position = Vector3(0.55, 0, 0)
+	# сдвиг вправо от плеча — только пока справа нет стены, иначе пружина начинается внутри неё
+	var side := 0.55
+	var right := pitch_node.global_basis.x
+	var q := PhysicsRayQueryParameters3D.create(global_position, global_position + right * 0.9, 1)
+	if target is CollisionObject3D: q.exclude = [(target as CollisionObject3D).get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty():
+		side = clampf(global_position.distance_to(hit.position) - 0.32, 0.0, 0.55)
+	arm.position = Vector3(side, 0, 0)
 	var end := arm.global_transform * Vector3(0, 0, arm.get_hit_length())
 	camera.global_transform = Transform3D(pitch_node.global_transform.basis, end + sh)
 	camera.fov = lerpf(camera.fov, 72.0 + clampf(speed - 9.0, 0.0, 22.0) * 0.7, minf(1.0, dt * 4.0))

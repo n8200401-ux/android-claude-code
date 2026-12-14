@@ -319,18 +319,23 @@ func next() -> void:
 			main.sound("pickup")
 		_save()
 		return
-	cine.play(m.get("outro", ""), func():
-		st.done.append(m.id)
-		st.active = null
-		st.step = 0
-		_release_actors(m)
-		main.reward(m)
-		var fresh := []
-		for q in available():
-			if q.get("need", []).has(m.id): fresh.append("«" + q.title + "»")
-		if fresh.size() > 0:
-			get_tree().create_timer(3.6).timeout.connect(func(): main.toast("Новые метки на карте: " + ", ".join(fresh), 3.6))
-		_save())
+	var fin := func(): _complete(m)
+	cine.play(m.get("outro", ""), fin)
+
+## Задание выполнено: награда, новые метки. Зовётся после финальной сцены —
+## или при загрузке, если игру закрыли прямо во время неё.
+func _complete(m: Dictionary) -> void:
+	if not st.done.has(m.id): st.done.append(m.id)
+	st.active = null
+	st.step = 0
+	_release_actors(m)
+	main.reward(m)
+	var fresh := []
+	for q in available():
+		if q.get("need", []).has(m.id): fresh.append("«" + q.title + "»")
+	if fresh.size() > 0:
+		get_tree().create_timer(3.6).timeout.connect(func(): main.toast("Новые метки на карте: " + ", ".join(fresh), 3.6))
+	_save()
 
 func _release_actors(m: Dictionary) -> void:
 	var ids := {}
@@ -459,7 +464,9 @@ func update(dt: float) -> void:
 						return
 				_save())
 			return
-		if st.active != null and by_id.has(st.active): begin()
+		if st.active != null and by_id.has(st.active):
+			if step_def() == null: _complete(mission())
+			else: begin()
 		else: st.active = null
 	if cine.active: return
 	if reset_pending and main.player.mode != "dead":

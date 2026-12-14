@@ -25,6 +25,7 @@ var n_glow := 0
 var mid := PLAIN        # вид поверхности для следующих фигур
 var detail := 2         # 0 низкое, 1 среднее, 2 высокое
 var dry := false        # мир уже запечён: фигуры не строим
+var auto: Array = []    # [[цвет, вид], ...] — фигуры без вида получают его по цвету палитры
 
 func _init(q := 2) -> void:
 	detail = q
@@ -35,6 +36,12 @@ func _init(q := 2) -> void:
 
 func _emit(s: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vector3, col: Color) -> void:
 	col.a = mid
+	if mid == PLAIN and not auto.is_empty():
+		for e in auto:
+			var ec: Color = e[0]
+			if absf(ec.r - col.r) + absf(ec.g - col.g) + absf(ec.b - col.b) < 0.012:
+				col.a = e[1]
+				break
 	s.set_color(col)
 	s.set_normal(na)
 	s.add_vertex(a)
@@ -91,15 +98,24 @@ func box(base: Vector3, size: Vector3, col: Color, yaw := 0.0, lit := false, top
 		quad(p[i], p[j], p[j + 4], p[i + 4], col, ctr, lit)
 
 ## Коробка, повёрнутая произвольно (балки фахверка, стропила, доски)
-func beam(a: Vector3, b: Vector3, w: float, h: float, col: Color) -> void:
+## Брус от a до b: w — ширина, h — толщина. face — куда смотрит толщина (нормаль стены),
+## чтобы брус каркаса лежал на стене плашмя, а не торчал ребром.
+func beam(a: Vector3, b: Vector3, w: float, h: float, col: Color, face := Vector3.ZERO) -> void:
 	if dry: return
 	var axis := b - a
 	var l := axis.length()
 	if l < 0.001: return
 	var d := axis / l
-	var up := Vector3.UP if absf(d.y) < 0.9 else Vector3.FORWARD
-	var u := d.cross(up).normalized() * w * 0.5
-	var v := u.cross(d).normalized() * h * 0.5
+	var u: Vector3
+	var v: Vector3
+	var fp := face - d * face.dot(d)
+	if fp.length() > 0.01:
+		v = fp.normalized() * h * 0.5
+		u = d.cross(v).normalized() * w * 0.5
+	else:
+		var up := Vector3.UP if absf(d.y) < 0.9 else Vector3.FORWARD
+		u = d.cross(up).normalized() * w * 0.5
+		v = u.cross(d).normalized() * h * 0.5
 	var c := (a + b) * 0.5
 	var P := [a - u - v, a + u - v, a + u + v, a - u + v, b - u - v, b + u - v, b + u + v, b - u + v]
 	for f in [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]:
@@ -260,6 +276,10 @@ func gable(base: Vector3, w: float, d: float, rise: float, col: Color, yaw := 0.
 		quad(D, R0, R0 + t, D + t, col.darkened(0.3), ctr + b * Vector3(10, 0, 0))
 		quad(B, R1, R1 + t, B + t, col.darkened(0.3), ctr - b * Vector3(10, 0, 0))
 		quad(C, R1, R1 + t, C + t, col.darkened(0.3), ctr - b * Vector3(10, 0, 0))
+		# низ ската: свес — сплошная плита, а не лист с торчащей кромкой
+		var up := base + Vector3(0, rise * 4.0 + 50.0, 0)
+		quad(A + t, B + t, R1 + t, R0 + t, col.darkened(0.45), up)
+		quad(D + t, C + t, R1 + t, R0 + t, col.darkened(0.45), up)
 	mid = PLASTER
 	var gc: Color = col.darkened(0.25) if gable_col == null else gable_col
 	var hw2 := w * 0.5

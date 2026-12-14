@@ -95,7 +95,8 @@ func _ready() -> void:
 	cam.target = player
 	var start: Dictionary = G.W.start
 	var pos: Array = G.hero.get("pos", [])
-	if pos.size() >= 2 and not G.autotest: player.set_px(pos[0], pos[1], 0.0)
+	# высота тоже сохраняется: сохранение на крыше или стене не должно загружать героя внутрь неё
+	if pos.size() >= 2 and not G.autotest: player.set_px(pos[0], pos[1], float(pos[2]) + 2.0 if pos.size() >= 3 else 0.0)
 	else: player.set_px(start.x, start.y, 0.0)
 	cam.yaw = PI
 	cam.snap()
@@ -132,7 +133,7 @@ func _ready() -> void:
 	mark_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mark_mat.vertex_color_use_as_albedo = true
 	mark_mat.albedo_color = Color(1, 1, 1, 0.55)
-	if G.autoshot.find("gal") >= 0 or G.autoshot.find("pose") >= 0 or G.autoshot.find("climb") >= 0:
+	if G.autoshot.find("gal") >= 0 or G.autoshot.find("pose") >= 0 or G.autoshot.find("climb") >= 0 or G.autoshot.find("survey") >= 0:
 		missions.started = true
 		G.set_hour(12.0)
 	_update_light(0.0)
@@ -148,6 +149,11 @@ func _make_env() -> void:
 	sun.shadow_enabled = int(G.settings.get("quality", 1)) > 0
 	sun.directional_shadow_max_distance = 90.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	# мягкий край и смещение по нормали — без «пилы» от карнизов на стенах
+	sun.shadow_blur = 1.3
+	sun.shadow_normal_bias = 1.6
+	sun.shadow_bias = 0.06
+	sun.directional_shadow_blend_splits = true
 	sun.rotation = Vector3(deg_to_rad(-48), deg_to_rad(-35), 0)
 	add_child(sun)
 	var we := WorldEnvironment.new()
@@ -320,6 +326,8 @@ func on_cine(on: bool) -> void:
 	if on:
 		hud._release_all()
 		player.in_hook = false
+		player.in_climb = false
+		player.stop_rope()
 		player.detach(false)
 	else:
 		cam.override = false
@@ -327,7 +335,7 @@ func on_cine(on: bool) -> void:
 
 func save() -> void:
 	var p: Vector2 = player.px()
-	G.hero["pos"] = [p.x, p.y]
+	G.hero["pos"] = [p.x, p.y, maxf(0.0, player.pz())]
 	G.save_game(missions.serialize())
 
 func set_quality(q: int) -> void:
@@ -341,7 +349,8 @@ func set_quality(q: int) -> void:
 # ---------- кнопки ----------
 func on_button(name: String, on: bool) -> void:
 	if not started: return
-	if hud.blocked() and name != "menu": return
+	# отпускание кнопки проходит всегда — иначе «держит» прыжок/крюк после сцены или меню
+	if hud.blocked() and on and name != "menu": return
 	match name:
 		"atk":
 			if on: player.attack()
@@ -387,7 +396,7 @@ func find_action():
 	var z: float = player.pz()
 	if player.mode == "ground":
 		for n in npcs:
-			if absf(z - n.z) < 20.0 and Vector2(n.x - p.x, n.y - p.y).length() < 60.0 and not n.held:
+			if absf(z - n.z) < 20.0 and Vector2(n.x - p.x, n.y - p.y).length() < 60.0 and (not n.held or cine.kept.has(n)):
 				return {"kind": "talk", "n": n, "label": "Говорить"}
 		for c in world.chests:
 			if c.node.visible and absf(z - c.z) < 26.0 and Vector2(c.x - p.x, c.y - p.y).length() < 40.0:
@@ -1177,7 +1186,103 @@ func _climbtest(dt: float) -> void:
 		ct_i += 1
 		ct_t = -1.0
 
+## Большой осмотр: каждый вид предметов мира с четырёх сторон, крыши вблизи, карта сверху, улицы глазами героя.
+## Снимки: <shot>sv_<вид>_<номер>_<ракурс>.png; список — в <shot>survey.txt (имя, координаты, что снято).
+var sv_list: Array = []
+var sv_i := -1
+var sv_t := 0.0
+var sv_log := ""
+func _survey(dt: float) -> void:
+	if sv_i < 0:
+		var per := {}
+		var lim := {"house": 8, "cottage": 5, "tree": 6, "rock": 5, "giant": 3, "tower": 4, "bush": 3, "barracks": 1, "church": 1}
+		var only: String = OS.get_environment("SURVEY_ONLY")
+		for t in G.W.things:
+			var kd: String = t.kind
+			if kd in ["hwall", "vwall", "berry", "dummy", "lantern"] and int(per.get(kd, 0)) >= 2: continue
+			if only != "" and not kd in only.split(","): continue
+			per[kd] = int(per.get(kd, 0)) + 1
+			var mx: int = lim.get(kd, 2)
+			# берём экземпляры вразброс по списку
+			if per[kd] > mx * 7 or (per[kd] - 1) % maxi(1, int(G.W.things.filter(func(e): return e.kind == kd).size() / mx)) != 0: continue
+			var cx: float = t.x
+			var cy: float = t.y
+			var sz := 60.0
+			var num := func(key: String) -> bool: return t.has(key) and (t[key] is float or t[key] is int)
+			if num.call("w") and num.call("d") and not kd in ["hwall", "vwall"]:
+				cx += float(t.w) * 0.5
+				cy += float(t.d) * 0.5
+				sz = maxf(maxf(float(t.w), float(t.d)), float(t.get("h", 40)))
+			elif num.call("w"):
+				sz = float(t.w)
+			elif num.call("d"):
+				sz = float(t.d)
+			if num.call("h"): sz = maxf(sz, float(t.h))
+			if num.call("r"): sz = maxf(sz, float(t.r) * 2.0)
+			if kd in ["tower", "watchtower", "windmill", "crane"]: sz = maxf(sz, 200.0)
+			if kd in ["hwall", "vwall", "gate", "vgate"]: sz = 260.0
+			var z0: float = float(t.z) if num.call("z") else 0.0
+			var hgt: float = float(t.h) if num.call("h") else sz * 0.6
+			var name := "%s_%d" % [kd, per[kd]]
+			var angs := [0.6, 2.2, 3.8, 5.4]
+			for ai in angs.size():
+				sv_list.append([name + "_" + str(ai), cx, cy, z0, sz, hgt, angs[ai], 0.42])
+			if kd in ["house", "cottage", "barracks", "church", "crypt"]:
+				# крыша и свес вблизи, на уровне карниза, с торца и с длинной стороны
+				sv_list.append([name + "_eave1", cx, cy, z0, sz * 0.75, hgt * 1.25, 0.15, 0.1])
+				sv_list.append([name + "_eave2", cx, cy, z0, sz * 0.75, hgt * 1.25, 1.7, 0.1])
+		if only == "":
+			# карта сверху
+			for gx in 5:
+				for gy in 4:
+					var ax: float = (gx + 0.5) * float(G.W.W) / 5.0
+					var ay: float = (gy + 0.5) * float(G.W.H) / 4.0
+					sv_list.append(["air_%d_%d" % [gx, gy], ax, ay, 0.0, 1500.0, 0.0, 0.8, 0.9])
+			# улицы и дороги глазами героя
+			var ri := 0
+			for road in G.W.roads:
+				for pi2 in range(0, road.size(), 2):
+					var q: Array = road[pi2]
+					sv_list.append(["street_%d" % ri, float(q[0]) + 30.0, float(q[1]) + 30.0, 0.0, 40.0, 25.0, float(ri) * 1.7, 0.05])
+					ri += 1
+		for sd in sv_list:
+			sv_log += "%s\t%d\t%d\n" % [sd[0], int(sd[1]), int(sd[2])]
+		var f := FileAccess.open(G.autoshot + "survey.txt", FileAccess.WRITE)
+		f.store_string(sv_log)
+		f.close()
+		hud.visible = false
+		player.held = true
+		player.model.visible = false
+		cam.override = true
+		sv_i = 0
+		sv_t = 0.0
+		print("SURVEY ", sv_list.size())
+	if sv_i >= sv_list.size():
+		print("SURVEY_DONE")
+		get_tree().quit()
+		return
+	var e: Array = sv_list[sv_i]
+	var c := G.p3(e[1], e[2], float(e[3]) + float(e[5]) * 0.45)
+	var dist: float = clampf(float(e[4]) * S * 1.5 + 3.0, 5.0, 140.0)
+	var yaw: float = e[6]
+	var el: float = e[7]
+	var off := Vector3(sin(yaw) * cos(el), sin(el), cos(yaw) * cos(el)) * dist
+	if sv_t == 0.0:
+		# героя — рядом, чтобы мир вокруг был подгружен, но вне кадра
+		player.position = c - off.normalized() * 6.0
+		player.position.y = 0.0
+	cam.ov_look = c
+	cam.ov_pos = c + off
+	sv_t += dt
+	if sv_t > 0.35:
+		_shot("sv_" + e[0])
+		sv_i += 1
+		sv_t = 0.0
+
 func _autotest(dt: float) -> void:
+	if G.autoshot.find("survey") >= 0:
+		_survey(dt)
+		return
 	if G.autoshot.find("climb") >= 0:
 		_climbtest(dt)
 		return

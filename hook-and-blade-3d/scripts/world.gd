@@ -48,8 +48,28 @@ var dry_kit: MeshKit
 func kit_at(x: float, y: float) -> MeshKit:
 	if dry_kit: return dry_kit
 	var k := Vector2i(int(floor(x / CHUNK)), int(floor(y / CHUNK)))
-	if not chunks.has(k): chunks[k] = MeshKit.new(quality)
+	if not chunks.has(k):
+		var nk := MeshKit.new(quality)
+		nk.auto = auto_mid()
+		chunks[k] = nk
 	return chunks[k]
+
+var _auto: Array = []
+## Цвета палитры и их поверхности: фигура без явного вида не останется «голой» заливкой
+func auto_mid() -> Array:
+	if _auto.is_empty():
+		var m := {"stone": MeshKit.STONE, "stoneDark": MeshKit.STONE, "stoneLight": MeshKit.STONE,
+			"wood": MeshKit.WOOD, "woodDark": MeshKit.WOOD, "woodLight": MeshKit.WOOD, "timber": MeshKit.WOOD, "door": MeshKit.WOOD,
+			"thatch": MeshKit.THATCH, "hay": MeshKit.THATCH, "rock": MeshKit.ROCK, "rockDark": MeshKit.ROCK,
+			"metal": MeshKit.METAL, "metalDark": MeshKit.METAL, "trunk": MeshKit.BARK, "tent": MeshKit.CANVAS,
+			"leaf": MeshKit.LEAF, "leafDark": MeshKit.LEAF, "leafLight": MeshKit.LEAF, "moss": MeshKit.LEAF,
+			"pine": MeshKit.LEAF, "pineDark": MeshKit.LEAF, "pineLight": MeshKit.LEAF,
+			"bone": MeshKit.ROCK, "banner": MeshKit.CANVAS, "copper": MeshKit.METAL, "birchBark": MeshKit.BARK}
+		for n: String in m: _auto.append([c(n), m[n]])
+		for h: String in PLASTER: _auto.append([Color.html(h), MeshKit.PLASTER])
+		for h: String in ROOFS: _auto.append([Color.html(h), MeshKit.TILE])
+		for h: String in AWNING: _auto.append([Color.html(h), MeshKit.CANVAS])
+	return _auto
 
 func _ready() -> void:
 	quality = int(G.settings.get("quality", 2))
@@ -311,6 +331,18 @@ func _solid(s: Dictionary) -> void:
 			"stall":
 				_box_shape(base + Vector3(0, 0.55, 0), Vector3(size.x, 1.1, size.z))
 				_stall(k, base, size, AWNING[int(absf(s.x)) % 4])
+			"pump":
+				# плита-основание и столб, а не весь габарит
+				_box_shape(base + Vector3(0, 0.2, 0), Vector3(size.x, 0.4, size.z + 0.4))
+				_box_shape(base + Vector3(0, 0.4 + size.y * 0.45, 0), Vector3(1.1, size.y * 0.9, 1.1))
+				_prop(k, kind, base, size, s)
+			"anvil":
+				_box_shape(base + Vector3(0, 0.55, 0), Vector3(0.9, 1.1, 0.8))
+				_prop(k, kind, base, size, s)
+			"cart":
+				# кузов: верх по доскам
+				_box_shape(base + Vector3(0, (0.5 + size.y * 0.5) * 0.5, 0), Vector3(size.x, 0.5 + size.y * 0.5, size.z * 1.4))
+				_prop(k, kind, base, size, s)
 			_:
 				_box_shape(base + Vector3(0, size.y * 0.5, 0), size)
 				_prop(k, kind, base, size, s)
@@ -419,15 +451,33 @@ func _solid(s: Dictionary) -> void:
 				k.rod(base + Vector3(0, h * 0.9, 5.5), base + Vector3(0, h * 0.4, 5.5), 0.03, c("metalDark"))
 			"windmill":
 				_cyl_shape(s.x, s.y, s.r, s.h)
+				k.mid = MeshKit.STONE
+				k.cyl(base, r * 1.16, r * 1.12, 1.0, c("stoneDark"), 8)
+				k.mid = MeshKit.PLASTER
 				k.cyl(base, r * 1.1, r * 0.75, h, Color.html(PLASTER[0]), 8)
+				k.mid = MeshKit.TILE
 				k.cyl(base + Vector3(0, h, 0), r * 0.9, 0.0, r * 1.1, Color.html(ROOFS[2]), 8)
-				var hub := base + Vector3(0, h * 0.85, r * 0.85)
+				# ось выходит из-под крыши вперёд; крылья вращаются перед башней, не задевая её
+				var hy := h * 0.86
+				var hub := base + Vector3(0, hy, r * 1.1 + 0.9)
+				var sl := minf(7.0, hy - 1.2)
+				k.mid = MeshKit.WOOD
+				k.rod(base + Vector3(0, hy, r * 0.5), hub + Vector3(0, 0, 0.25), 0.22, c("woodDark"), 8)
+				k.cyl(hub + Vector3(0, -0.35, 0.1), 0.35, 0.35, 0.7, c("woodDark"), 8)
 				for i in 4:
 					var a := TAU * i / 4.0 + 0.4
-					var tip := hub + Vector3(cos(a), sin(a), 0) * 7.0
+					var tip := hub + Vector3(cos(a), sin(a), 0) * sl
 					var side := Vector3(-sin(a), cos(a), 0) * 0.9
-					k.rod(hub, tip, 0.1, c("woodDark"))
-					k.sheet(hub + (tip - hub) * 0.25, tip, tip + side, hub + (tip - hub) * 0.25 + side, c("tent"))
+					k.mid = MeshKit.WOOD
+					k.beam(hub, tip, 0.18, 0.12, c("woodDark"))
+					k.mid = MeshKit.CANVAS
+					k.sheet(hub + (tip - hub) * 0.22 + Vector3(0, 0, 0.05), tip + Vector3(0, 0, 0.05), tip + side + Vector3(0, 0, 0.05), hub + (tip - hub) * 0.22 + side + Vector3(0, 0, 0.05), c("tent"))
+					# решётка крыла
+					k.mid = MeshKit.WOOD
+					for fr: float in [0.45, 0.7, 0.95]:
+						var p0 := hub + (tip - hub) * fr + Vector3(0, 0, 0.09)
+						k.beam(p0, p0 + side, 0.06, 0.05, c("wood"))
+				k.mid = MeshKit.PLAIN
 			"hay":
 				_cyl_shape(s.x, s.y, s.r, s.h)
 				k.cyl(base, r, r * 0.9, h * 0.65, c("hay"), 8)
@@ -504,7 +554,7 @@ func _gate(k: MeshKit, s: Dictionary, base: Vector3, size: Vector3, z0: float) -
 	k.box(base + Vector3(0, z0, 0), Vector3(L, h - z0, T), c("stone"), yaw, false, c("stoneLight"))
 	# арка: заполняем углы над полукругом
 	var r := L * 0.5
-	var n := 12 if quality > 0 else 6
+	var n := (28 if quality > 1 else 14) if quality > 0 else 6  # ступени свода — мельче, арка ровнее
 	for i in n:
 		var x0 := -L * 0.5 + i * L / n
 		var xm := x0 + L / n * 0.5
@@ -517,21 +567,34 @@ func _gate(k: MeshKit, s: Dictionary, base: Vector3, size: Vector3, z0: float) -
 			var an := PI * (i + 0.5) / 9.0
 			var p := base + A * (cos(an) * r) + Vector3(0, z0 - r + sin(an) * r, 0) + O * (T * 0.5 + 0.05)
 			k.box(p - Vector3(0, 0.35, 0), Vector3(0.7, 0.7, 0.25), c("stoneLight"), yaw)
-	# поднятая решётка
+	# поднятая решётка: зубья видны под сводом, сама она — внутри арки, не шире проёма
 	k.mid = MeshKit.METAL
+	var spring := z0 - r                 # где начинается свод
+	var hb := z0 - minf(1.8, r * 0.55)   # низ поднятой решётки
+	var arch_y := func(x: float) -> float: return spring + sqrt(maxf(0.0, r * r - x * x))
+	var arch_x := func(y: float) -> float: return sqrt(maxf(0.0, r * r - (y - spring) * (y - spring)))
 	var bars := int(L / 0.6)
-	for i in bars + 1:
+	for i in range(1, bars):
 		var f := -L * 0.5 + i * L / bars
-		k.beam(base + A * f + Vector3(0, z0 - 2.6, 0), base + A * f + Vector3(0, z0, 0), 0.12, 0.12, c("metalDark"))
-	for yy: float in [z0 - 2.3, z0 - 1.2]:
-		k.beam(base + A * (-L * 0.5) + Vector3(0, yy, 0), base + A * (L * 0.5) + Vector3(0, yy, 0), 0.1, 0.1, c("metalDark"))
-	# распахнутые створки ворот
+		var top: float = arch_y.call(f)
+		if top > hb + 0.2:
+			k.beam(base + A * f + Vector3(0, hb, 0), base + A * f + Vector3(0, top, 0), 0.12, 0.12, c("metalDark"))
+	for yy: float in [hb + 0.3, hb + 1.0]:
+		var hx: float = arch_x.call(yy) - 0.05
+		if hx > 0.3:
+			k.beam(base + A * (-hx) + Vector3(0, yy, 0), base + A * hx + Vector3(0, yy, 0), 0.1, 0.1, c("metalDark"))
+	# распахнутые внутрь створки — по высоте проёма у его края
 	k.mid = MeshKit.WOOD
+	var lh := maxf(2.5, spring - 0.15)
 	for sd: float in [-1.0, 1.0]:
-		var hinge := base + A * (sd * L * 0.5) - O * (T * 0.5 - 0.2)
-		var leaf := hinge - O * (L * 0.48) + A * (-sd * 0.2)
-		k.beam(hinge + Vector3(0, 0, 0) - O * 0.0, leaf, 0.25, 0.01, c("wood"))
-		k.box((hinge + leaf) * 0.5, Vector3(0.18, z0 * 0.75, L * 0.48) if horiz else Vector3(L * 0.48, z0 * 0.75, 0.18), c("wood"), 0.0, false, c("woodDark"))
+		var hinge := base + A * (sd * (L * 0.5 - 0.12)) - O * (T * 0.5 - 0.2)
+		var leaf := hinge - O * (L * 0.46)
+		k.box((hinge + leaf) * 0.5, Vector3(0.18, lh, L * 0.46) if horiz else Vector3(L * 0.46, lh, 0.18), c("wood"), 0.0, false, c("woodDark"))
+		# окованные поперечины
+		k.mid = MeshKit.METAL
+		for by: float in [0.25, 0.75]:
+			k.box((hinge + leaf) * 0.5 + A * (-sd * 0.1) + Vector3(0, lh * by, 0), Vector3(0.04, 0.16, L * 0.44) if horiz else Vector3(L * 0.44, 0.16, 0.04), c("metalDark"))
+		k.mid = MeshKit.WOOD
 	_parapet(k, base, A, O, L, T, h, yaw)
 
 func _tower(k: MeshKit, base: Vector3, r: float, h: float) -> void:
@@ -648,8 +711,10 @@ func _facade(k: MeshKit, a: Vector3, b: Vector3, out: Vector3, y0: float, y1: fl
 		k.mid = MeshKit.WOOD
 		var tc := c("timber")
 		var o := out * 0.04
-		k.beam(a + o + Vector3(0, y0 + 0.08, 0), b + o + Vector3(0, y0 + 0.08, 0), 0.16, 0.06, tc)
-		k.beam(a + o + Vector3(0, y1 - 0.08, 0), b + o + Vector3(0, y1 - 0.08, 0), 0.16, 0.06, tc)
+		k.beam(a + o + Vector3(0, y0 + 0.08, 0), b + o + Vector3(0, y0 + 0.08, 0), 0.16, 0.06, tc, out)
+		# верх каркаса — под свесом крыши: скат у самой стены уже ниже карниза
+		var yt := y1 - 0.2
+		k.beam(a + o + Vector3(0, yt - 0.08, 0), b + o + Vector3(0, yt - 0.08, 0), 0.16, 0.06, tc, out)
 		var posts := maxi(2, int(L / 1.15))
 		for i in posts + 1:
 			var p := a + along * (L * i / posts) + o
@@ -659,10 +724,10 @@ func _facade(k: MeshKit, a: Vector3, b: Vector3, out: Vector3, y0: float, y1: fl
 				var fw := f2 * n - 0.5
 				near_win = absf(fw - roundf(fw)) < 0.3
 			if not near_win or i == 0 or i == posts:
-				k.beam(p + Vector3(0, y0, 0), p + Vector3(0, y1, 0), 0.15, 0.06, tc)
+				k.beam(p + Vector3(0, y0, 0), p + Vector3(0, yt, 0), 0.15, 0.06, tc, out)
 			if quality > 1 and (i == 1 or i == posts - 1):
 				var q := a + along * (L * (i + (1 if i == 1 else -1)) / posts) + o
-				k.beam(p + Vector3(0, y0, 0), q + Vector3(0, y1, 0), 0.12, 0.05, tc)
+				k.beam(p + Vector3(0, y0, 0), q + Vector3(0, yt - 0.1, 0), 0.12, 0.05, tc, out)
 		k.mid = MeshKit.PLAIN
 
 func _house(k: MeshKit, s: Dictionary, kind: String) -> void:
@@ -762,10 +827,16 @@ func _house(k: MeshKit, s: Dictionary, kind: String) -> void:
 	var side := B * Vector3(1, 0, 0)
 	k.mid = MeshKit.WOOD
 	k.beam(dp + Vector3(0, 0, 0), dp + Vector3(0, dh, 0), 1.1, 0.08, c("door"))
+	# козырёк — только если помещается под свесом крыши (у низких хижин его заменяет сам свес)
+	var ro0 := 0.55 if kind == "cottage" else 0.4
+	var slope := rise / (ld * 0.5 + jet)
+	var top_lim := (f1 - 0.3) if two else (wh - minf(0.9, ro0) * slope - (0.35 if kind == "cottage" else 0.16))
+	var canopy := dh + 0.75 <= top_lim
 	if quality > 0:
 		for sd: float in [-0.6, 0.6]:
 			k.beam(dp + side * sd + fwd * 0.05, dp + side * sd + fwd * 0.05 + Vector3(0, dh + 0.1, 0), 0.14, 0.12, c("timber"))
 		k.beam(dp - side * 0.7 + fwd * 0.05 + Vector3(0, dh + 0.1, 0), dp + side * 0.7 + fwd * 0.05 + Vector3(0, dh + 0.1, 0), 0.16, 0.14, c("timber"))
+	if quality > 0 and canopy:
 		k.mid = roof_mid
 		k.gable(dp + fwd * 0.45 + Vector3(0, dh + 0.25, 0), 1.6, 0.9, 0.45, roof, yaw + PI * 0.5, 0.1, c("timber"), 0.06)
 		if kind != "crypt":
@@ -884,8 +955,20 @@ func _prop_parts(k: MeshKit, kind: String, base: Vector3, size: Vector3, s: Dict
 				var x := -size.x * 0.35 + i * size.x * 0.23
 				k.rod(base + Vector3(x, 0.1, 0.1), base + Vector3(x + 0.1, size.y * 0.95, 0.05), 0.04, c("steel"), 4)
 		"anvil":
-			k.box(base, Vector3(0.5, 0.5, 0.5), c("woodDark"))
-			k.box(base + Vector3(0, 0.5, 0), Vector3(size.x, size.y - 0.5, size.z), c("metalDark"), 0.0, false, c("metal"))
+			# колода и наковальня с рогом, а не просто брусок
+			k.mid = MeshKit.BARK
+			k.cyl(base, 0.42, 0.38, 0.6, c("trunk"), 10, false, c("woodLight"))
+			k.mid = MeshKit.METAL
+			var ay := base + Vector3(0, 0.6, 0)
+			k.box(ay, Vector3(0.62, 0.14, 0.42), c("metalDark"))
+			k.box(ay + Vector3(0, 0.14, 0), Vector3(0.34, 0.2, 0.24), c("metalDark"))
+			k.box(ay + Vector3(0.05, 0.34, 0), Vector3(0.78, 0.18, 0.32), c("metalDark"), 0.0, false, c("steel"))
+			k.rod(ay + Vector3(0.44, 0.43, 0), ay + Vector3(0.82, 0.47, 0), 0.12, c("metalDark"), 8, 0.02)
+			# молот на колоде
+			k.mid = MeshKit.WOOD
+			k.rod(base + Vector3(-0.25, 0.62, 0.3), base + Vector3(0.2, 0.62, 0.45), 0.03, c("wood"), 5)
+			k.mid = MeshKit.METAL
+			k.box(base + Vector3(-0.3, 0.6, 0.28), Vector3(0.14, 0.12, 0.1), c("metal"))
 		"pump":
 			k.box(base, Vector3(size.x, 0.4, size.z + 0.4), c("stoneDark"))
 			k.cyl(base + Vector3(0, 0.4, 0), 0.55, 0.55, size.y * 0.9, c("copper"), 10, false, c("metal"))
@@ -1019,7 +1102,7 @@ func _giant(k: MeshKit, s: Dictionary, t: Dictionary) -> void:
 	var cr: float = t.get("cr", 96) * S
 	for p in t.get("pads", []):
 		var pc := P(p.x, p.y, p.z)
-		var pr: float = p.r * S * 0.62
+		var pr: float = p.r * S * 0.78  # как у столкновения (topR) — без невидимого уступа
 		var dir := Vector3(pc.x - base.x, 0, pc.z - base.z).normalized()
 		k.mid = MeshKit.BARK
 		k.curve([base + Vector3(0, pc.y - 2.0, 0) + dir * r * 0.5, base + dir * (pr * 0.6 + r) + Vector3(0, pc.y - 0.6, 0), pc - Vector3(0, 0.4, 0), pc + dir * pr * 1.1 + Vector3(0, 0.6, 0)], r * 0.36, r * 0.12, c("trunk"), 7)
@@ -1042,6 +1125,7 @@ func _fire(k: MeshKit, base: Vector3, sc: float) -> void:
 
 func _dummy(x: float, y: float) -> void:
 	var kit := MeshKit.new()
+	kit.auto = auto_mid()
 	var o := Vector3.ZERO
 	kit.rod(o, o + Vector3(0, 2.0, 0), 0.08, c("woodDark"))
 	kit.blob(o + Vector3(0, 1.45, 0), Vector3(0.38, 0.55, 0.3), c("hay"), x, 0.1)
@@ -1081,6 +1165,7 @@ func _thing(t: Dictionary) -> void:
 			_box_shape(base + Vector3(0, 0.36, 0), Vector3(l, 0.72, 0.72), null, -a)
 		"rib":
 			var sc: float = t.get("s", 1.0)
+			# ребро — дуга поперёк хребта (вдоль Z); столбы столкновения стоят у её концов
 			var rad := 4.2 * sc
 			var prev := base + Vector3(0, 0, -rad)
 			for i in range(1, 9):
@@ -1146,28 +1231,67 @@ func _thing(t: Dictionary) -> void:
 				for jx: float in [-1.1, 1.1]:
 					k.cyl(base + jb * Vector3(jx, -1.0, jz), 0.12, 0.12, 1.4, c("woodDark"), 6)
 			k.mid = MeshKit.PLAIN
-			_box_shape(base + Vector3(0, 0.15, 0), Vector3(2.4, 0.2, 9.0), null, -0.6)
+			_box_shape(base + Vector3(0, 0.25, 0), Vector3(2.4, 0.2, 9.0), null, -0.6)
 		"boat":
+			_hull(k, base + Vector3(0, -0.15, 0), 4.2, 1.5, 0.7)
 			k.mid = MeshKit.WOOD
-			k.box(base + Vector3(0, -0.1, 0), Vector3(4.0, 0.6, 1.5), c("woodDark"), 0.0, false, c("wood"), 0.85)
-			k.box(base + Vector3(0, 0.45, 0), Vector3(0.3, 0.06, 1.4), c("wood"))
+			for bx: float in [-0.7, 0.6]:
+				k.box(base + Vector3(bx, 0.3, 0), Vector3(0.3, 0.06, 1.2), c("wood"))
+			k.rod(base + Vector3(-0.2, 0.45, -0.5), base + Vector3(1.6, 0.0, -1.2), 0.04, c("woodLight"), 5)
 			k.mid = MeshKit.PLAIN
 			_box_shape(base + Vector3(0, 0.2, 0), Vector3(4.0, 0.6, 1.5))
 		"sailboat":
+			_hull(k, base + Vector3(0, -0.2, 0), 6.2, 2.1, 0.95)
 			k.mid = MeshKit.WOOD
-			k.box(base + Vector3(0, -0.1, 0), Vector3(6.0, 0.8, 2.0), c("woodDark"), 0.0, false, c("wood"), 0.85)
+			k.box(base + Vector3(0, 0.25, 0), Vector3(4.4, 0.06, 1.5), c("woodLight"))
 			k.mid = MeshKit.PLAIN
 			_box_shape(base + Vector3(0, 0.3, 0), Vector3(6.0, 0.8, 2.0))
-			k.rod(base + Vector3(0, 0.5, 0), base + Vector3(0, 7.0, 0), 0.1, c("woodDark"))
-			k.sheet(base + Vector3(0.1, 6.8, 0), base + Vector3(2.6, 1.4, 0), base + Vector3(0.1, 1.4, 0), base + Vector3(0.1, 6.8, 0), c("tent"))
+			k.mid = MeshKit.WOOD
+			k.rod(base + Vector3(0, 0.25, 0), base + Vector3(0, 7.0, 0), 0.1, c("woodDark"))
+			k.rod(base + Vector3(0, 1.5, 0), base + Vector3(2.7, 1.45, 0), 0.06, c("woodDark"))
+			# парус чуть выгнут ветром: два треугольника с прогибом
+			k.mid = MeshKit.CANVAS
+			var bel := Vector3(0, 0, 0.35)
+			k.sheet(base + Vector3(0.12, 6.8, 0), base + Vector3(1.3, 4.1, 0) + bel, base + Vector3(0.12, 4.1, 0) + bel * 0.4, base + Vector3(0.12, 6.8, 0), c("tent"))
+			k.sheet(base + Vector3(0.12, 4.1, 0) + bel * 0.4, base + Vector3(1.3, 4.1, 0) + bel, base + Vector3(2.6, 1.55, 0), base + Vector3(0.12, 1.55, 0), c("tent"))
+			k.mid = MeshKit.PLAIN
 		"spine":
 			for i in 7:
-				k.blob(base + Vector3(i * 1.1 - 3.0, 0.5 + sin(i * 0.6) * 0.3, 0), Vector3(0.55, 0.5, 0.5), c("bone"), i, 0.08)
+				# позвонки лежат на земле (низ чуть утоплен), а не висят над ней
+				k.blob(base + Vector3(i * 1.1 - 3.0, 0.38 + sin(i * 0.6) * 0.1, 0), Vector3(0.55, 0.5, 0.5), c("bone"), i, 0.08)
 			_box_shape(base + Vector3(0, 0.5, 0), Vector3(7.6, 1.0, 1.0))
 		"chest":
 			_chest(t)
 		"berry":
 			_berry(t)
+
+## Корпус лодки: заострённые нос и корма, борта с развалом, внутри — тёмное дерево
+func _hull(k: MeshKit, base: Vector3, L: float, W: float, H: float) -> void:
+	k.mid = MeshKit.WOOD
+	var n := 10
+	var top: Array = []
+	var bot: Array = []
+	for i in n + 1:
+		var t := -1.0 + 2.0 * i / n
+		var hw := W * 0.5 * pow(maxf(0.0, 1.0 - t * t), 0.6)
+		var sheer := H + absf(t) * absf(t) * 0.25  # нос и корма чуть выше
+		top.append([base + Vector3(t * L * 0.5, sheer, -hw), base + Vector3(t * L * 0.5, sheer, hw)])
+		bot.append([base + Vector3(t * L * 0.46, absf(t) * 0.15, -hw * 0.45), base + Vector3(t * L * 0.46, absf(t) * 0.15, hw * 0.45)])
+	var ctr := base + Vector3(0, H * 0.5, 0)
+	for i in n:
+		for sd in 2:
+			var a: Vector3 = top[i][sd]
+			var b: Vector3 = top[i + 1][sd]
+			var c2: Vector3 = bot[i + 1][sd]
+			var d2: Vector3 = bot[i][sd]
+			k.quad(a, b, c2, d2, c("woodDark"), ctr)
+			var away := ctr + (Vector3(0, 0, -6.0) if sd == 0 else Vector3(0, 0, 6.0)) + Vector3(0, 6.0, 0)
+			k.quad(a, b, c2, d2, c("wood").darkened(0.25), away)
+		k.quad(bot[i][0], bot[i + 1][0], bot[i + 1][1], bot[i][1], c("wood").darkened(0.2), base + Vector3(0, 5, 0))
+		k.quad(bot[i][0], bot[i + 1][0], bot[i + 1][1], bot[i][1], c("woodDark"), base - Vector3(0, 5, 0))
+		# планширь
+		for sd in 2:
+			k.beam(top[i][sd], top[i + 1][sd], 0.1, 0.08, c("wood"))
 
 func _small(s: Array) -> void:
 	var k := kit_at(s[1], s[2])
@@ -1193,7 +1317,11 @@ func _bridge(b: Dictionary, pier := false) -> void:
 	var base := P(cx, cy)
 	var size := Vector3(b.w * S, 0.25, b.h * S)
 	k.box(base + Vector3(0, 0.02, 0), size, c("wood"), 0.0, false, c("woodLight"))
+	# настил держит героя (верх чуть ниже досок — капсула въезжает на него с берега)
+	_box_shape(base + Vector3(0, 0.11, 0), Vector3(size.x, 0.22, size.z))
 	if pier: return
+	for sx: float in [-0.5, 0.5]:
+		_box_shape(base + Vector3(size.x * sx, 0.6, 0), Vector3(0.16, 1.2, size.z))
 	for sx: float in [-0.5, 0.5]:
 		var x: float = size.x * sx
 		k.rod(base + Vector3(x, 1.0, -size.z * 0.5), base + Vector3(x, 1.0, size.z * 0.5), 0.07, c("woodDark"), 4)
@@ -1205,6 +1333,7 @@ func _bridge(b: Dictionary, pier := false) -> void:
 # ---------- то, что меняется по ходу игры ----------
 func _chest(t: Dictionary) -> void:
 	var kit := MeshKit.new()
+	kit.auto = auto_mid()
 	kit.box(Vector3.ZERO, Vector3(0.9, 0.55, 0.6), c("wood"), 0.0, false, c("woodDark"))
 	kit.box(Vector3(0, 0.55, 0), Vector3(0.95, 0.12, 0.65), Color.html("#c9a24a"))
 	kit.box(Vector3(0, 0.25, 0.31), Vector3(0.14, 0.18, 0.04), Color.html("#ffe08a"), 0.0, true)
@@ -1219,6 +1348,7 @@ func _chest(t: Dictionary) -> void:
 
 func _berry(t: Dictionary) -> void:
 	var kit := MeshKit.new()
+	kit.auto = auto_mid()
 	kit.blob(Vector3(0, 0.45, 0), Vector3(0.65, 0.5, 0.65), c("leafDark"), t.x, 0.2)
 	for i in 6:
 		var a := i * 1.05

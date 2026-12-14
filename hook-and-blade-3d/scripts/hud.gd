@@ -188,6 +188,8 @@ func _release_all() -> void:
 	btn_ids.clear()
 	for k in pressed.keys(): _btn(k, false)
 	player.in_move = Vector2.ZERO
+	player.in_climb = false
+	player.in_hook = false
 
 # ---------- касания ----------
 func _hit_button(p: Vector2) -> String:
@@ -204,7 +206,7 @@ func _btn(name: String, on: bool) -> void:
 
 func _input(e: InputEvent) -> void:
 	if e is InputEventScreenTouch:
-		if blocked(): return
+		if blocked() and e.pressed: return
 		if e.pressed:
 			var b := _hit_button(e.position)
 			if b != "":
