@@ -1,0 +1,106 @@
+extends Node3D
+## Житель: ходит по своему маршруту, поворачивается к герою, говорит.
+## Координаты x, y, z — в пикселях мира, как в веб-версии (кат-сцены и задания пишутся в них).
+
+const S := 1.0 / 15.0
+
+var npc_name := ""
+var aid := ""             # ключ из CAST для временных актёров
+var lines: Array = []
+var li := 0
+var x := 0.0
+var y := 0.0
+var z := 0.0
+var patrol = null
+var ti := 1
+var wait := 0.0
+var held := false
+var temp := false
+var kid := false
+var scarecrow := false
+var goal = null           # {x, y, speed}
+var yaw := 0.0
+var walking := false
+var body: Node3D
+
+func setup(d: Dictionary) -> void:
+	npc_name = d.get("name", "")
+	aid = d.get("aid", "")
+	lines = d.get("lines", ["…"])
+	x = d.get("x", 0.0)
+	y = d.get("y", 0.0)
+	z = d.get("z", 0.0)
+	patrol = d.get("patrol", null)
+	kid = d.get("kid", false)
+	scarecrow = d.get("scarecrow", false)
+	var look: Dictionary = d.get("look", {})
+	body = preload("res://scripts/humanoid.gd").new()
+	body.setup(look, false, kid)
+	add_child(body)
+	yaw = PI if randf() < 0.5 else 0.0
+	sync()
+
+func sync() -> void:
+	position = Vector3(x * S, z * S, y * S)
+	rotation.y = yaw
+
+func face_to(dx: float, dy: float) -> void:
+	if absf(dx) + absf(dy) > 0.01: yaw = atan2(-dx, -dy)
+
+## шаг к цели; true — дошёл
+func step(dt: float) -> bool:
+	if goal == null: return true
+	var dx: float = goal.x - x
+	var dy: float = goal.y - y
+	var d := sqrt(dx * dx + dy * dy)
+	var s: float = goal.get("speed", 60.0) * dt
+	if d <= s:
+		x = goal.x
+		y = goal.y
+		goal = null
+		return true
+	x += dx / d * s
+	y += dy / d * s
+	face_to(dx, dy)
+	walking = true
+	return false
+
+func tick(dt: float, hero: Vector2, cam_pos: Vector3) -> void:
+	walking = false
+	var far := position.distance_to(cam_pos) > 120.0
+	visible = not far
+	if held:
+		if goal != null: step(dt)
+	else:
+		var pd := Vector2(hero.x - x, hero.y - y).length()
+		if scarecrow:
+			face_to(hero.x - x, hero.y - y)
+		elif pd < 90.0:
+			face_to(hero.x - x, hero.y - y)
+		elif patrol != null:
+			if wait > 0.0:
+				wait -= dt
+			else:
+				var t: Array = patrol[ti]
+				var dx: float = t[0] - x
+				var dy: float = t[1] - y
+				var d := sqrt(dx * dx + dy * dy)
+				if d < 3.0:
+					ti = 1 - ti
+					wait = randf_range(1.5, 3.5)
+				else:
+					var sp := 55.0 if kid else 36.0
+					x += dx / d * sp * dt
+					y += dy / d * sp * dt
+					face_to(dx, dy)
+					walking = true
+	if far: return
+	rotation.y = lerp_angle(rotation.y, yaw, minf(1.0, dt * 8.0))
+	position = Vector3(x * S, z * S, y * S)
+	if not scarecrow:
+		body.animate(dt, "walk" if walking else "idle", 2.4 if walking else 0.0)
+
+func next_line() -> String:
+	var l: String = lines[li % lines.size()]
+	li += 1
+	return l

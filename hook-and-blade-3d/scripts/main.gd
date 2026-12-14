@@ -1,0 +1,1069 @@
+extends Node3D
+## Главный узел игры: собирает мир, героя, камеру, жителей, Колоссов,
+## кат-сцены, задания и интерфейс и связывает их между собой.
+## Правила взяты из веб-версии (main.js), единицы правил — пиксели мира.
+
+const S := 1.0 / 15.0
+const ROLL := ["walker", "walker", "crawler", "stalker", "leaper", "howler"]
+const CELL := 700.0
+
+var world: Node3D
+var player: CharacterBody3D
+var cam: Node3D
+var hud: CanvasLayer
+var cine: CanvasLayer
+var missions: CanvasLayer
+var sun: DirectionalLight3D
+var env: Environment
+var sky_mat: ShaderMaterial
+
+var npcs: Array = []
+var colossi: Array = []
+var scene_cols: Array = []
+var hunted := false
+
+var anchor_grid := {}             # Vector2i -> [Vector3]
+var _anchors_cache: Array = []
+var _anchors_frame := -1
+
+var buff := {"dmg": 0.0, "wind": 0.0, "herb": 0.0}
+var lure = null                   # {x, y, t}
+var scan_t := 0.0
+var save_t := 0.0
+var hitstop := 0.0
+var cur_action = null
+var roar_seen := false
+
+# метки заданий в мире
+var mark_pool: Array = []
+var ring_pool: Array = []
+var mark_mat: StandardMaterial3D
+
+# автотест
+var auto_t := 0.0
+var auto_step := 0
+
+var started := false
+var splash: CanvasLayer
+
+func _ready() -> void:
+	if G.baking:
+		for q in 3:
+			G.settings.quality = q
+			var w = preload("res://scripts/world.gd").new()
+			add_child(w)
+			w.bake(ProjectSettings.globalize_path("res://baked/q%d/" % q))
+			w.free()
+			print("BAKED q", q)
+		get_tree().quit()
+		return
+	# экран загрузки, пока строится мир
+	splash = CanvasLayer.new()
+	splash.layer = 20
+	var bg := ColorRect.new()
+	bg.color = Color("#1d1826")
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	splash.add_child(bg)
+	var lb := Label.new()
+	lb.text = "КРЮК И КЛИНОК\n\nзагрузка…"
+	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lb.add_theme_font_size_override("font_size", 40)
+	lb.add_theme_color_override("font_color", Color("#ffe08a"))
+	splash.add_child(lb)
+	add_child(splash)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var t0 := Time.get_ticks_msec()
+	_make_env()
+	world = preload("res://scripts/world.gd").new()
+	world.name = "World"
+	add_child(world)
+	print("BUILD_MS ", Time.get_ticks_msec() - t0)
+	_build_anchors()
+
+	cam = preload("res://scripts/camera_rig.gd").new()
+	cam.name = "Cam"
+	add_child(cam)
+	player = preload("res://scripts/player.gd").new()
+	player.name = "Hero"
+	player.main = self
+	player.cam = cam
+	player.world = world
+	add_child(player)
+	cam.target = player
+	var start: Dictionary = G.W.start
+	var pos: Array = G.hero.get("pos", [])
+	if pos.size() >= 2 and not G.autotest: player.set_px(pos[0], pos[1], 0.0)
+	else: player.set_px(start.x, start.y, 0.0)
+	cam.yaw = PI
+	cam.snap()
+	player.died.connect(_on_died)
+	player.hurt.connect(func(_d: float): hud.hurt_flash = 0.5)
+
+	for d in G.W.npcs: add_npc(d)
+	var i := 0
+	for z in G.W.zones:
+		var kind: String = z.get("kind", "brute" if z.get("big", false) else ROLL[randi() % ROLL.size()])
+		var c = _new_col(kind, z.x + randf_range(-200, 200), z.y + randf_range(-200, 200), z, i)
+		c.keep_out()
+		colossi.append(c)
+		i += 1
+
+	cine = preload("res://scripts/cine.gd").new()
+	cine.main = self
+	cine.CAST = G.STORY.CAST
+	add_child(cine)
+	missions = preload("res://scripts/missions.gd").new()
+	missions.main = self
+	missions.cine = cine
+	add_child(missions)
+	hud = preload("res://scripts/hud.gd").new()
+	hud.main = self
+	hud.player = player
+	add_child(hud)
+	G.toast.connect(func(t: String, sec: float): toast(t, sec))
+
+	mark_mat = StandardMaterial3D.new()
+	mark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mark_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mark_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mark_mat.vertex_color_use_as_albedo = true
+	mark_mat.albedo_color = Color(1, 1, 1, 0.55)
+	if G.autoshot.find("gal") >= 0:
+		missions.started = true
+		G.set_hour(12.0)
+	_update_light(0.0)
+	splash.queue_free()
+	started = true
+	print("READY_MS ", Time.get_ticks_msec() - t0)
+
+# ---------- окружение: небо, солнце, туман ----------
+func _make_env() -> void:
+	sun = DirectionalLight3D.new()
+	sun.light_color = Color(1.0, 0.96, 0.88)
+	sun.light_energy = 0.8
+	sun.shadow_enabled = int(G.settings.get("quality", 1)) > 0
+	sun.directional_shadow_max_distance = 90.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.rotation = Vector3(deg_to_rad(-48), deg_to_rad(-35), 0)
+	add_child(sun)
+	var we := WorldEnvironment.new()
+	env = Environment.new()
+	var sky := Sky.new()
+	sky_mat = ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky.gdshader")
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.36, 0.37, 0.48)
+	env.ambient_light_energy = 1.0
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.78, 0.85, 0.9)
+	env.fog_density = 0.0016
+	env.fog_sky_affect = 0.0
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	we.environment = env
+	add_child(we)
+
+func _update_light(_dt: float) -> void:
+	var dk := G.darkness()
+	var h := G.hour()
+	# солнце ходит по небу днём, ночью свет — лунный
+	var day_k := clampf((h - 6.0) / 13.0, 0.0, 1.0)
+	var elev := lerpf(28.0, 62.0, sin(day_k * PI))
+	sun.rotation = Vector3(deg_to_rad(-lerpf(elev, 50.0, dk)), deg_to_rad(lerpf(-80.0, 40.0, day_k)), 0)
+	var eve := clampf(1.0 - absf(h - 19.0) / 1.6, 0.0, 1.0) + clampf(1.0 - absf(h - 5.5) / 1.2, 0.0, 1.0)
+	var sc := Color(1.0, 0.96, 0.88).lerp(Color(1.0, 0.66, 0.42), clampf(eve, 0.0, 1.0) * (1.0 - dk))
+	sun.light_color = sc.lerp(Color(0.55, 0.64, 0.95), dk)
+	sun.light_energy = lerpf(0.8, 0.22, dk)
+	env.ambient_light_color = Color(0.36, 0.37, 0.48).lerp(Color(0.13, 0.15, 0.26), dk)
+	env.fog_light_color = Color(0.78, 0.85, 0.9).lerp(Color(0.86, 0.62, 0.5), eve * 0.4 * (1.0 - dk)).lerp(Color(0.08, 0.1, 0.18), dk)
+	sky_mat.set_shader_parameter("sun_dir", -sun.global_transform.basis.z if dk < 0.5 else sun.global_transform.basis.z)
+	sky_mat.set_shader_parameter("night", dk)
+	sky_mat.set_shader_parameter("top_col", Color(0.42, 0.62, 0.86).lerp(Color(0.05, 0.06, 0.15), dk))
+	sky_mat.set_shader_parameter("hor_col", Color(0.8, 0.86, 0.9).lerp(Color(0.98, 0.7, 0.5), eve * 0.6 * (1.0 - dk)).lerp(Color(0.1, 0.12, 0.22), dk))
+	RenderingServer.global_shader_parameter_set("night_k", dk)
+
+# ---------- зацепки ----------
+func _build_anchors() -> void:
+	for a in G.W.anchors:
+		var k := Vector2i(int(floor(a[0] / CELL)), int(floor(a[1] / CELL)))
+		if not anchor_grid.has(k): anchor_grid[k] = []
+		anchor_grid[k].append(G.p3(a[0], a[1], a[2]))
+
+func anchor_points() -> Array:
+	var f := Engine.get_physics_frames()
+	if f == _anchors_frame: return _anchors_cache
+	_anchors_frame = f
+	_anchors_cache = []
+	var p: Vector2 = player.px()
+	var ck := Vector2i(int(floor(p.x / CELL)), int(floor(p.y / CELL)))
+	for dx in range(-1, 2):
+		for dy in range(-1, 2):
+			for v in anchor_grid.get(ck + Vector2i(dx, dy), []):
+				_anchors_cache.append([v, null])
+	var pp := player.global_position
+	for c in colossi:
+		if not c.alive or c.state == "dying": continue
+		if c.global_position.distance_to(pp) > 90.0: continue
+		_anchors_cache.append([c.core.global_position, c.core])
+		_anchors_cache.append([c.neck.global_position, c.neck])
+		for n in c.thighs + c.shins + c.uarms + c.farms:
+			_anchors_cache.append([n.global_position, n])
+	return _anchors_cache
+
+# ---------- жители и Колоссы ----------
+func add_npc(d: Dictionary):
+	var n = preload("res://scripts/npc.gd").new()
+	add_child(n)
+	n.setup(d)
+	npcs.append(n)
+	return n
+
+func remove_npc(n) -> void:
+	npcs.erase(n)
+	if is_instance_valid(n): n.queue_free()
+
+func _new_col(kind: String, x: float, y: float, zone: Dictionary, id: int):
+	var c = preload("res://scripts/colossus.gd").new()
+	add_child(c)
+	c.setup(kind, x, y, zone, id)
+	return c
+
+func spawn_col(kind: String, x: float, y: float, tag: String, hunt: bool, hp_mul: float):
+	var id := 0
+	for c in colossi: id = maxi(id, c.id + 1)
+	var c = _new_col(kind, x + randf_range(-40, 40), y + randf_range(-40, 40), {"x": x, "y": y, "r": 320}, id)
+	c.tag = tag
+	c.once = true
+	c.hunt = hunt
+	if hp_mul != 1.0:
+		c.max_hp = round(c.max_hp * hp_mul)
+		c.hp = c.max_hp
+	c.keep_out()
+	c.sync()
+	colossi.append(c)
+	return c
+
+func despawn(prefix: String) -> void:
+	for c in colossi:
+		if c.tag.begins_with(prefix) and c.alive:
+			c.alive = false
+			c.once = true
+			c.state = "wander"
+
+func scene_colossus(kind: String, x: float, y: float, a: float):
+	var c = _new_col(kind, x, y, {"x": x, "y": y, "r": 10}, -1)
+	c.x = x
+	c.y = y
+	c.a = a
+	c.scene = true
+	c.state = "wander"
+	c.st = 0.0
+	c.sync()
+	scene_cols.append(c)
+	return c
+
+func scene_fire(x: float, y: float) -> Node3D:
+	var n := Node3D.new()
+	n.position = G.p3(x, y)
+	for k in 5:
+		var mi := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.0
+		cm.bottom_radius = randf_range(0.6, 1.3)
+		cm.height = randf_range(1.6, 3.4)
+		cm.radial_segments = 7
+		cm.rings = 1
+		mi.mesh = cm
+		mi.material_override = world.mat_fire
+		mi.position = Vector3(randf_range(-2, 2), cm.height * 0.5, randf_range(-1.4, 1.4))
+		mi.set_meta("base", mi.position.y)
+		n.add_child(mi)
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.6, 0.3)
+	l.light_energy = 2.5
+	l.omni_range = 14.0
+	l.position.y = 2.0
+	n.add_child(l)
+	n.set_meta("fire", true)
+	add_child(n)
+	return n
+
+func scene_light(x: float, y: float, r: float) -> Node3D:
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.8, 0.5)
+	l.light_energy = 1.6
+	l.omni_range = maxf(6.0, r * S * 1.4)
+	l.position = G.p3(x, y, 40)
+	add_child(l)
+	return l
+
+# ---------- связи для кат-сцен и заданий ----------
+func set_clock(h: float) -> void:
+	G.set_hour(h)
+
+func shake(n: float) -> void:
+	cam.shake = maxf(cam.shake, n)
+
+func sound(_name: String) -> void:
+	pass
+
+func toast(t: String, sec := 2.4) -> void:
+	if hud: hud.toast(t, sec)
+
+func on_cine(on: bool) -> void:
+	if on:
+		hud._release_all()
+		player.in_hook = false
+		player.detach(false)
+	else:
+		cam.override = false
+		cam.snap()
+
+func save() -> void:
+	var p: Vector2 = player.px()
+	G.hero["pos"] = [p.x, p.y]
+	G.save_game(missions.serialize())
+
+func set_quality(q: int) -> void:
+	if int(G.settings.get("quality", 1)) == q: return
+	G.settings.quality = q
+	save()
+	toast("Перестраиваю мир…", 2.0)
+	await get_tree().process_frame
+	get_tree().reload_current_scene()
+
+# ---------- кнопки ----------
+func on_button(name: String, on: bool) -> void:
+	if not started: return
+	if hud.blocked() and name != "menu": return
+	match name:
+		"atk":
+			if on: player.attack()
+		"hook":
+			player.in_hook = on
+			if on: player.shoot_hook()
+		"steam":
+			if on: player.steam()
+		"jump":
+			player.in_climb = on
+			if on: player.jump_or_climb_pressed()
+		"act":
+			if on and cur_action != null: do_action(cur_action)
+		"menu":
+			if on: hud.open_menu()
+		"map":
+			if on: hud.open_map()
+
+func _unhandled_input(e: InputEvent) -> void:
+	if not started: return
+	if not (e is InputEventKey) or e.echo: return
+	var on: bool = e.pressed
+	match e.physical_keycode:
+		KEY_SPACE: on_button("jump", on)
+		KEY_J, KEY_ENTER: on_button("atk", on)
+		KEY_K: on_button("hook", on)
+		KEY_L: on_button("steam", on)
+		KEY_E: on_button("act", on)
+		KEY_M:
+			if on and hud.map_open: hud.close_map()
+			elif on: on_button("map", true)
+		KEY_ESCAPE:
+			if on and hud.menu_open: hud.close_menu()
+			elif on: on_button("menu", true)
+
+# ---------- кнопка «Использовать» ----------
+func find_action():
+	if cine.active or missions.busy(): return null
+	if player.mode == "dead": return null
+	var ma = missions.action()
+	if ma != null: return ma
+	var p: Vector2 = player.px()
+	var z: float = player.pz()
+	if player.mode == "ground":
+		for n in npcs:
+			if absf(z - n.z) < 20.0 and Vector2(n.x - p.x, n.y - p.y).length() < 60.0 and not n.held:
+				return {"kind": "talk", "n": n, "label": "Говорить"}
+		for c in world.chests:
+			if c.node.visible and absf(z - c.z) < 26.0 and Vector2(c.x - p.x, c.y - p.y).length() < 40.0:
+				return {"kind": "chest", "c": c, "label": "Открыть"}
+		for b in world.berries:
+			if b.t <= 0.0 and z < 10.0 and Vector2(b.x - p.x, b.y - p.y).length() < 34.0:
+				return {"kind": "berry", "b": b, "label": "Съесть"}
+		var d: Dictionary = G.W.tavern.door
+		if z < 4.0 and Vector2(d.x - p.x, d.y - p.y).length() < 40.0:
+			return {"kind": "tavern", "label": "Поесть"}
+		for pm in G.W.pumps:
+			if z < 4.0 and Vector2(pm.x - p.x, pm.y + 8.0 - p.y).length() < 46.0:
+				return {"kind": "pump", "label": "Накачать"}
+		for h in G.W.havens:
+			if z < 8.0 and Vector2(h.ax - p.x, h.ay - p.y).length() < 52.0:
+				return {"kind": "haven", "h": h, "label": h.act}
+	if player.reload_t <= 0.0 and player.tanks > 0 and player.gas < 60.0 and player.mode != "climb":
+		return {"kind": "reload", "label": "Сменить"}
+	return null
+
+func do_action(a: Dictionary) -> void:
+	var k: String = a.kind
+	if k.begins_with("m-"):
+		missions.do_action(a)
+		return
+	match k:
+		"talk":
+			var n = a.n
+			n.face_to(player.px().x - n.x, player.px().y - n.y)
+			if missions.talk(n): return
+			missions.sub_q.append({"key": "", "who": {"name": n.npc_name, "col": "#ffe08a"}, "text": n.next_line()})
+		"chest":
+			var c: Dictionary = a.c
+			c.node.visible = false
+			G.flags["chest:" + str(c.id)] = true
+			var n := 3 + randi() % 3
+			G.stats.chests += 1
+			G.stats.shards += n
+			toast("Тайник! +%d осколков" % n, 2.2)
+			_burst(c.node.global_position + Vector3(0, 0.5, 0), Color("#ffe08a"), 16)
+			G.gain_xp(40)
+			save()
+		"berry":
+			var b: Dictionary = a.b
+			b.t = 90.0
+			b.node.visible = false
+			if player.hp < player.max_hp():
+				player.hp = minf(player.max_hp(), player.hp + 15.0)
+				toast("Ягоды. Кисло, но полезно", 1.8)
+			else: toast("Ягоды. Вкусно и бесполезно.", 1.6)
+		"tavern":
+			if player.hp >= player.max_hp():
+				toast("Трактир «Тёплый котёл». Сыт, спасибо.", 1.8)
+			elif G.stats.shards < 1:
+				player.hp = minf(player.max_hp(), player.hp + 20.0)
+				toast("Похлёбка в долг: +20 здоровья", 1.8)
+			else:
+				G.stats.shards -= 1
+				player.hp = player.max_hp()
+				toast("Жаркое и квас за 1 осколок: здоровье полное", 2.0)
+		"pump":
+			if player.gas >= 100.0 and player.tanks >= player.max_tanks():
+				toast("Баллоны и так полные", 1.4)
+			else:
+				player.gas = 100.0
+				player.tanks = player.max_tanks()
+				player.reload_t = 1.2
+				toast("Баллоны накачаны", 1.6)
+		"reload":
+			player.tanks -= 1
+			player.gas = 100.0
+			player.reload_t = 0.9
+			toast("Баллон сменён (запасных: %d)" % player.tanks, 1.4)
+		"haven": _use_haven(a.h)
+
+func _use_haven(h: Dictionary) -> void:
+	match h.id:
+		"forge":
+			buff.dmg = 180.0
+			toast("Клинки заточены: +25% урона на 3 минуты", 2.4)
+		"mill":
+			buff.wind = 180.0
+			toast("Попутный ветер: +20% к скорости на 3 минуты", 2.4)
+		"doves":
+			toast("Голуби облетели округу. Колоссы рядом — на мини-карте.", 2.6)
+			buff["see"] = 90.0
+		"tower":
+			buff["see"] = 90.0
+			toast("Отсюда видно всё: Колоссы на карте 90 секунд", 2.6)
+		"herbs":
+			player.hp = player.max_hp()
+			buff.herb = 120.0
+			toast("Горький отвар. Раны затягиваются на глазах (2 минуты)", 2.6)
+		"well":
+			if G.stats.shards < 1:
+				toast("Нужен 1 осколок, чтобы бросить в колодец", 1.8)
+				return
+			G.stats.shards -= 1
+			var r := randf()
+			if r < 0.4:
+				G.gain_xp(120)
+				toast("Из колодца пахнуло теплом. +120 опыта", 2.4)
+			elif r < 0.65:
+				G.stats.shards += 3
+				toast("На дне блеснуло: +3 осколка", 2.4)
+			elif r < 0.85:
+				player.hp = player.max_hp()
+				toast("Вода исцеляет: здоровье полное", 2.4)
+			elif r < 0.95:
+				G.hero.pts += 1
+				toast("Колодец исполнил желание: +1 очко навыка!", 2.8)
+			else: toast("Тишина. Только эхо смеётся в ответ…", 2.4)
+			save()
+		"post":
+			if G.stats.shards < 1:
+				toast("Повозка стоит 1 осколок", 1.8)
+				return
+			var p: Vector2 = player.px()
+			var best = null
+			var bd := INF
+			for sp in G.W.safePoints:
+				var d := Vector2(sp.x - p.x, sp.y - p.y).length()
+				if d > 600.0 and d < bd and Vector2(sp.x - G.W.start.x, sp.y - G.W.start.y).length() < 400.0:
+					bd = d
+					best = sp
+			if best == null: best = G.W.safePoints[0]
+			G.stats.shards -= 1
+			player.set_px(best.x, best.y, 0.0)
+			cam.snap()
+			toast("Повозка довезла: " + str(best.name), 2.2)
+			save()
+		"chapel":
+			if not G.is_night():
+				player.hp = minf(player.max_hp(), player.hp + 30.0)
+				toast("Тишина и свечи. +30 здоровья", 2.2)
+			else:
+				G.set_hour(6.0)
+				player.hp = player.max_hp()
+				toast("Ты проспал до рассвета. Силы вернулись.", 2.6)
+				save()
+		"beacon":
+			lure = {"x": h.x, "y": h.y, "t": 60.0}
+			toast("Костёр пылает: Колоссы вокруг идут на огонь (60 с)", 2.6)
+		"junk":
+			if G.flags.get("chestmap", false):
+				toast("Карта тайников уже у тебя — открой карту", 1.8)
+			elif G.stats.shards < 2:
+				toast("Карта стоит 2 осколка", 1.8)
+			else:
+				G.stats.shards -= 2
+				G.flags["chestmap"] = true
+				toast("Старьёвщик продал карту: тайники отмечены на карте", 2.8)
+				save()
+
+# ---------- награды и бой ----------
+func reward(m: Dictionary) -> void:
+	var r: Dictionary = m.get("reward", {})
+	if r.has("weapon"):
+		if not G.hero.weapons.has(r.weapon):
+			G.hero.weapons.append(r.weapon)
+			G.hero.dmg = float(G.hero.dmg) * 1.15
+			toast("Новое оружие: клинки бьют на 15% сильнее", 2.6)
+		else: G.stats.shards += 8
+	if r.has("shards"): G.stats.shards += int(r.shards)
+	if r.has("hp"):
+		G.hero.hp_bonus += int(r.hp)
+		player.hp = player.max_hp()
+	if r.has("rope"): G.hero.rope += int(r.rope)
+	if r.has("pts"): G.hero.pts += int(r.pts)
+	for _u in r.get("upm", []): G.hero.motor += 1
+	G.gain_xp(60)
+	toast("Задание выполнено! " + str(r.get("text", m.get("title", ""))), 3.4)
+	save()
+
+func _in_arc(p: Vector2, yaw: float, tx: float, ty: float, r: float, arc := 2.2) -> bool:
+	var d := Vector2(tx - p.x, ty - p.y)
+	if d.length() > r: return false
+	if d.length() < 14.0: return true
+	var face := Vector2(-sin(yaw), -cos(yaw))
+	return absf(face.angle_to(d)) < arc * 0.5 + 0.3
+
+func blade_hit(p) -> void:
+	var pp: Vector2 = p.px()
+	var pz: float = p.pz()
+	var hit := false
+	var reach := 46.0
+	for d in world.dummies:
+		if pz < 40.0 and _in_arc(pp, p.face_yaw, d.x, d.y, reach + 10.0):
+			d.wob = 1.0
+			d.hits += 1
+			G.stats.dummyHits += 1
+			hit = true
+			_burst(G.p3(d.x, d.y, 30), Color("#e0c160"), 10)
+	var speed: float = p.velocity.length()
+	var base := 40.0 * float(G.hero.dmg) * (1.25 if buff.dmg > 0.0 else 1.0)
+	for c in colossi:
+		if not c.alive or c.state == "dying": continue
+		var cp: Vector3 = c.core_pos()
+		var cpx := Vector2(cp.x / S, cp.z / S)
+		var cz := cp.y / S
+		var part := ""
+		if absf(pz - cz) < 70.0 and cpx.distance_to(pp) < 56.0 + c.H * 0.1: part = "core"
+		elif pz < 70.0 and _in_arc(pp, p.face_yaw, c.x, c.y, reach + c.body_r() / S): part = "leg"
+		if part == "": continue
+		hit = true
+		if part == "core":
+			var fast := speed > 20.0
+			var dmg := base * (1.0 + speed / 20.0) * (1.5 if fast else 1.0)
+			_burst(cp, Color("#4ff0d1"), 18)
+			if fast: toast("Удар на скорости по ядру!", 1.2)
+			if c.hurt("core", dmg): _kill(c)
+		else:
+			_burst(p.global_position + Vector3(0, 1.0, 0) - p.model.global_transform.basis.z * 1.2, Color("#f4f1fa"), 10)
+			var was: String = c.state
+			c.hurt("leg", 30.0 * (1.25 if buff.dmg > 0.0 else 1.0))
+			if c.state == "stagger" and was != "stagger": toast("Колосс рухнул на колено — бей в ядро!", 2.0)
+	for n in npcs:
+		if pz < 30.0 and Vector2(n.x - pp.x, n.y - pp.y).length() < reach + 14.0 and not n.held:
+			missions.sub_q.append({"key": "", "who": {"name": n.npc_name, "col": "#ffb0a0"}, "text": ["Эй! Убери железку!", "Я гражданский! Гражданский я!", "Мама!", "Тренируйся на соломе, Стриж!"][randi() % 4]})
+	if hit:
+		hitstop = 0.05
+		shake(4.0)
+
+func _kill(c) -> void:
+	shake(10.0)
+	var K: Dictionary = G.KINDS[c.kind]
+	G.stats.kills += 1
+	G.stats.shards += int(K.shards)
+	_burst(c.core_pos(), Color("#4ff0d1"), 30)
+	toast("%s повержен! +%d осколков" % [K.name, int(K.shards)], 2.6)
+	G.gain_xp(int(K.xp))
+
+func _col_event(e: Dictionary) -> void:
+	var p: Vector2 = player.px()
+	var pz: float = player.pz()
+	var d := Vector2(e.x - p.x, e.y - p.y).length()
+	var calm: bool = cine.active or missions.busy()
+	match e.type:
+		"stomp":
+			if d < 900.0: shake(maxf(2.0, 14.0 - d / 60.0))
+			if d < 900.0: _dust(G.p3(e.x, e.y), e.r * S)
+			var k: float = (p.x - e.x) / e.r
+			var m: float = (p.y - e.y) / (e.r * 0.75)
+			if not calm and k * k + m * m < 1.0 and pz < 40.0: player.hurt_by(e.get("dmg", 25.0), G.p3(e.x, e.y))
+		"swipe":
+			var da := wrapf(atan2(p.y - e.y, p.x - e.x) - e.a, -PI, PI)
+			if not calm and d < e.r and absf(da) < 1.3 and pz < e.h: player.hurt_by(e.get("dmg", 20.0), G.p3(e.x, e.y))
+		"roar", "scream":
+			var kind: String = e.get("kind", "walker")
+			var K: Dictionary = G.KINDS.get(kind, {})
+			if e.type == "scream" and d < 1900.0:
+				shake(maxf(3.0, 12.0 - d / 150.0))
+				toast("Плакальщик воет — на зов идут все Колоссы вокруг!", 3.0)
+			if d < 800.0:
+				if K.has("tip") and not G.flags.get("seen:" + kind, false):
+					G.flags["seen:" + kind] = true
+					roar_seen = true
+					toast(K.tip, 4.0)
+				elif not roar_seen:
+					roar_seen = true
+					toast("Колосс тебя заметил! Беги, лезь повыше — или руби ноги.", 3.2)
+
+func respawn() -> void:
+	var p: Vector2 = player.px()
+	var b: Dictionary = G.W.safePoints[0]
+	var bd := INF
+	for s in G.W.safePoints:
+		var d := Vector2(s.x - p.x, s.y - p.y).length()
+		if d < bd:
+			bd = d
+			b = s
+	player.set_px(b.x, b.y, 0.0)
+	player.hp = player.max_hp()
+	player.gas = 100.0
+	player.tanks = player.max_tanks()
+	cam.snap()
+	toast("Очнулся: " + str(b.name), 2.2)
+
+func _on_died() -> void:
+	missions.event("dead")
+	toast("Ты погиб…", 2.0)
+
+# ---------- эффекты ----------
+func _burst(pos: Vector3, col: Color, n: int) -> void:
+	if int(G.settings.get("quality", 1)) == 0: n = n / 2
+	var pr := CPUParticles3D.new()
+	pr.one_shot = true
+	pr.emitting = false
+	pr.amount = maxi(4, n)
+	pr.lifetime = 0.5
+	pr.explosiveness = 1.0
+	pr.direction = Vector3.UP
+	pr.spread = 180.0
+	pr.initial_velocity_min = 3.0
+	pr.initial_velocity_max = 8.0
+	pr.gravity = Vector3(0, -9, 0)
+	pr.scale_amount_min = 0.6
+	pr.scale_amount_max = 1.2
+	var m := BoxMesh.new()
+	m.size = Vector3(0.12, 0.12, 0.12)
+	var mt := StandardMaterial3D.new()
+	mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mt.albedo_color = col
+	m.material = mt
+	pr.mesh = m
+	pr.position = pos
+	add_child(pr)
+	pr.emitting = true
+	get_tree().create_timer(1.2).timeout.connect(pr.queue_free)
+
+func _dust(pos: Vector3, r: float) -> void:
+	var pr := CPUParticles3D.new()
+	pr.one_shot = true
+	pr.amount = 24
+	pr.lifetime = 0.9
+	pr.explosiveness = 1.0
+	pr.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	pr.emission_ring_axis = Vector3.UP
+	pr.emission_ring_radius = r * 0.6
+	pr.emission_ring_inner_radius = r * 0.4
+	pr.emission_ring_height = 0.1
+	pr.direction = Vector3(0, 0.3, 0)
+	pr.spread = 180.0
+	pr.flatness = 0.8
+	pr.initial_velocity_min = 4.0
+	pr.initial_velocity_max = 9.0
+	pr.damping_min = 6.0
+	pr.damping_max = 8.0
+	pr.scale_amount_min = 1.2
+	pr.scale_amount_max = 2.4
+	var m := SphereMesh.new()
+	m.radius = 0.5
+	m.height = 1.0
+	m.radial_segments = 6
+	m.rings = 3
+	var mt := StandardMaterial3D.new()
+	mt.albedo_color = Color(0.85, 0.8, 0.69, 0.6)
+	mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.material = mt
+	pr.mesh = m
+	pr.position = pos + Vector3(0, 0.3, 0)
+	add_child(pr)
+	pr.emitting = true
+	get_tree().create_timer(1.5).timeout.connect(pr.queue_free)
+
+# ---------- метки заданий: столбы света и кольца ----------
+func _pillar() -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.5
+	cm.bottom_radius = 0.9
+	cm.height = 40.0
+	cm.radial_segments = 10
+	cm.rings = 1
+	cm.cap_top = false
+	cm.cap_bottom = false
+	mi.mesh = cm
+	var m := mark_mat.duplicate()
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+func _ring() -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 2.6
+	tm.outer_radius = 3.1
+	tm.rings = 24
+	tm.ring_segments = 6
+	mi.mesh = tm
+	mi.material_override = mark_mat.duplicate()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+func _world_marks(t: float) -> Array:
+	var marks: Array = missions.world_marks()
+	var np := 0
+	var ri := 0
+	var pp := player.global_position
+	for m in marks:
+		var pos := G.p3(m.x, m.y, m.get("z", 0.0))
+		if m.kind == "ring":
+			if ri >= ring_pool.size(): ring_pool.append(_ring())
+			var r: MeshInstance3D = ring_pool[ri]
+			ri += 1
+			r.visible = true
+			r.position = pos
+			r.rotation = Vector3(PI * 0.5, t * 0.6, 0)
+			r.material_override.albedo_color = Color(1.0, 0.88, 0.4, 0.9 if m.get("next", false) else 0.35)
+			continue
+		if pos.distance_to(pp) > 380.0: continue
+		if np >= mark_pool.size(): mark_pool.append(_pillar())
+		var mi: MeshInstance3D = mark_pool[np]
+		np += 1
+		mi.visible = true
+		mi.position = pos + Vector3(0, 20.0, 0)
+		var col := Color("#ffe08a")
+		if m.kind == "start": col = Color.html(m.col)
+		elif m.kind == "area": col = Color("#ff7a5a")
+		col.a = 0.32 + 0.08 * sin(t * 3.0)
+		mi.material_override.albedo_color = col
+	for k in range(np, mark_pool.size()): mark_pool[k].visible = false
+	for k in range(ri, ring_pool.size()): ring_pool[k].visible = false
+	return marks
+
+# ---------- кадр ----------
+func _physics_process(dt: float) -> void:
+	if not started: return
+	if cine.log_open() or hud.menu_open or hud.map_open:
+		return
+	if hitstop > 0.0:
+		hitstop -= dt
+		return
+	G.clock_t += dt
+	for k in buff:
+		if buff[k] > 0.0: buff[k] -= dt
+	player.speed_mul = 1.2 if buff.wind > 0.0 else 1.0
+	if buff.herb > 0.0 and player.mode != "dead": player.hp = minf(player.max_hp(), player.hp + 1.5 * dt)
+	if lure != null:
+		lure.t -= dt
+		if lure.t <= 0.0: lure = null
+	cine.update(dt)
+	missions.update(dt)
+	var busy: bool = cine.active or missions.busy()
+	cur_action = find_action()
+
+	if busy:
+		player.in_move = Vector2.ZERO
+		player.in_hook = false
+	player.held = player.held if cine.active else false
+	player.tick(dt)
+	if not busy: player.find_target()
+	else: player.aim_ok = false
+
+	# сквозь Колосса не пройти
+	var pp: Vector3 = player.global_position
+	for c in colossi:
+		if not c.alive or c.state == "dying": continue
+		if player.pz() > c.H * 0.7: continue
+		var d := Vector2(pp.x - c.position.x, pp.z - c.position.z)
+		var m: float = c.body_r()
+		if d.length() < m and d.length() > 0.01:
+			var v := d.normalized() * m
+			player.global_position.x = c.position.x + v.x
+			player.global_position.z = c.position.z + v.y
+
+	# Колоссы
+	var p: Vector2 = player.px()
+	var pin := {"x": p.x, "y": p.y, "z": player.pz(), "dead": player.mode == "dead" or busy}
+	var night := G.is_night()
+	var dead_list := []
+	for c in colossi:
+		if lure != null and c.alive and c.state == "wander" and Vector2(c.x - lure.x, c.y - lure.y).length() < 2600.0:
+			c.wx = lure.x
+			c.wy = lure.y
+		for e in c.think(dt, pin, night, colossi): _col_event(e)
+		if not c.alive and c.once:
+			dead_list.append(c)
+			continue
+		c.sync()
+		var far: bool = c.global_position.distance_to(cam.camera.global_position) > 330.0
+		c.visible = c.alive and not far
+		if c.visible: c.animate(dt)
+	for c in dead_list:
+		colossi.erase(c)
+		c.queue_free()
+	for c in scene_cols.duplicate():
+		if not is_instance_valid(c):
+			scene_cols.erase(c)
+			continue
+		c.sync()
+		c.animate(dt)
+
+	# жители, чучела, ягоды
+	var cp: Vector3 = cam.camera.global_position
+	for n in npcs: n.tick(dt, p, cp)
+	for d in world.dummies:
+		d.wob *= exp(-3.0 * dt)
+		d.node.rotation.z = sin(Time.get_ticks_msec() * 0.02) * d.wob * 0.25
+	for b in world.berries:
+		if b.t > 0.0:
+			b.t -= dt
+			if b.t <= 0.0: b.node.visible = true
+	# огонь кат-сцен
+	for f in cine.fires:
+		if is_instance_valid(f):
+			for ch in f.get_children():
+				if ch is MeshInstance3D: ch.scale.y = 0.8 + 0.3 * sin(Time.get_ticks_msec() * 0.013 + ch.position.x * 5.0)
+				elif ch is OmniLight3D: ch.light_energy = 2.2 + randf() * 0.8
+
+	scan_t += dt
+	if scan_t > 0.25 and not busy:
+		scan_t = 0.0
+		_scan()
+	save_t += dt
+	if save_t > 8.0:
+		save_t = 0.0
+		save()
+	if G.autotest: _autotest(dt)
+
+func _scan() -> void:
+	if player.mode == "dead": return
+	var p: Vector2 = player.px()
+	for s in G.W.sites:
+		var key := "site:" + str(s.name)
+		if not G.flags.get(key, false) and Vector2(s.x - p.x, s.y - p.y).length() < s.r:
+			G.flags[key] = true
+			toast(("Безопасное место: " if s.get("safe", false) else "Место: ") + str(s.name), 2.6)
+	if player.on_roof:
+		G.flags["roof"] = true
+		missions.event("roof")
+
+func _process(dt: float) -> void:
+	if not started: return
+	_update_light(dt)
+	var busy: bool = cine.active
+	cam.tick(dt, 0.0 if busy else player.velocity.length())
+	var t := Time.get_ticks_msec() * 0.001
+	var marks := _world_marks(t)
+	# сведения для интерфейса
+	var p: Vector2 = player.px()
+	var info := {}
+	info.quest = missions.current()
+	var bs = missions.boss()
+	if bs != null and Vector2(bs.x - p.x, bs.y - p.y).length() < 1800.0:
+		info.boss = {"name": G.KINDS[bs.kind].name, "k": bs.hp / bs.max_hp}
+	info.marks = missions.markers()
+	info.targets = missions.targets()
+	var cl := []
+	var see: bool = buff.get("see", 0.0) > 0.0
+	for c in colossi:
+		if c.alive and c.state != "dying" and (see or Vector2(c.x - p.x, c.y - p.y).length() < 1400.0):
+			cl.append({"x": c.x, "y": c.y})
+	info.colossi = cl
+	var sm := []
+	var cpos: Vector3 = cam.camera.global_position
+	for m in marks:
+		if m.kind == "ring" and not m.get("next", false): continue
+		var pos := G.p3(m.x, m.y, m.get("z", 0.0)) + Vector3(0, 3.0, 0)
+		var dist := pos.distance_to(player.global_position)
+		if m.kind == "start" and dist > 500.0: continue
+		var col := Color("#ffe08a")
+		if m.kind == "start": col = Color.html(m.col)
+		sm.append({"pos": pos, "col": col, "letter": m.get("letter", ""), "dist": dist})
+	for tv in info.targets:
+		var pos := G.p3(tv.x, tv.y, 0.0) + Vector3(0, 3.0, 0)
+		var dup := false
+		for q in sm:
+			if q.pos.distance_to(pos) < 2.0: dup = true
+		if not dup: sm.append({"pos": pos, "col": Color("#ffe08a"), "letter": "", "dist": pos.distance_to(player.global_position)})
+	info.screen_marks = sm
+	info.action = cur_action.label if cur_action != null else ""
+	hud.tick(dt, info)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and started:
+		if hud.map_open: hud.close_map()
+		elif hud.menu_open: hud.close_menu()
+		elif cine.log_open(): cine.close_log()
+		else: hud.open_menu()
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
+		if started: save()
+
+# ---------- автотест: проходит кусок игры и снимает экран ----------
+func _shot(name: String) -> void:
+	if G.autoshot == "" or DisplayServer.get_name() == "headless": return
+	get_viewport().get_texture().get_image().save_png(G.autoshot + name + ".png")
+	print("SHOT ", name)
+
+var gallery: Array = []
+
+func _gallery(dt: float) -> void:
+	auto_t += dt
+	if auto_step == 0:
+		auto_step = 1
+		missions.started = true
+		var kinds: Array = G.KINDS.keys()
+		var i := 0
+		for kd in kinds:
+			var c = scene_colossus(kd, 6000.0 + i * 260.0, 2000.0, PI * 0.5)
+			c.state = "wander"
+			gallery.append(c)
+			i += 1
+		player.set_px(6000.0, 2300.0)
+		player.held = true
+		cam.override = true
+		hud.visible = false
+		return
+	var idx := int(auto_t / 1.2)
+	if idx < gallery.size():
+		var c = gallery[idx]
+		var hm: float = c.H * S
+		cam.ov_look = G.p3(c.x, c.y, c.H * 0.55)
+		cam.ov_pos = G.p3(c.x + c.H * 0.35, c.y + c.H * 1.05, c.H * 0.75)
+		if fmod(auto_t, 1.2) > 1.0 and not c.has_meta("shot"):
+			c.set_meta("shot", true)
+			_shot("g_" + c.kind)
+	elif idx == gallery.size():
+		# люди крупно
+		player.set_px(6000.0, 2300.0)
+		player.face_yaw = 0.0
+		player.model.rotation.y = 0.2
+		var hp3: Vector3 = player.global_position
+		cam.ov_pos = hp3 + Vector3(1.0, 1.5, -2.6)
+		cam.ov_look = hp3 + Vector3(0, 1.1, 0)
+		if fmod(auto_t, 1.2) > 1.0 and not has_meta("hs"):
+			set_meta("hs", true)
+			_shot("g_hero")
+	else:
+		get_tree().quit()
+
+func _autotest(dt: float) -> void:
+	if G.autoshot.find("gal") >= 0:
+		_gallery(dt)
+		return
+	auto_t += dt
+	match auto_step:
+		0:
+			if auto_t > 3.0:
+				_shot("cine")
+				auto_step = 1
+		1:
+			if cine.active: cine.skip()
+			if auto_t > 4.0 and not cine.active:
+				auto_step = 2
+				auto_t = 0.0
+		2:
+			if cine.active: cine.skip()
+			if auto_t > 1.5:
+				_shot("game")
+				cam.yaw += 2.2
+				auto_step = 3
+				auto_t = 0.0
+		3:
+			player.in_move = Vector2(0, -1)
+			if auto_t > 2.0:
+				player.in_move = Vector2.ZERO
+				_shot("walk")
+				# к ближайшему Колоссу
+				var c = colossi[0]
+				player.set_px(c.x + 500.0, c.y + 300.0, 0.0)
+				cam.yaw = atan2(500.0, 300.0)
+				cam.pitch = -0.1
+				cam.snap()
+				auto_step = 4
+				auto_t = 0.0
+		4:
+			if auto_t > 2.0:
+				_shot("colossus")
+				var c = colossi[0]
+				var cp: Vector3 = c.core_pos()
+				var dir: Vector3 = (cp - cam.camera.global_position).normalized()
+				cam.yaw = atan2(-dir.x, -dir.z)
+				cam.pitch = asin(clampf(dir.y, -1, 1))
+				auto_step = 5
+				auto_t = 0.0
+		5:
+			if auto_t > 0.3 and auto_t < 0.4:
+				on_button("hook", true)
+			if auto_t > 1.4:
+				_shot("hook")
+				on_button("hook", false)
+				var d: Dictionary = world.dummies[0]
+				player.set_px(d.x, d.y + 30.0, 0.0)
+				player.face_yaw = 0.0
+				player.model.rotation.y = 0.0
+				cam.yaw = 0.0
+				cam.snap()
+				auto_step = 6
+				auto_t = 0.0
+		6:
+			if fmod(auto_t, 0.4) < dt: player.attack()
+			if auto_t > 6.0:
+				_shot("dummy")
+				print("DUMMY_HITS ", G.stats.dummyHits, " quest=", missions.current())
+				print("AUTOTEST_OK hp=", player.hp, " mode=", player.mode, " colossi=", colossi.size(), " npcs=", npcs.size())
+				get_tree().quit()

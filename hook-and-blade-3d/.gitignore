@@ -1,0 +1,6 @@
+.godot/
+baked/
+build/
+*.import
+!icon.svg.import
+tools/ground_preview.png
