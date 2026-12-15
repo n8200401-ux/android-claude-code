@@ -105,8 +105,8 @@ func _layout() -> void:
 		panel.position = Vector2(vs.x * 0.5 - 330 * sc, 30 * sc)
 		panel.size = Vector2(660 * sc, vs.y - 60 * sc)
 	if menu:
-		menu.position = Vector2(vs.x * 0.5 - 260 * sc, vs.y * 0.5 - 250 * sc)
-		menu.custom_minimum_size = Vector2(520 * sc, 0)
+		menu.size = Vector2(620 * sc, vs.y - 48 * sc)
+		menu.position = (vs - menu.size) * 0.5
 
 # ---------- меню ----------
 func _build_menu() -> void:
@@ -120,15 +120,24 @@ func _build_menu() -> void:
 	sb.content_margin_bottom = 20
 	menu.add_theme_stylebox_override("panel", sb)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 12)
-	menu.add_child(v)
+	v.add_theme_constant_override("separation", 9)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	menu.add_child(scroll)
+	scroll.add_child(v)
 	var t := Label.new()
 	t.text = "Крюк и клинок"
 	t.add_theme_font_size_override("font_size", 34)
 	t.add_theme_color_override("font_color", Color("#ffe08a"))
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
-	_mbtn(v, "Продолжить", close_menu)
+	var play: HBoxContainer = HBoxContainer.new()
+	v.add_child(play)
+	_mbtn(play, "Продолжить", close_menu)
+	_mbtn(play, "Вдвоём", func():
+		close_menu()
+		open_panel("coop"))
 	_mbtn(v, "История реплик", func():
 		close_menu()
 		main.cine.open_log())
@@ -165,9 +174,11 @@ func _build_menu() -> void:
 		row2.add_child(b)
 	v.add_child(row2)
 	_mbtn(v, "Отложить задание", func():
-		main.missions.abandon()
+		if not main.coop.guest: main.missions.abandon()
+		else: main.toast("Твоё задание на паузе", 1.8)
 		close_menu())
 	_mbtn(v, "Начать игру заново", func():
+		if main.coop.room.socket != null: main.coop.room.leave()
 		G.reset_save()
 		get_tree().reload_current_scene())
 	var help := Label.new()
@@ -179,10 +190,11 @@ func _build_menu() -> void:
 	menu.visible = false
 	add_child(menu)
 
-func _mbtn(v: VBoxContainer, t: String, f: Callable) -> void:
+func _mbtn(v: Container, t: String, f: Callable) -> void:
 	var b := Button.new()
 	b.text = t
 	b.add_theme_font_size_override("font_size", 24)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.custom_minimum_size.y = 60
 	b.pressed.connect(f)
 	v.add_child(b)
@@ -195,6 +207,7 @@ func open_menu() -> void:
 	menu_open = true
 	_menu_text()
 	menu.visible = true
+	_layout()
 	_release_all()
 
 func close_menu() -> void:
@@ -313,6 +326,8 @@ func open_bag(shop: bool = false) -> void:
 	bag.open(player,shop)
 
 func close_panel() -> void:
+	if panel_kind == "coop" and main.coop.room.socket != null and not main.coop.room.host and not main.coop.online:
+		main.coop.room.leave()
 	if bag.visible:
 		bag.hide()
 		if bag.shop:
@@ -372,6 +387,52 @@ func _close_btn() -> void:
 	b.pressed.connect(close_panel)
 	panel_box.add_child(b)
 
+func _coop_panel() -> void:
+	var room: RefCounted = main.coop.room
+	_lbl("Игра вдвоём", 32, GOLD)
+	var status: Label = _lbl(room.status, 21, MINT if room.socket != null else Color("#ffa48a"), true)
+	status.visible = room.status != ""
+	if room.socket == null:
+		_lbl("У хозяина идут задания. Гость помогает в бою и сохраняет свои вещи и опыт.", 18, ICE, true)
+		_mbtn(panel_box,"Создать комнату",func(): room.start(true))
+		_lbl("Есть приглашение?", 20, GOLD)
+		var input: LineEdit = LineEdit.new()
+		input.name = "RoomCode"
+		input.max_length = 32
+		input.placeholder_text = "Введи или вставь код"
+		input.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
+		input.add_theme_font_size_override("font_size",int(24*sc))
+		input.custom_minimum_size.y = 58*sc
+		input.clear_button_enabled = true
+		panel_box.add_child(input)
+		var join: Callable = func():
+			var code: String = input.text
+			input.release_focus()
+			if main.inside or player.mode=="dead":
+				status.visible = true
+				status.text = "Для входа выйди в открытый мир"
+				return
+			room.start(false,code)
+		input.text_submitted.connect(func(_value: String): join.call())
+		_mbtn(panel_box,"Войти по коду",join)
+		_lbl("Для связи используется публичный тестовый сервер EMQX. Игровые данные зашифрованы. Делись кодом только с другом.",16,Color("#c5cdda"),true)
+	else:
+		if room.host and room.ready():
+			_lbl("Код комнаты",18,ICE)
+			var key: String = room.code
+			_lbl("%s  %s  %s  %s" % [key.left(4),key.substr(4,4),key.substr(8,4),key.right(4)],30,GOLD)
+			_mbtn(panel_box,"Скопировать код",func():
+				DisplayServer.clipboard_set(key)
+				main.toast("Код скопирован",1.5)
+				status.text = "Код скопирован")
+		_lbl("Друг отмечен бирюзовым на карте." if room.connected else ("Можешь закрыть окно и играть, пока друг подключается." if room.host else "Дождись подключения или отмени вход."),19,ICE,true)
+		_mbtn(panel_box,"Выйти из комнаты" if room.connected or room.host else "Отменить вход",func(): room.leave())
+
+func _friend_dot(c: CanvasItem, pos: Vector2) -> void:
+	c.draw_circle(pos, 10*sc, INK)
+	c.draw_circle(pos, 7*sc, main.coop.TINT)
+
+
 func _fill_panel() -> void:
 	for ch: Node in panel_box.get_children():
 		panel_box.remove_child(ch)
@@ -379,6 +440,7 @@ func _fill_panel() -> void:
 	var h: Dictionary = G.hero
 	var shards := int(G.stats.shards)
 	match panel_kind:
+		"coop": _coop_panel()
 		"shop":
 			_lbl("Кузница Грома", 30, Color("#ffe08a"))
 			_lbl("Осколков: %d ◆" % shards, 20)
@@ -674,6 +736,9 @@ func _draw_hud() -> void:
 	# здоровье, пар, баллоны
 	var x0 := 24 * sc
 	_status(c)
+	if main.coop.online:
+		var distance: int = roundi(player.position.distance_to(main.coop.destination))
+		_txt(c,Vector2(vs.x-224*sc,48*sc),"Друг  ·  %d м" % distance,int(18*sc),main.coop.TINT)
 	# бафы с оставшимся временем
 	var bx := x0 + 430 * sc
 	for bd in [["dmg", "Заточка", "#ffb070"], ["wind", "Ветер", "#bff7ec"], ["herb", "Отвар", "#9be07a"], ["see", "Зоркость", "#ffe08a"]]:
@@ -790,6 +855,10 @@ func _minimap(c: CanvasItem, o: Vector2, size: float, info: Dictionary) -> void:
 	for col in info.get("colossi", []):
 		var q: Vector2 = to_mm.call(col.x, col.y)
 		if Rect2(o, Vector2(size, size)).has_point(q): c.draw_circle(q, 4 * sc, Color("#e0574a"))
+	if main.coop.online:
+		var peer: Vector3 = main.coop.destination / G.S
+		var mark: Vector2 = to_mm.call(peer.x,peer.z)
+		_friend_dot(c,mark.clamp(o + Vector2.ONE*10*sc,o + Vector2.ONE*(size-10*sc)))
 	# стрелка героя (поворот камеры)
 	var ctr := o + Vector2(size, size) * 0.5
 	var yaw: float = main.cam.yaw
@@ -848,6 +917,11 @@ func _draw_map() -> void:
 	var p: Vector2 = player.px()
 	c.draw_circle(to_m.call(p.x, p.y), 7 * sc, Color.WHITE)
 	c.draw_arc(to_m.call(p.x, p.y), 10 * sc, 0, TAU, 16, Color("#2a2236"), 2)
+	if main.coop.online:
+		var peer: Vector3 = main.coop.destination / G.S
+		var mark: Vector2 = to_m.call(peer.x,peer.z)
+		_friend_dot(c,mark)
+		_txt(c, mark+Vector2(10*sc,-10*sc), "Друг", int(19*sc), main.coop.TINT)
 	# легенда
 	var lx: float = _map_area().x + 16 * sc
 	c.draw_rect(Rect2(Vector2(_map_area().x,0),Vector2(308*sc,vs.y)),INK)

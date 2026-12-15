@@ -373,8 +373,10 @@ func _add(parent: Node3D, k: MeshKit, material: ShaderMaterial = null) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 
+var attack_serial: int = 0
 const ATK := 0.42
 func attack(side: float, kind := "slash", dur := ATK) -> void:
+	attack_serial += 1
 	atk_dur = maxf(0.15, dur)
 	atk_t = atk_dur
 	atk_side = side

@@ -12,6 +12,7 @@ var KINDS: Dictionary = {}      # виды Колоссов
 var ground_tex: ImageTexture
 var river_segs: Array = []      # [ax, ay, bx, by]
 
+var solo_time: float = -1.0
 var clock_t := DAY * 8.0 / 24.0
 var stats := {"dummyHits": 0, "shards": 0, "kills": 0, "chests": 0}
 const Gear = preload("res://scripts/gear.gd")
@@ -139,7 +140,7 @@ const SAVE := "user://save3d.json"
 func save_game(mission_state: Dictionary) -> void:
 	if autotest: return
 	save_mission = mission_state
-	var d := {"clock": clock_t, "stats": stats, "hero": hero, "flags": flags, "m": mission_state, "settings": settings}
+	var d := {"clock": solo_time if solo_time >= 0.0 else clock_t, "stats": stats, "hero": hero, "flags": flags, "m": mission_state, "settings": settings}
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f: f.store_string(JSON.stringify(d))
 

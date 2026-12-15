@@ -7,6 +7,8 @@ const S := 1.0 / 15.0
 const ROLL := ["walker", "walker", "crawler", "stalker", "leaper", "howler"]
 const CELL := 700.0
 
+const Coop = preload("res://scripts/coop.gd")
+var coop: Coop
 var world: Node3D
 var player: CharacterBody3D
 var cam: Node3D
@@ -142,6 +144,9 @@ func _ready() -> void:
 	missions.main = self
 	missions.cine = cine
 	add_child(missions)
+	coop = Coop.new()
+	coop.main = self
+	add_child(coop)
 	hud = preload("res://scripts/hud.gd").new()
 	hud.main = self
 	hud.player = player
@@ -365,6 +370,9 @@ func on_cine(on: bool) -> void:
 		cam.snap()
 
 func save() -> void:
+	if coop != null and coop.guest:
+		G.save_game(missions.serialize())
+		return
 	var p: Vector2 = player.px()
 	G.hero["pos"] = [p.x, p.y, maxf(0.0, player.pz())]
 	if inside: G.hero["pos"] = [G.W.tavern.door.x, G.W.tavern.door.y + 24.0, 0.0]
@@ -446,7 +454,7 @@ func find_action():
 			if not n.has_meta("keeper") and Vector2(n.x - pi2.x, n.y - pi2.y).length() < 34.0:
 				return {"kind": "talk", "n": n, "label": "Говорить"}
 		return null
-	var ma = missions.action()
+	var ma = null if coop.guest else missions.action()
 	if ma != null: return ma
 	var p: Vector2 = player.px()
 	var z: float = player.pz()
@@ -483,7 +491,7 @@ func do_action(a: Dictionary) -> void:
 		"talk":
 			var n = a.n
 			n.face_to(player.px().x - n.x, player.px().y - n.y)
-			if missions.talk(n): return
+			if not coop.guest and missions.talk(n): return
 			if n.npc_name == "Кузнец Гром":
 				hud.open_panel("shop")
 				return
@@ -581,6 +589,9 @@ func _use_haven(h: Dictionary) -> void:
 		"post":
 			hud.open_panel("post")
 		"chapel":
+			if coop.guest and G.is_night():
+				toast("Время меняет хозяин комнаты", 2.0)
+				return
 			if not G.is_night():
 				player.hp = minf(player.max_hp(), player.hp + 30.0)
 				toast("Тишина и свечи. +30 здоровья", 2.2)
@@ -590,6 +601,9 @@ func _use_haven(h: Dictionary) -> void:
 				toast("Ты проспал до рассвета. Силы вернулись.", 2.6)
 				save()
 		"beacon":
+			if coop.guest:
+				toast("Маяк зажигает хозяин комнаты", 2.0)
+				return
 			lure = {"x": h.x, "y": h.y, "t": 60.0}
 			toast("Костёр пылает: Колоссы вокруг идут на огонь (60 с)", 2.6)
 		"junk":
@@ -684,14 +698,14 @@ func melee_hit(p, a: Dictionary) -> void:
 			_burst(cp, Color("#4ff0d1"), 18)
 			add_num(cp + Vector3(0, 1.0, 0), str(int(dmg)), Color("#4ff0d1"), "c%d" % c.get_instance_id())
 			if fast: toast("Удар на скорости по ядру!", 1.2)
-			if c.hurt("core", dmg): _kill(c)
+			if coop.hurt(c, "core", dmg): _kill(c)
 		else:
 			var dmg: float = roundf(base * float(w.leg))
 			var hp3: Vector3 = p.global_position + Vector3(0, 1.0, 0) - p.model.global_transform.basis.z * 1.2
 			_burst(hp3, Color("#f4f1fa"), 10)
 			add_num(hp3 + Vector3(0, 1.4, 0), str(int(dmg)), Color("#fff3c4"), "l%d" % c.get_instance_id())
 			var was: String = c.state
-			c.hurt("leg", dmg)
+			coop.hurt(c, "leg", dmg)
 			if c.state == "stagger" and was != "stagger": toast("Колосс рухнул на колено — бей в ядро!", 2.0)
 	for n in npcs:
 		if pz < 30.0 and Vector2(n.x - pp.x, n.y - pp.y).length() < reach + 14.0 and not n.held:
@@ -777,12 +791,12 @@ func shot_hit(c, part: String, dmg: float, pos: Vector3) -> void:
 	if part == "core":
 		_burst(pos, Color("#4ff0d1"), 4)
 		add_num(pos + Vector3(0, 1.0, 0), str(int(dmg)), Color("#4ff0d1"), "c%d" % c.get_instance_id())
-		if c.hurt("core", dmg): _kill(c)
+		if coop.hurt(c, "core", dmg): _kill(c)
 	else:
 		_burst(pos, Color("#e6e2f0"), 3)
 		add_num(pos + Vector3(0, 1.0, 0), str(int(dmg)), Color("#fff3c4"), "l%d" % c.get_instance_id())
 		var was: String = c.state
-		c.hurt("leg", dmg)
+		coop.hurt(c, "leg", dmg)
 		if c.state == "stagger" and was != "stagger": toast("Колосс рухнул на колено — бей в ядро!", 2.0)
 
 ## всплывающая цифра; одинаковый key за 0.15 с — складываем (дробь)
@@ -936,7 +950,7 @@ func respawn() -> void:
 	toast("Очнулся: " + str(b.name), 2.2)
 
 func _on_died() -> void:
-	missions.event("dead")
+	if not coop.guest: missions.event("dead")
 	toast("Ты погиб…", 2.0)
 
 # ---------- эффекты ----------
@@ -1034,7 +1048,7 @@ func _ring() -> MeshInstance3D:
 	return mi
 
 func _world_marks(t: float) -> Array:
-	var marks: Array = missions.world_marks()
+	var marks: Array = [] if coop.guest else missions.world_marks()
 	var np := 0
 	var ri := 0
 	var pp := player.global_position
@@ -1073,7 +1087,7 @@ func _physics_process(dt: float) -> void:
 	if hitstop > 0.0:
 		hitstop -= dt
 		return
-	G.clock_t += dt
+	if not coop.guest: G.clock_t += dt
 	for k in buff:
 		if buff[k] > 0.0: buff[k] -= dt
 	player.speed_mul = 1.2 if buff.wind > 0.0 else 1.0
@@ -1089,7 +1103,8 @@ func _physics_process(dt: float) -> void:
 		lure.t -= dt
 		if lure.t <= 0.0: lure = null
 	cine.update(dt)
-	missions.update(dt)
+	if coop.guest: missions._tick_subs(dt)
+	else: missions.update(dt)
 	var busy: bool = cine.active or missions.busy()
 	cur_action = find_action()
 
@@ -1122,7 +1137,12 @@ func _physics_process(dt: float) -> void:
 		if lure != null and c.alive and c.state == "wander" and Vector2(c.x - lure.x, c.y - lure.y).length() < 2600.0:
 			c.wx = lure.x
 			c.wy = lure.y
-		for e in c.think(dt, pin, night, colossi): _col_event(e)
+		if coop.guest:
+			coop.smooth(c, dt)
+		else:
+			for e: Dictionary in c.think(dt, coop.target(c, pin) if coop.online else pin, night, colossi):
+				coop.forward(e)
+				_col_event(e)
 		if not c.alive and c.once:
 			dead_list.append(c)
 			continue
@@ -1171,9 +1191,10 @@ func _scan() -> void:
 	if player.mode == "dead": return
 	var p: Vector2 = player.px()
 	# Новые зоны активируются по одной, за пределом видимости игрока.
-	for i in range(outer_zones.size()-1,-1,-1):
+	for i in range(-1 if coop.guest else outer_zones.size()-1,-1,-1):
 		var zone: Dictionary = outer_zones[i]
-		if p.distance_squared_to(Vector2(zone.x,zone.y)) > 3950.0 * 3950.0: continue
+		var center: Vector2 = Vector2(zone.x,zone.y)
+		if p.distance_squared_to(center) > 3950.0 * 3950.0 and (not coop.online or (Vector2(coop.destination.x,coop.destination.z)/S).distance_squared_to(center) > 3950.0 * 3950.0): continue
 		outer_zones.remove_at(i)
 		var uid: int = 0
 		for existing: Node in colossi: uid = maxi(uid,existing.id+1)
@@ -1191,7 +1212,7 @@ func _scan() -> void:
 		if Vector2(sp.x - p.x, sp.y - p.y).length() < 320.0: G.flags["sp:" + str(sp.name)] = true
 	if player.on_roof:
 		G.flags["roof"] = true
-		missions.event("roof")
+		if not coop.guest: missions.event("roof")
 
 func _process(dt: float) -> void:
 	if not started: return
@@ -1203,12 +1224,12 @@ func _process(dt: float) -> void:
 	# сведения для интерфейса
 	var p: Vector2 = player.px()
 	var info := {}
-	info.quest = missions.current()
+	info.quest = {"title":"В гостях", "text":"Исследуйте мир и побеждайте Колоссов вместе"} if coop.guest else missions.current()
 	var bs = missions.boss()
 	if bs != null and Vector2(bs.x - p.x, bs.y - p.y).length() < 1800.0:
 		info.boss = {"name": G.KINDS[bs.kind].name, "k": bs.hp / bs.max_hp}
-	info.marks = missions.markers()
-	info.targets = missions.targets()
+	info.marks = [] if coop.guest else missions.markers()
+	info.targets = [] if coop.guest else missions.targets()
 	var cl := []
 	var see: bool = buff.get("see", 0.0) > 0.0
 	for c in colossi:
@@ -1243,7 +1264,9 @@ func _notification(what: int) -> void:
 		elif cine.log_open(): cine.close_log()
 		else: hud.open_menu()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
-		if started: save()
+		if started:
+			if what == NOTIFICATION_WM_CLOSE_REQUEST and coop.room.socket != null: coop.room.leave()
+			save()
 
 # ---------- автотест: проходит кусок игры и снимает экран ----------
 func _shot(name: String) -> void:
