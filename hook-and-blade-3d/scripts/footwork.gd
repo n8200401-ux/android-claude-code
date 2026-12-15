@@ -48,23 +48,41 @@ func pivot(dt: float, turn: float, free: bool) -> float:
 # p — доля двойного шага с момента касания земли этой ногой.
 func place(p: float, stride: float, pace: float, weight: float, spread: float,
 		travel: Vector3, turn: float, lift: float) -> void:
-	var support: float = minf(0.58, lerpf(0.402, 0.455, pace) / stride)
-	var reach: float = support * stride
-	var stance: float = clampf(p / support, 0.0, 1.0)
-	var swing: float = clampf((p - support) / (1.0 - support), 0.0, 1.0)
-	var heel: float = lerpf(0.23, 0.065, pace)
-	var push: float = lerpf(0.51, 0.92, pace)
+	# Дистанция опоры ограничена длиной ног. В беге основная её часть
+	# остаётся за тазом, при ходьбе пятка ставится немного дальше вперёд.
+	var distance: float = minf(1.12 * stride, lerpf(0.852, 0.795, pace))
+	var support: float = distance / (2.0 * stride)
+	var front: float = distance * lerpf(0.404, 0.218, pace)
+	var back: float = distance - front
+	var heel: float = lerpf(0.18, -0.035, pace)
+	var push: float = lerpf(0.56, 0.93, pace)
 	var height: float = 0.0
-	var z: float = lerpf(-reach, reach, stance)
+	var z: float = 2.0 * stride * p - front
 	if p < support:
-		pitch = heel * (1.0 - smoothstep(0.0, 0.23, stance)) - push * smoothstep(0.56, 1.0, stance)
+		var stance: float = p / support
+		var roll: float = maxf(0.0, (stance - 0.46) / 0.54)
+		pitch = heel * (1.0 - smoothstep(0.0, 0.19, stance)) - push * roll * roll
 	else:
-		# Пятка ещё идёт назад, пока колено уже движется вперёд.
-		z = lerpf(reach, -reach, smoothstep(0.12, 0.91, swing))
-		z += lerpf(0.042, 0.105, pace) * sin(TAU * swing)
-		height = sin(PI * swing) * lerpf(0.078, 0.29 + 0.16 * cos(PI * swing), pace)
-		pitch = -push - lerpf(0.1, 0.24, pace) * sin(PI * swing)
-		pitch = lerpf(pitch, heel, smoothstep(0.26, 0.86, swing))
+		var swing: float = (p - support) / (1.0 - support)
+		# После толчка пятка уходит назад и вверх. К концу переноса
+		# стопа уже движется обратно со скоростью опоры, без удара вперёд.
+		var trail: float = lerpf(0.072, 0.10, pace)
+		var pull: float = lerpf(0.06, 0.065, pace)
+		var sweep: float = 2.0 * stride - distance
+		if swing < trail:
+			z = back + sweep * swing * (1.0 - 0.5 * swing / trail)
+		elif swing > 1.0 - pull:
+			var remaining: float = 1.0 - swing
+			z = -front - sweep * remaining * (1.0 - 0.5 * remaining / pull)
+		else:
+			z = lerpf(back + 0.5 * sweep * trail, -front - 0.5 * sweep * pull, smoothstep(trail, 1.0 - pull, swing))
+		var arc: float = sin(PI * swing)
+		var walk_lift: float = 0.028 + 0.022 * (1.0 - swing)
+		var run_lift: float = 0.08 + 0.82 * (1.0 - swing) * (1.0 - swing)
+		height = arc * lerpf(walk_lift, run_lift, pace)
+		var tuck: float = sin(PI * minf(1.0, swing * 2.0))
+		pitch = -push - lerpf(0.11, 0.37, pace) * tuck * tuck
+		pitch = lerpf(pitch, heel, smoothstep(0.19, 0.795, swing))
 	var rest: Vector3 = Vector3(side * (0.095 + spread), 0, side * 0.05)
 	var spot: Vector3 = rest.rotated(Vector3.UP, yaw).lerp(Vector3(rest.x, 0, z), weight)
 	if p < support and weight > 0.96:

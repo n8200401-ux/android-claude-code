@@ -619,8 +619,8 @@ func animate(dt: float, state: String, speed: float) -> void:
 	_gait = move_toward(_gait, 1.0 if moving else 0.0, dt * (4.0 if moving else (5.0 if ground else 10.0)))
 	var r := smoothstep(4.2, 7.6, speed)               # 0 — шаг, 1 — бег
 	# Длина шага и частота меняются вместе со скоростью, у детей шаг короче.
-	var pace: float = smoothstep(2.6, 8.6, speed)
-	var stride: float = lerpf(0.49, 0.86, smoothstep(0.0, 2.9, speed)) + 1.16 * pace
+	var pace: float = smoothstep(2.25, 7.3, speed)
+	var stride: float = clampf(0.403 + speed * 0.197, 0.5, 2.28)
 	var travel: Vector3 = Vector3.FORWARD * speed * dt
 	var turn: float = 0.0
 	if is_inside_tree():
@@ -663,15 +663,15 @@ func animate(dt: float, state: String, speed: float) -> void:
 	var arm_side := 0.07 + 0.16 * r * g
 	# --- таз: качание вверх-вниз, поворот, перенос веса ---
 	var hip_y := 0.95
-	var support_wave: float = cos(2.0 * phase - 1.45)
-	var walk_height: float = 0.906 - 0.033 * cos(phase * 2.0)
-	var run_height: float = 0.887 - 0.063 * support_wave
+	var support_wave: float = cos(2.0 * phase - 1.02)
+	var walk_height: float = 0.927 - 0.021 * cos(phase * 2.0 - 0.41)
+	var run_height: float = 0.905 - 0.042 * support_wave
 	var bob: float = (lerpf(walk_height, run_height, pace) - 0.95) * g
 	# Таз идёт за выносимым бедром, вес смещается к опорной стопе.
 	var weight: float = -sin(phase + 0.62 * pace) * g
 	var pel_yaw: float = -s * lerpf(0.105, 0.135, pace) * g
-	var pel_roll: float = weight * lerpf(0.041, 0.025, pace)
-	var sway: float = weight * lerpf(0.036, 0.016, pace) + (left_step - right_step) * 0.039
+	var pel_roll: float = weight * lerpf(0.032, 0.019, pace)
+	var sway: float = weight * lerpf(0.029, 0.013, pace) + (left_step - right_step) * 0.039
 	bob -= 0.024 * (left_step + right_step)
 	# --- покой: дыхание, перенос веса с ноги на ногу, взгляд по сторонам ---
 	var idle := (1.0 - g) * (1.0 if ground else 0.0)
