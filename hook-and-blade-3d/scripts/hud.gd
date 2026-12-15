@@ -47,6 +47,10 @@ var menu_open := false
 var menu: PanelContainer
 var map_view: Control
 var font: Font
+const BagView = preload("res://scripts/bag_view.gd")
+const Pack = preload("res://scripts/inventory.gd")
+const ItemIcon = preload("res://scripts/item_icon.gd")
+var bag: BagView
 const Gear = preload("res://scripts/gear.gd")
 var panel: PanelContainer        # кузница / герой / трактир — общее окно со списком
 var panel_box: VBoxContainer
@@ -67,15 +71,20 @@ func _ready() -> void:
 	map_view.mouse_filter = Control.MOUSE_FILTER_STOP
 	map_view.visible = false
 	map_view.draw.connect(_draw_map)
-	map_view.gui_input.connect(func(e: InputEvent):
-		if e is InputEventMouseButton and e.pressed: close_map())
+	map_view.gui_input.connect(_map_input)
 	add_child(map_view)
 	_build_menu()
 	_build_panel()
+	bag = BagView.new()
+	bag.hide()
+	bag.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bag.closed.connect(close_panel)
+	add_child(bag)
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 
 func _layout() -> void:
+	if map_open: map_view.queue_redraw()
 	vs = get_viewport().get_visible_rect().size
 	sc = clampf(vs.y / 720.0, 0.7, 1.6)
 	var r0 := 74.0 * sc
@@ -89,6 +98,7 @@ func _layout() -> void:
 		"menu": {"pos": Vector2(vs.x - 50 * sc, 46 * sc), "r": 30 * sc, "label": ""},
 		"map": {"pos": Vector2(vs.x - 50 * sc - 260 * sc, 46 * sc), "r": 30 * sc, "label": ""},
 		"hero": {"pos": Vector2(vs.x - 50 * sc - 330 * sc, 46 * sc), "r": 30 * sc, "label": ""},
+		"bag": {"pos": Vector2(vs.x - 450 * sc, 46 * sc), "r": 30 * sc, "label": ""},
 		"swap": {"pos": br + Vector2(73, -170) * sc, "r": r0 * 0.55, "label": ""},
 	}
 	if panel:
@@ -192,7 +202,70 @@ func close_menu() -> void:
 	menu.visible = false
 	G.save_game(main.missions.serialize())
 
+var map_zoom: float = 1.0
+var map_center: Vector2
+var map_fingers: Dictionary = {}
+var map_drag: bool = false
+const MAP_KEYS: Array[String] = ["−", "+", "Я", "Всё", "Закрыть"]
+
+func _map_area() -> Vector2:
+	return Vector2(vs.x - 308*sc,vs.y)
+
+func _map_scale() -> float:
+	var area: Vector2 = _map_area()
+	return minf((area.x-12*sc)/G.W.W,(area.y-12*sc)/G.W.H)*map_zoom
+
+func _map_button(i: int) -> Rect2:
+	return Rect2(_map_area().x+sc*(10+71*i),80*sc,64*sc,54*sc) if i<4 else Rect2(vs.x-158*sc,16*sc,140*sc,50*sc)
+
+func _zoom_map(point: Vector2, ratio: float) -> void:
+	var offset: Vector2 = point - _map_area()*0.5
+	var anchor: Vector2 = map_center + offset/_map_scale()
+	map_zoom = clampf(map_zoom * ratio,1.0,8.0)
+	map_center = anchor - offset/_map_scale()
+
+func _map_input(event: InputEvent) -> void:
+	map_view.queue_redraw()
+	if event.device == InputEvent.DEVICE_ID_EMULATION: return
+	if event is InputEventMouseButton or event is InputEventScreenTouch:
+		var touch: bool = event is InputEventScreenTouch
+		var pos: Vector2 = event.position
+		if not event.pressed:
+			if touch: map_fingers.erase(event.index)
+			else: map_drag = false
+			return
+		for i in MAP_KEYS.size():
+			if not _map_button(i).has_point(pos): continue
+			match i:
+				0: map_zoom = maxf(1.0,map_zoom/1.5)
+				1: map_zoom = minf(8.0,map_zoom*1.5)
+				2:
+					map_center = player.px()
+					map_zoom = maxf(4.0,map_zoom)
+				3: map_zoom = 1.0
+				4: close_map()
+			return
+		if pos.x > _map_area().x: return
+		if touch: map_fingers[event.index] = pos
+		elif event.button_index == MOUSE_BUTTON_LEFT: map_drag = true
+		elif event.button_index == MOUSE_BUTTON_WHEEL_UP: _zoom_map(pos,1.3)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: _zoom_map(pos,1.0/1.3)
+	elif event is InputEventMouseMotion and map_drag:
+		map_center -= event.relative / _map_scale()
+	elif event is InputEventScreenDrag and map_fingers.has(event.index):
+		var previous: Vector2 = map_fingers[event.index]
+		map_fingers[event.index] = event.position
+		if map_fingers.size() == 1:
+			map_center -= event.relative / _map_scale()
+		elif map_fingers.size() == 2:
+			for key: int in map_fingers:
+				if key == event.index: continue
+				var other: Vector2 = map_fingers[key]
+				_zoom_map(other,other.distance_to(event.position)/maxf(1.0,other.distance_to(previous)))
+
 func open_map() -> void:
+	map_zoom = 2.0
+	map_center = player.px()
 	map_open = true
 	map_view.visible = true
 	map_view.queue_redraw()
@@ -200,6 +273,8 @@ func open_map() -> void:
 
 func close_map() -> void:
 	map_open = false
+	map_fingers.clear()
+	map_drag = false
 	map_view.visible = false
 
 # ---------- окно: кузница, герой, трактир ----------
@@ -231,7 +306,18 @@ func open_panel(kind: String) -> void:
 	_fill_panel()
 	_layout()
 
+func open_bag(shop: bool = false) -> void:
+	_release_all()
+	panel_open = true
+	panel.visible = false
+	bag.open(player,shop)
+
 func close_panel() -> void:
+	if bag.visible:
+		bag.hide()
+		if bag.shop:
+			open_panel("shop")
+			return
 	panel_open = false
 	panel.visible = false
 	G.save_game(main.missions.serialize())
@@ -287,13 +373,24 @@ func _close_btn() -> void:
 	panel_box.add_child(b)
 
 func _fill_panel() -> void:
-	for ch in panel_box.get_children(): ch.queue_free()
+	for ch: Node in panel_box.get_children():
+		panel_box.remove_child(ch)
+		ch.queue_free()
 	var h: Dictionary = G.hero
 	var shards := int(G.stats.shards)
 	match panel_kind:
 		"shop":
 			_lbl("Кузница Грома", 30, Color("#ffe08a"))
 			_lbl("Осколков: %d ◆" % shards, 20)
+			_row("Склад и скупка", "Забрать вещи, оставить снаряжение или продать артефакты.", "Открыть", true, func(): open_bag(true))
+			_lbl("Припасы", 24, MINT)
+			for key: String in ["wrap","flask"]:
+				var goods: Dictionary = Pack.item(key)
+				var price: int = int(goods.price)
+				_row(goods.name, goods.desc, "Купить %d ◆" % price, shards >= price and Pack.used(h)<Pack.CAPACITY, func():
+					if G.stats.shards >= price and Pack.used(h)<Pack.CAPACITY:
+						G.stats.shards -= price
+						Pack.add(h,key))
 			_lbl("Оружие", 24, Color("#ef8f80"))
 			for w in Gear.WEAPONS:
 				var own: bool = h.weapons.has(w.id)
@@ -307,7 +404,8 @@ func _fill_panel() -> void:
 					if not own:
 						G.hero.weapons[wid] = 0
 						if Gear.weapon(wid).type == "ranged": G.hero.ammo[wid] = int(Gear.weapon(wid).mag)
-						main.toast("Куплено: %s. Смена — кнопкой ⇄" % Gear.weapon(wid).name, 2.4)
+						var carried: bool = Pack.add(G.hero,wid)
+						main.toast("%s — %s" % [Gear.weapon(wid).name, "в рюкзаке" if carried else "на складе у Грома"], 2.4)
 					else:
 						G.hero.weapons[wid] = lvl + 1
 						main.toast("%s: заточка +%d" % [Gear.weapon(wid).name, lvl + 1], 2.0))
@@ -336,16 +434,7 @@ func _fill_panel() -> void:
 					G.hero.pts = int(G.hero.pts) - 1
 					G.hero.skills[kid] = lvl + 1
 					if kid == "vit": player.hp += 15.0)
-			_lbl("Оружие", 24, Color("#8fe3f0"))
-			for w in Gear.WEAPONS:
-				if not h.weapons.has(w.id): continue
-				var wid: String = w.id
-				var cur: bool = str(h.weapon) == wid
-				var lvl := int(h.weapons[wid])
-				_row(w.name + ("  +%d" % lvl if lvl > 0 else ""), w.desc, "В руках" if cur else "Взять", not cur, func():
-					G.hero.weapon = wid
-					player.model.set_weapon(wid)
-					if Gear.weapon(wid).type == "ranged" and not G.hero.ammo.has(wid): G.hero.ammo[wid] = int(Gear.weapon(wid).mag))
+			_row("Рюкзак", "Занято %d из 16 ячеек" % Pack.used(h), "Открыть", true, func(): open_bag())
 		"post":
 			_lbl("Почтовая повозка", 30, Color("#ffe08a"))
 			_lbl("Везёт в любое знакомое безопасное место. 1 ◆ за поездку. Осколков: %d ◆" % shards, 18, Color("#b9b3c6"), true)
@@ -376,6 +465,7 @@ func blocked() -> bool:
 
 func _release_all() -> void:
 	joy_id = -1
+	mouse_look = false
 	look_ids.clear()
 	btn_ids.clear()
 	for k in pressed.keys(): _btn(k, false)
@@ -444,7 +534,7 @@ func _input(e: InputEvent) -> void:
 				if btn_ids.has(-2):
 					_btn(btn_ids[-2], false)
 					btn_ids.erase(-2)
-	elif e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION and mouse_look:
+	elif e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION and mouse_look and not blocked():
 		main.cam.look(e.relative.x * 0.005, e.relative.y * 0.004)
 
 func _key_move() -> Vector2:
@@ -469,9 +559,9 @@ func tick(dt: float, info: Dictionary) -> void:
 	toasts = toasts.filter(func(t): return t.t > 0.0)
 	action_label = info.get("action", "")
 	set_meta("info", info)
-	draw.visible = not main.cine.active
+	draw.visible = not main.cine.active and not bag.visible
 	draw.queue_redraw()
-	if map_open: map_view.queue_redraw()
+
 
 func toast(text: String, sec := 2.4) -> void:
 	for t in toasts:
@@ -531,7 +621,12 @@ func _draw_button(c: CanvasItem, key: String, b: Dictionary, aim: bool) -> void:
 	var detail: String = ""
 	match key:
 		"hook": accent = (MINT if player.aim_node != null else GOLD) if aim else accent
-		"atk", "hero": accent = GOLD
+		"atk":
+			accent = GOLD
+			if G.hero.stowed:
+				label = "ДОСТАТЬ"
+				symbol = "swap"
+		"hero", "bag": accent = GOLD
 		"steam", "map": accent = ICE
 		"act":
 			accent = MINT
@@ -543,8 +638,9 @@ func _draw_button(c: CanvasItem, key: String, b: Dictionary, aim: bool) -> void:
 				accent = MINT
 		"swap":
 			var weapon: Dictionary = player.weapon()
-			label = str(weapon.short)
-			if weapon.type == "ranged":
+			label = "Достать" if G.hero.stowed else "Убрать"
+			if G.hero.stowed: detail = weapon.short
+			elif weapon.type == "ranged":
 				detail = "заряжаю" if player.gun_reload > 0.0 else "%d/%d" % [player.ammo(), int(weapon.mag)]
 			elif int(G.hero.weapons.get(weapon.id, 0)) > 0:
 				detail = "+%d" % int(G.hero.weapons[weapon.id])
@@ -557,7 +653,8 @@ func _draw_button(c: CanvasItem, key: String, b: Dictionary, aim: bool) -> void:
 		c.draw_arc(pos, radius - 6 * sc, -2.38, -0.76, 20, accent, 2 * sc, true)
 	var diameter: float = radius * (1.18 if label.is_empty() else 0.9)
 	var center: Vector2 = pos + Vector2.UP * (0.0 if label.is_empty() else radius * 0.17)
-	_icon(c, symbol, center, diameter * (0.89 if on else 1.0))
+	if key == "bag": ItemIcon.draw(c,"bag",center,diameter/64.0, GOLD)
+	else: _icon(c, symbol, center, diameter * (0.89 if on else 1.0))
 	if not label.is_empty():
 		var fs: int = int((18 if radius > 55 * sc else 14) * sc)
 		if key == "swap" and label.length() > 7: fs = int(12 * sc)
@@ -706,15 +803,24 @@ func _draw_map() -> void:
 	c.draw_rect(Rect2(Vector2.ZERO, vs), Color("#101823"))
 	var W: float = G.W.W
 	var H: float = G.W.H
-	var k := minf((vs.x - 458 * sc) / W, (vs.y - 60 * sc) / H)
-	var o := Vector2(30 * sc, (vs.y - H * k) * 0.5)
+	var k: float = _map_scale()
+	var half: Vector2 = _map_area() * 0.5
+	var extent: Vector2 = (half/k).min(Vector2(W,H)*0.5)
+	map_center = map_center.clamp(extent,Vector2(W,H)-extent)
+	var o: Vector2 = half-map_center*k
 	c.draw_texture_rect(map_tex, Rect2(o, Vector2(W, H) * k), false)
 	var to_m := func(x: float, y: float) -> Vector2: return o + Vector2(x, y) * k
+	var labels: Array[Rect2] = []
 	for s in G.W.sites:
 		var site: Vector2 = to_m.call(s.x, s.y)
-		var width: float = font.get_string_size(s.name, HORIZONTAL_ALIGNMENT_LEFT, -1, int(13 * sc)).x + 6 * sc
-		var pos: Vector2 = Vector2(clampf(site.x - width * 0.5, o.x, o.x + W * k - width), site.y - 21 * sc)
-		_txt(c, pos, s.name, int(13 * sc), Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_CENTER, width)
+		if not Rect2(Vector2.ZERO,_map_area()).has_point(site): continue
+		c.draw_circle(site,3*sc,GOLD)
+		var width: float = font.get_string_size(s.name, HORIZONTAL_ALIGNMENT_LEFT, -1, int(15 * sc)).x + 6 * sc
+		var pos: Vector2 = Vector2(clampf(site.x-width*0.5,0.0,_map_area().x-width), maxf(18*sc,site.y-21*sc))
+		var label: Rect2 = Rect2(pos-Vector2(0,15*sc),Vector2(width,21*sc))
+		if labels.any(func(r: Rect2) -> bool: return r.intersects(label)): continue
+		labels.append(label)
+		_txt(c, pos, s.name, int(15 * sc), Color(1, 1, 1, 0.9), HORIZONTAL_ALIGNMENT_CENTER, width)
 	for s in G.W.safeZones:
 		c.draw_arc(to_m.call(s.x, s.y), s.r * k, 0, TAU, 24, Color("#8fd6b6"), 2)
 	# значки: трактир, кузница, места отдыха, насосы, тайники (если куплена карта)
@@ -725,6 +831,7 @@ func _draw_map() -> void:
 	icon.call(G.W.tavern.door.x, G.W.tavern.door.y, "inn", GOLD)
 	for n in G.W.npcs:
 		if n.name == "Кузнец Гром": icon.call(n.x, n.y, "forge", Color("#ff9985"))
+		if str(n.get("aid","")).begins_with("coach_") and map_zoom >= 3.0: icon.call(n.x,n.y,"swap",MINT)
 	for pm in G.W.pumps: icon.call(pm.x, pm.y, "pump", ICE)
 	for hv in G.W.havens: icon.call(hv.x, hv.y, "haven", MINT)
 	if G.flags.get("chestmap", false):
@@ -742,10 +849,15 @@ func _draw_map() -> void:
 	c.draw_circle(to_m.call(p.x, p.y), 7 * sc, Color.WHITE)
 	c.draw_arc(to_m.call(p.x, p.y), 10 * sc, 0, TAU, 16, Color("#2a2236"), 2)
 	# легенда
-	var lx := o.x + W * k + 24 * sc
-	var ly := 60 * sc
+	var lx: float = _map_area().x + 16 * sc
+	c.draw_rect(Rect2(Vector2(_map_area().x,0),Vector2(308*sc,vs.y)),INK)
+	for i in MAP_KEYS.size():
+		var rect: Rect2 = _map_button(i)
+		c.draw_rect(rect,Color("#294359"))
+		_txt(c,rect.position+Vector2(0,rect.size.y*0.5+7*sc),MAP_KEYS[i],int(20*sc),GOLD,HORIZONTAL_ALIGNMENT_CENTER,rect.size.x)
+	var ly: float = 50 * sc
 	_txt(c, Vector2(lx, ly), "Карта", int(30 * sc), Color("#ffe08a"))
-	ly += 44 * sc
+	ly += 120 * sc
 	var legend: Array = [[Color.WHITE, "ты"], [Color("#ffe08a"), "цель задания"], [Color("#8fd6b6"), "безопасное место"],
 		[Color("#ef8f80"), "буква — начать задание"], [GOLD, "трактир", "inn"], [Color("#ff9985"), "кузница", "forge"],
 		[ICE, "насос для баллонов", "pump"], [MINT, "место силы", "haven"]]
@@ -769,4 +881,4 @@ func _draw_map() -> void:
 		var available: float = vs.x - lx - 12 * sc
 		_wrap(c, Vector2(lx, ly), description, int(13 * sc), Color("#b9b3c6"), available)
 		ly += (35 if font.get_string_size(description, HORIZONTAL_ALIGNMENT_LEFT, -1, int(13 * sc)).x > available else 20) * sc
-	_txt(c, Vector2(lx, vs.y - 30 * sc), "Коснись, чтобы закрыть", int(16 * sc), Color(1, 1, 1, 0.6))
+	_txt(c, Vector2(lx, vs.y - 30 * sc), "Масштаб ×%.1f    ·    Сдвиг пальцем" % map_zoom, int(16 * sc), Color(1, 1, 1, 0.6))

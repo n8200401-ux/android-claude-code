@@ -101,14 +101,20 @@ func weapon() -> Dictionary:
 func ammo() -> int:
 	return int(G.hero.ammo.get(str(G.hero.weapon), 0))
 
-func swap_weapon() -> void:
-	if held or mode == "dead": return
-	var w := Gear.next_weapon(G.hero)
-	model.set_weapon(w.id)
-	combo_i = 0
-	atk_hit_t = -1.0
-	gun_reload = 0.0
-	main.toast(w.name + (" — %d/%d" % [ammo(), int(w.mag)] if w.type == "ranged" else ""), 1.2)
+func equip(id: String) -> bool:
+	if held or mode == "dead" or atk_hit_t >= 0.0 or model.atk_t > 0.0: return false
+	if not G.hero.weapons.has(id) or not G.hero.bag.has(id): return false
+	if id == G.hero.weapon:
+		G.hero.stowed = not G.hero.stowed
+	else:
+		G.hero.weapon = id
+		G.hero.stowed = false
+		combo_i = 0
+		combo_t = 0.0
+		gun_reload = 0.0
+		model.set_weapon(id)
+	model.stowed = G.hero.stowed
+	return true
 
 func px() -> Vector2:
 	return Vector2(position.x / S, position.z / S)
@@ -158,7 +164,10 @@ func _ready() -> void:
 	add_child(hook_head)
 	Gear.migrate(G.hero)
 	st = Gear.stats(G.hero)
+	preload("res://scripts/inventory.gd").migrate(G.hero)
 	model.set_weapon(str(G.hero.weapon))
+	model.stowed = G.hero.stowed
+	model.stow_mix = 1.0 if model.stowed else 0.0
 	hp = max_hp()
 	tanks = max_tanks()
 	gas = steam_max()
@@ -297,6 +306,10 @@ func attack() -> void:
 		main.toast("Оружие в трактире не обнажают", 1.2)
 		return
 	if held or mode == "dead" or mode == "climb" or not rc.is_empty(): return
+	if G.hero.stowed:
+		equip(G.hero.weapon)
+		return
+	if model.stow_mix > 0.0: return
 	var w := weapon()
 	if w.type == "ranged":
 		_fire(w)

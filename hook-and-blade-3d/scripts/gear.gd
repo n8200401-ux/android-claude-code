@@ -144,14 +144,3 @@ static func damage(h: Dictionary, base: float, w: Dictionary, forge: bool) -> fl
 	var st := stats(h)
 	var lvl := int(h.weapons.get(w.id, 0))
 	return base * weapon_mul(lvl) * (float(st.ranged_mul) if w.type == "ranged" else float(st.melee_mul)) * (1.25 if forge else 1.0)
-
-## следующее своё оружие (по порядку списка)
-static func next_weapon(h: Dictionary) -> Dictionary:
-	var own: Array = WEAPONS.filter(func(w): return h.weapons.has(w.id))
-	var i := 0
-	for k in own.size():
-		if own[k].id == h.weapon: i = k
-	var w: Dictionary = own[(i + 1) % own.size()]
-	h.weapon = w.id
-	if w.type == "ranged" and not h.ammo.has(w.id): h.ammo[w.id] = int(w.mag)
-	return w

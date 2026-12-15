@@ -36,6 +36,8 @@ var atk_side := 1.0
 var atk_kind := "slash"   # slash heavy thrust spin shoot throw
 var atk_dur := 0.42
 var aim_t := 0.0          # >0 — держит оружие на прицеле (дальнобойное)
+var stowed: bool = false
+var stow_mix: float = 0.0
 var weapon_id := "blades"
 var wpn: Node3D = null    # оружие в правой руке (кроме парных клинков)
 var _wpn_nodes := {}
@@ -321,7 +323,9 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 			k.cyl(Vector3(0.24 * s2, -0.12, -0.02), 0.075, 0.075, 0.06, metal, 12)
 			k.cyl(Vector3(0.24 * s2, -0.06, -0.02), 0.05, 0.05, 0.02, Color.html("#c07a4a"), 10)
 			k.rod(Vector3(0.24 * s2, -0.09, -0.02), Vector3(0.24 * s2, -0.09, 0.12), 0.02, metal.darkened(0.2), 6)
-			k.box(Vector3(0.27 * s2, -0.5, 0.05), Vector3(0.07, 0.55, 0.16), Color.html("#3c3f48"), 0.0, false, metal)
+			k.box(Vector3(0.27 * s2, -0.57, 0.05), Vector3(0.07, 0.59, 0.16), Color.html("#3c3f48"), 0.0, false, metal)
+			for trim_y: float in [-0.55, -0.035]:
+				k.box(Vector3(0.27 * s2, trim_y, 0.05), Vector3(0.078, 0.024, 0.165), brass)
 			k.rod(Vector3(0.124 * s2, 0.02, 0.176), Vector3(0.124 * s2, 0.36, 0.166), 0.055, Color.html("#c07a4a"), 10)
 			k.ell(Vector3(0.124 * s2, 0.36, 0.166), Vector3(0.055, 0.03, 0.055), Basis(), Color.html("#c07a4a"))
 			k.rod(Vector3(0.124 * s2, 0.38, 0.166), Vector3(0.124 * s2, 0.43, 0.166), 0.015, metal, 6)
@@ -424,8 +428,9 @@ func _carry(s: float, g: float, r: float) -> void:
 			_cr_ra = 0.7 + sw * 0.04
 			_cr_er = -1.0
 			_cr_la = 0.92 + sw * 0.04
-			_cr_el = -1.35
-			_cr_yl = 0.55
+			_cr_el = -0.59
+			_cr_yl = -0.53
+			_cr_yr = 0.31
 			_cr_side = 0.06
 			_cr_bw = -0.45 + 0.15 * r * g
 			_cr_lean = 0.05 * run
@@ -438,9 +443,109 @@ func _carry(s: float, g: float, r: float) -> void:
 			_cr_side = 0.08 + 0.1 * run
 			_cr_bw = -0.7
 
+# Движение идёт от плеча к кисти с задержкой. Сдвоенные предметы и
+# предметы в двух руках сохраняют относительное положение рук.
+func _carry_motion(dt: float, g: float, run: float, acceleration: float) -> void:
+	var stride: float = cos(phase - 0.21)
+	var pulse: float = sin(phase * 2.0 - 0.7)
+	var lag: float = _spr("load", clampf(acceleration * 0.004, -0.1, 0.1), 108.0, 0.79, dt)
+	var drift: float = _spr("wrist", stride * g, 170.0, 0.73, dt)
+	var walk: float = g * (1.0 - run)
+	var bounce: float = g * pulse
+	match weapon_id:
+		"blades":
+			_cr_la -= 0.125 * stride * walk
+			_cr_ra += 0.108 * stride * walk
+			_cr_el += 0.07 * drift * (1.0 - run) - 0.027 * bounce
+			_cr_er -= 0.06 * drift * (1.0 - run) + 0.024 * bounce
+			_cr_bw += 0.024 * bounce - lag * 0.42
+		"great", "hammer", "scythe":
+			var weight: float = 1.2 if weapon_id == "hammer" else (0.82 if weapon_id == "scythe" else 1.0)
+			_cr_ra += 0.055 * drift + lag
+			_cr_er += 0.052 * bounce * weight
+			_cr_bw += (0.032 * drift - 0.04 * bounce - 0.56 * lag) * weight
+			_cr_lean += 0.045 * weight
+		"spear":
+			_cr_ra += 0.12 * stride * walk + 0.05 * drift
+			_cr_er += 0.08 * drift
+			_cr_bw += 0.046 * drift + 0.03 * bounce - lag
+		"crossbow", "shotgun", "musket":
+			var amplitude: float = 0.037 if weapon_id == "musket" else (0.061 if weapon_id == "crossbow" else 0.048)
+			var cradle: float = amplitude * bounce + lag * 0.65
+			_cr_la += cradle
+			_cr_ra += cradle
+			_cr_el += 0.035 * drift
+			_cr_er += 0.035 * drift
+			_cr_bw -= cradle * 0.7 + drift * amplitude
+		"knives", "bombs":
+			_cr_ra += drift * (0.095 if weapon_id == "knives" else 0.045)
+			_cr_er -= (0.36 if weapon_id == "bombs" else 0.12) + 0.047 * bounce
+			_cr_bw += 0.1 * drift - lag
+	_cr_side += 0.012 * g * sin(phase-0.5)
+
+# Для перехода от руки к поясу/спине используем ту же сетку. Узлы кистей
+# остаются в скелете, поэтому свободная походка не тянет предмет за собой.
+func _place_prop(holder: Node3D, side: float, blend: float, ground: bool) -> void:
+	var mesh: MeshInstance3D = holder.get_child(0) as MeshInstance3D
+	if not is_inside_tree(): return
+	if blend == 0.0 and (not ground or weapon_id != "blades" or atk_t > 0.0):
+		if mesh.transform != Transform3D.IDENTITY: mesh.transform = Transform3D.IDENTITY
+		return
+	var from: Transform3D = holder.global_transform
+	var pose: Transform3D = from
+	if weapon_id == "blades" and ground and atk_t <= 0.0:
+		# Дуга смены позы на разгоне проходит сбоку, выше земли.
+		var tip: Vector3 = -from.basis.z.normalized()
+		var clearance: float = (from.origin.y - global_position.y - 0.13) / 1.15
+		if -tip.y > clearance:
+			var angle: float = acos(clampf(clearance, 0.0, 1.0))
+			# Боковое направление задаётся относительно героя даже в повороте.
+			var facing: Basis = global_basis.orthonormalized()
+			var local_tip: Vector3 = facing.transposed() * tip
+			var lateral: float = sqrt(maxf(0.0, sin(angle) * sin(angle) - local_tip.z * local_tip.z))
+			var next: Vector3 = facing * Vector3(side * lateral, -cos(angle), local_tip.z).normalized()
+			pose.basis = Basis(Quaternion(tip,next)) * from.basis
+	if blend > 0.0:
+		var parent: Node3D = torso
+		var offset: Vector3 = Vector3(0.29,0.54,0.44)
+		var axis: Vector3 = Vector3(-0.64,-0.77,0.0)
+		var up: Vector3 = Vector3(-0.77,0.64,0.0)
+		var length_scale: float = 1.0
+		match weapon_id:
+			"blades":
+				parent = hips
+				offset = Vector3(side*0.27,0.086,-0.01)
+				axis = Vector3.DOWN
+				up = Vector3.FORWARD
+				length_scale = 0.54
+			"knives", "bombs":
+				parent = hips
+				offset = Vector3(0.205,0.01,-0.13)
+				axis = Vector3.DOWN
+				up = Vector3.FORWARD
+			"crossbow":
+				offset = Vector3(0.08,0.30,0.47)
+				up = Vector3.BACK
+			"spear", "scythe":
+				axis = Vector3(0.75,0.66,0.0)
+				offset = Vector3(-0.21,-0.08,0.46)
+				length_scale = 0.83
+			"musket", "shotgun", "hammer":
+				axis = Vector3(0.67,0.74,0.0)
+				offset = Vector3(-0.29,-0.18,0.46)
+		var end: Transform3D = parent.global_transform * Transform3D(Basis.looking_at(axis,up),offset)
+		pose = pose.interpolate_with(end,blend)
+		var arc: float = 0.16 if weapon_id in ["blades","knives","bombs"] else 0.4
+		pose.origin += global_basis * Vector3(arc*side,0.16,0.0) * sin(PI*blend)
+		pose.basis.z *= lerpf(1.0,length_scale,blend)
+	mesh.transform = from.affine_inverse() * pose
+
 ## что держит в руке; модели строятся при первом выборе
 func set_weapon(id: String) -> void:
 	weapon_id = id
+	aim_t = 0.0
+	stowed = false
+	stow_mix = 0.0
 	if not is_hero: return
 	if blade_l:
 		blade_l.visible = id == "blades"
@@ -696,8 +801,26 @@ func animate(dt: float, state: String, speed: float) -> void:
 	# клинки: угол к горизонту «вперёд» (0 — вперёд, -PI/2 — вниз, ниже — назад к земле)
 	var bw := lerpf(-0.42, -2.75, r * g)
 	var bc := 0.7                 # насколько кисть доворачивает оружие против маха руки (1 — держит угол точно)
+	if is_hero: stow_mix = move_toward(stow_mix, 1.0 if stowed else 0.0, dt * 2.55)
+	var free: float = smoothstep(0.18, 1.0, stow_mix)
 	if is_hero and ground:
 		_carry(s, g, r)
+		_carry_motion(dt,g,r,acc.x)
+		var handoff: float = sin(PI*stow_mix)
+		_cr_la = lerpf(_cr_la, la, free)
+		_cr_ra = lerpf(_cr_ra, ra, free)
+		_cr_el = lerpf(_cr_el, el, free)
+		_cr_er = lerpf(_cr_er, er, free)
+		_cr_yl *= 1.0-free
+		_cr_yr *= 1.0-free
+		_cr_side = lerpf(_cr_side, arm_side+0.07, free) + handoff*0.17
+		_cr_lean *= 1.0-free
+		if weapon_id == "blades":
+			_cr_ra -= 0.34*handoff
+			_cr_la -= 0.34*handoff
+		elif weapon_id not in ["knives", "bombs"]:
+			_cr_ra += 1.42*handoff
+			_cr_er -= 0.56*handoff
 		la = _cr_la
 		ra = _cr_ra
 		el = _cr_el
@@ -897,6 +1020,9 @@ func animate(dt: float, state: String, speed: float) -> void:
 		if atk_kind != "slash" and atk_kind != "shoot": arm_side = maxf(arm_side, 0.05)
 		fa = minf(1.0, dt * 30.0)
 	var look_y: float = _spr("look", clampf(yr * 0.13, -0.55, 0.55) + _look * idle * (1.0 - smoothstep(0, 0.2, _speech)), 35.0, 0.82, dt)
+	if is_hero and ground and atk_t <= 0.0:
+		tw += (0.035 + 0.084 * free) * g * cos(phase - 0.3)
+		if weapon_id in TWO_HANDED: tw *= 0.80 + 0.2 * free
 	var gesture: float = _gesture_weight(dt, idle + (1.0 if state == "sit" else 0.0))
 	if gesture > 0.0:
 		var raise: float = 0.0
@@ -1009,6 +1135,7 @@ func animate(dt: float, state: String, speed: float) -> void:
 	if wpn:
 		var wx := wpn_x if wpn_x > -50.0 else (bw - (arm_r.rotation.x + elbow_r.rotation.x + torso.rotation.x) * bc if bw > -50.0 else 0.0)
 		wpn.rotation.x = lerpf(wpn.rotation.x, wx, fa)
+		_place_prop(wpn, 1.0, smoothstep(0.0,1.0,stow_mix), ground)
 	if blade_r and weapon_id == "blades":
 		# клинок держит свой угол к земле независимо от маха руки (кисть доворачивает), а в ударе
 		# рабочий разворачивается вдоль руки и режет горизонтально
@@ -1016,6 +1143,8 @@ func animate(dt: float, state: String, speed: float) -> void:
 		var bll := -1.25 if atk_t > 0.0 and atk_side < 0 else (bw - (arm_l.rotation.x + elbow_l.rotation.x + torso.rotation.x) * bc if bw > -50.0 else 0.0)
 		blade_r.rotation.x = lerpf(blade_r.rotation.x, br, fa)
 		blade_l.rotation.x = lerpf(blade_l.rotation.x, bll, fa)
+		_place_prop(blade_l,-1.0,smoothstep(0.0,1.0,stow_mix),ground)
+		_place_prop(blade_r,1.0,smoothstep(0.0,1.0,stow_mix),ground)
 	if cape:
 		# плащ отлетает назад, сильнее в полёте и на тросе; при торможении захлёстывает вперёд
 		var flow := clampf(speed / 12.0, 0.0, 1.0) * (1.35 if state in ["air", "hook"] else 1.0)

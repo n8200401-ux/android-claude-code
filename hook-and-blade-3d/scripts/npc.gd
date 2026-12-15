@@ -79,7 +79,8 @@ func step(dt: float) -> bool:
 
 func tick(dt: float, hero: Vector2, cam_pos: Vector3) -> void:
 	walking = false
-	var far := position.distance_to(cam_pos) > 120.0
+	var limit: float = [44.0, 68.0, 120.0][int(G.settings.quality)]
+	var far: bool = (Vector3(x,z,y) * S).distance_squared_to(cam_pos) > limit * limit
 	visible = not far
 	if held:
 		if goal != null: step(dt)

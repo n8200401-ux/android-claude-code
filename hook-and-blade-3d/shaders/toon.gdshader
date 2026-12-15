@@ -24,7 +24,7 @@ void vertex() {
 
 // текстура поверхности по её виду (альфа цвета вершины), наложение по координатам мира;
 // текстура перекрашивается в цвет вершины, чтобы дома, крыши и листва оставались разноцветными
-// вдали (за 450–750 м) текстура плавно сменяется её средним цветом — без «провала» в чистый цвет вершины
+// вдали (за 75–140 м) текстура плавно сменяется её средним цветом — без «провала» в чистый цвет вершины
 vec3 surface(vec3 c, float id, vec3 p, vec3 n, float dist) {
 	int k = int(floor(id * 20.0 + 0.5));
 	if (k >= 20) return c;
@@ -35,11 +35,12 @@ vec3 surface(vec3 c, float id, vec3 p, vec3 n, float dist) {
 	if (abs(n.y) > 0.7 && !roof) uv = p.xz;
 	else if (abs(n.x) > abs(n.z)) uv = vec2(p.z * sign(n.x), -p.y);
 	else uv = vec2(-p.x * sign(n.z), -p.y);
+	vec3 far = mix(SURF_REF[layer], c, SURF_TINT[layer]);
+	if (dist >= 140.0) return far;
 	vec3 t = texture(surf, vec3(uv * SURF_SCALE[layer], float(layer))).rgb;
 	vec3 rec = c * clamp(dot(t, vec3(0.3, 0.59, 0.11)) / max(dot(SURF_REF[layer], vec3(0.3, 0.59, 0.11)), 0.04), 0.0, 2.5);
 	vec3 near = mix(t, rec, SURF_TINT[layer]);
-	vec3 far = mix(SURF_REF[layer], c, SURF_TINT[layer]);
-	return mix(near, far, smoothstep(450.0, 750.0, dist));
+	return mix(near, far, smoothstep(75.0, 140.0, dist));
 }
 
 void fragment() {

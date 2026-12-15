@@ -122,12 +122,14 @@ func _ground() -> void:
 	gm.set_shader_parameter("surf", G.surf)
 	gm.set_shader_parameter("cmap", G.ground_tex)
 	gm.set_shader_parameter("kmap", G.ground_tex)
+	gm.set_shader_parameter("detail_range", [48.0, 95.0, 230.0][quality])
 	gm.set_shader_parameter("world_size", Vector2(w, h))
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(w, h)
 	pm.subdivide_width = 24
 	pm.subdivide_depth = 20
 	var mi := MeshInstance3D.new()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.mesh = pm
 	mi.material_override = gm
 	mi.position = Vector3(w * 0.5, 0, h * 0.5)
@@ -141,6 +143,7 @@ func _ground() -> void:
 	fm.set_shader_parameter("surf", G.surf)
 	fm.set_shader_parameter("tint", Color.html("#7f9659"))
 	var fmi := MeshInstance3D.new()
+	fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	fmi.mesh = far
 	fmi.material_override = fm
 	fmi.position = Vector3(w * 0.5, -0.05, h * 0.5)
@@ -255,7 +258,8 @@ func _cyl_shape(x: float, y: float, r: float, h: float, z0 := 0.0) -> void:
 func _chunk_node(mesh: Mesh, k: Vector2i) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
-	mi.visibility_range_end = 330.0
+	mi.visibility_range_end = [135.0, 190.0, 330.0][quality]
+	mi.visibility_range_end_margin = 8.0
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality > 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.name = "Chunk_%d_%d" % [k.x, k.y]
 	add_child(mi)
@@ -1338,6 +1342,7 @@ func _chest(t: Dictionary) -> void:
 	kit.box(Vector3(0, 0.55, 0), Vector3(0.95, 0.12, 0.65), Color.html("#c9a24a"))
 	kit.box(Vector3(0, 0.25, 0.31), Vector3(0.14, 0.18, 0.04), Color.html("#ffe08a"), 0.0, true)
 	var mi := MeshInstance3D.new()
+	mi.visibility_range_end = 80.0
 	mi.mesh = kit.build(mat_toon, mat_fire)
 	var z: float = t.get("z", 0)
 	mi.position = P(t.x, t.y, z)
@@ -1354,6 +1359,7 @@ func _berry(t: Dictionary) -> void:
 		var a := i * 1.05
 		kit.blob(Vector3(cos(a) * 0.5, 0.55 + (i % 2) * 0.2, sin(a) * 0.5), Vector3(0.1, 0.1, 0.1), Color.html("#c43c6a"), i, 0.0)
 	var mi := MeshInstance3D.new()
+	mi.visibility_range_end = 64.0
 	mi.mesh = kit.build(mat_toon, mat_glow)
 	mi.position = P(t.x, t.y)
 	add_child(mi)

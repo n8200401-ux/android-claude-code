@@ -19,6 +19,7 @@ var sky_mat: ShaderMaterial
 
 var npcs: Array = []
 var colossi: Array = []
+var outer_zones: Array[Dictionary] = []
 var scene_cols: Array = []
 var hunted := false
 
@@ -27,6 +28,7 @@ var _anchors_cache: Array = []
 var _anchors_frame := -1
 
 var buff := {"dmg": 0.0, "wind": 0.0, "herb": 0.0}
+const Pack = preload("res://scripts/inventory.gd")
 const Gear = preload("res://scripts/gear.gd")
 var proj: Node3D                  # снаряды
 const FOOD := [
@@ -122,7 +124,10 @@ func _ready() -> void:
 	for d in G.W.npcs: add_npc(d)
 	_build_interior()
 	var i := 0
-	for z in G.W.zones:
+	for z: Dictionary in G.W.zones:
+		if z.get("frontier", false):
+			outer_zones.append(z)
+			continue
 		var kind: String = z.get("kind", "brute" if z.get("big", false) else ROLL[randi() % ROLL.size()])
 		var c = _new_col(kind, z.x + randf_range(-200, 200), z.y + randf_range(-200, 200), z, i)
 		c.keep_out()
@@ -165,8 +170,10 @@ func _make_env() -> void:
 	sun = DirectionalLight3D.new()
 	sun.light_color = Color(1.0, 0.96, 0.88)
 	sun.light_energy = 0.8
-	sun.shadow_enabled = int(G.settings.get("quality", 1)) > 0
-	sun.directional_shadow_max_distance = 90.0
+	var quality: int = int(G.settings.get("quality", 1))
+	RenderingServer.directional_shadow_atlas_set_size(4096 if quality == 2 else 2048, true)
+	sun.shadow_enabled = quality > 0
+	sun.directional_shadow_max_distance = 90.0 if quality == 2 else 54.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	# мягкий край и смещение по нормали — без «пилы» от карнизов на стенах
 	sun.shadow_blur = 1.3
@@ -188,7 +195,7 @@ func _make_env() -> void:
 	env.ambient_light_energy = 1.0
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.78, 0.85, 0.9)
-	env.fog_density = 0.0016
+	env.fog_density = [0.005, 0.0034, 0.0016][quality]
 	env.fog_sky_affect = 0.0
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	we.environment = env
@@ -396,7 +403,9 @@ func on_button(name: String, on: bool) -> void:
 		"hero":
 			if on: hud.open_panel("hero")
 		"swap":
-			if on: player.swap_weapon()
+			if on and not player.equip(G.hero.weapon): toast("Сейчас сменить нельзя", 1.2)
+		"bag":
+			if on: hud.open_bag()
 
 func _unhandled_input(e: InputEvent) -> void:
 	if not started: return
@@ -409,6 +418,9 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_L: on_button("steam", on)
 		KEY_E: on_button("act", on)
 		KEY_Q: on_button("swap", on)
+		KEY_I:
+			if on and hud.bag.visible: hud.close_panel()
+			elif on: on_button("bag", true)
 		KEY_H:
 			if on and hud.panel_open: hud.close_panel()
 			elif on: on_button("hero", true)
@@ -416,7 +428,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			if on and hud.map_open: hud.close_map()
 			elif on: on_button("map", true)
 		KEY_ESCAPE:
-			if on and hud.panel_open: hud.close_panel()
+			if on and hud.map_open: hud.close_map()
+			elif on and hud.panel_open: hud.close_panel()
 			elif on and hud.menu_open: hud.close_menu()
 			elif on: on_button("menu", true)
 
@@ -440,6 +453,7 @@ func find_action():
 	if player.mode == "ground":
 		for n in npcs:
 			if absf(z - n.z) < 20.0 and Vector2(n.x - p.x, n.y - p.y).length() < 60.0 and (not n.held or cine.kept.has(n)):
+				if n.aid.begins_with("coach_"): return {"kind":"coach","label":"Ехать"}
 				return {"kind": "talk", "n": n, "label": "Говорить"}
 		for c in world.chests:
 			if c.node.visible and absf(z - c.z) < 26.0 and Vector2(c.x - p.x, c.y - p.y).length() < 40.0:
@@ -474,14 +488,18 @@ func do_action(a: Dictionary) -> void:
 				hud.open_panel("shop")
 				return
 			missions.sub_q.append({"key": "", "who": {"name": n.npc_name, "col": "#ffe08a"}, "text": n.next_line()})
+		"coach": hud.open_panel("post")
 		"chest":
 			var c: Dictionary = a.c
+			if not c.node.visible or G.flags.has("chest:" + str(c.id)): return
 			c.node.visible = false
 			G.flags["chest:" + str(c.id)] = true
 			var n := 3 + randi() % 3
 			G.stats.chests += 1
 			G.stats.shards += n
-			toast("Тайник! +%d осколков" % n, 2.2)
+			var key: String = Pack.RELICS[absi(hash(c.id)) % Pack.RELICS.size()]
+			var carried: bool = Pack.add(G.hero,key)
+			toast("+%d ◆   ·   %s%s" % [n, Pack.item(key).name, "" if carried else " — на складе у Грома"], 3.0)
 			_burst(c.node.global_position + Vector3(0, 0.5, 0), Color("#ffe08a"), 16)
 			G.gain_xp(Gear.XP.chest)
 			save()
@@ -593,7 +611,8 @@ func reward(m: Dictionary) -> void:
 			G.hero.weapons[r.weapon] = 0
 			var w := Gear.weapon(r.weapon)
 			if w.type == "ranged": G.hero.ammo[w.id] = int(w.mag)
-			toast("Новое оружие: %s — смена кнопкой ⇄" % w.name, 3.0)
+			var carried: bool = Pack.add(G.hero,w.id)
+			toast("%s — %s" % [w.name, "в рюкзаке" if carried else "на складе у Грома"], 3.0)
 		else: G.stats.shards += 8
 	if r.has("shards"): G.stats.shards += int(r.shards)
 	if r.has("hp"):
@@ -1108,7 +1127,7 @@ func _physics_process(dt: float) -> void:
 			dead_list.append(c)
 			continue
 		c.sync()
-		var far: bool = c.global_position.distance_to(cam.camera.global_position) > 330.0
+		var far: bool = c.global_position.distance_to(cam.camera.global_position) > [140.0, 205.0, 330.0][int(G.settings.quality)]
 		c.visible = c.alive and not far
 		if c.visible: c.animate(dt)
 	for c in dead_list:
@@ -1151,6 +1170,17 @@ func _physics_process(dt: float) -> void:
 func _scan() -> void:
 	if player.mode == "dead": return
 	var p: Vector2 = player.px()
+	# Новые зоны активируются по одной, за пределом видимости игрока.
+	for i in range(outer_zones.size()-1,-1,-1):
+		var zone: Dictionary = outer_zones[i]
+		if p.distance_squared_to(Vector2(zone.x,zone.y)) > 3950.0 * 3950.0: continue
+		outer_zones.remove_at(i)
+		var uid: int = 0
+		for existing: Node in colossi: uid = maxi(uid,existing.id+1)
+		var resident: Node = _new_col(ROLL[randi()%ROLL.size()], zone.x, zone.y, zone, uid)
+		resident.keep_out()
+		colossi.append(resident)
+		break
 	for s in G.W.sites:
 		var key := "site:" + str(s.name)
 		if not G.flags.get(key, false) and Vector2(s.x - p.x, s.y - p.y).length() < s.r:

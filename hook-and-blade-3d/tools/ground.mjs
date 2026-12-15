@@ -2,9 +2,13 @@
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(HERE, '..', '..') + '/'; import zlib from 'zlib';
 const SRC = ROOT + 'hook-and-blade/src/';
-const { createWorld, RING, W, H, SQUARE, distPoly } = await import(SRC + 'world.js');
+const { createWorld, RING, SQUARE, distPoly } = await import(SRC + 'world.js');
 const { C } = await import(SRC + 'config.js');
 const w = createWorld();
+const {W, H, roads, lakes, forests} = JSON.parse(fs.readFileSync(HERE + '/../data/frontier.json'));
+w.roads.push(...roads);
+w.lakes.push(...lakes);
+w.forests.push(...forests);
 const S = 15, PPM = 2, GW = Math.ceil(W / S * PPM), GH = Math.ceil(H / S * PPM), step = S / PPM;
 const hex = (c) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);

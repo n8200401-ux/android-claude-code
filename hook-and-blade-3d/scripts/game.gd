@@ -9,7 +9,6 @@ const DAY := 480.0
 var W: Dictionary = {}          # мир (world.json)
 var STORY: Dictionary = {}      # CAST, ACTS, PROLOGUE, MISSIONS
 var KINDS: Dictionary = {}      # виды Колоссов
-var ground_img: Image
 var ground_tex: ImageTexture
 var river_segs: Array = []      # [ax, ay, bx, by]
 
@@ -29,6 +28,7 @@ signal toast(text: String, sec: float)
 
 func _init() -> void:
 	W = _json("res://data/world.json")
+	preload("res://scripts/frontier.gd").new().extend(W, _json("res://data/frontier.json"))
 	STORY = _json("res://data/story.json")
 	KINDS = _json("res://data/colossi.json").KINDS
 	var pts: Array = W.river
@@ -37,7 +37,7 @@ func _init() -> void:
 	var meta: Dictionary = _json("res://data/ground.json")
 	var raw := FileAccess.get_file_as_bytes("res://data/ground.bin")
 	var px := raw.decompress(int(meta.size), FileAccess.COMPRESSION_DEFLATE)
-	ground_img = Image.create_from_data(int(meta.w), int(meta.h), false, Image.FORMAT_RGBA8, px)
+	var ground_img: Image = Image.create_from_data(int(meta.w), int(meta.h), false, Image.FORMAT_RGBA8, px)
 	ground_tex = ImageTexture.create_from_image(ground_img)
 	# массив текстур поверхностей — общий для всех материалов
 	surf = load("res://textures/surfaces.jpg")
