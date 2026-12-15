@@ -39,6 +39,9 @@ var aim_t := 0.0          # >0 — держит оружие на прицеле
 var stowed: bool = false
 var stow_mix: float = 0.0
 var weapon_id := "blades"
+const CarryPose = preload("res://scripts/carry_pose.gd")
+var _carry_pose: CarryPose
+var _carry_lag: float = 0.0
 var wpn: Node3D = null    # оружие в правой руке (кроме парных клинков)
 var _wpn_nodes := {}
 const TWO_HANDED := ["great", "hammer", "scythe", "spear", "shotgun", "musket", "crossbow"]
@@ -55,6 +58,7 @@ static func mat() -> ShaderMaterial:
 func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 	look = l
 	is_hero = hero
+	if hero: _carry_pose = CarryPose.new()
 	kid = child
 	var skin: Color = Color.html(l.get("skin", "#f1c7a0"))
 	var hair: Color = Color.html(l.get("hair", "#5a3a2a"))
@@ -286,6 +290,10 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 				var radius: float = 0.058 if dy > -0.15 else 0.045
 				k.cyl(Vector3(0, dy, 0), radius, radius, 0.013, brass, 14)
 		var hand: Color = leather.darkened(0.25) if hero else skin
+		if hero:
+			k.ell(Vector3(0, -0.259, -0.004), Vector3(0.031, 0.045, 0.03), Basis.IDENTITY, hand, 1)
+			_add(elbow, k)
+			k = MeshKit.new()
 		k.ell(Vector3(0, -0.252, 0.0), Vector3(0.024 * aw, 0.02, 0.019 * aw), Basis(), hand, 1)
 		k.ell(Vector3(0, -0.29, -0.004), Vector3(0.037 * aw, 0.049, 0.024), Basis(), hand, 2)
 		for f in 4:
@@ -294,6 +302,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 			k.curve([Vector3(fx, -0.322, -0.006), Vector3(fx, -0.322 - fl * 0.6, -0.014), Vector3(fx, -0.322 - fl, -0.03)], 0.0095 * aw, 0.0075 * aw, hand, 5)
 		k.curve([Vector3(-sd * 0.024 * aw, -0.27, -0.01), Vector3(-sd * 0.034 * aw, -0.295, -0.026), Vector3(-sd * 0.03 * aw, -0.318, -0.038)], 0.0085, 0.0065, hand, 5)
 		_add(elbow, k)
+		if hero: _carry_pose.add_hand(elbow.get_child(-1), sd, mat())
 		if sd < 0:
 			leg_l = leg
 			arm_l = arm
@@ -449,6 +458,7 @@ func _carry_motion(dt: float, g: float, run: float, acceleration: float) -> void
 	var stride: float = cos(phase - 0.21)
 	var pulse: float = sin(phase * 2.0 - 0.7)
 	var lag: float = _spr("load", clampf(acceleration * 0.004, -0.1, 0.1), 108.0, 0.79, dt)
+	_carry_lag = lag
 	var drift: float = _spr("wrist", stride * g, 170.0, 0.73, dt)
 	var walk: float = g * (1.0 - run)
 	var bounce: float = g * pulse
@@ -542,6 +552,7 @@ func _place_prop(holder: Node3D, side: float, blend: float, ground: bool) -> voi
 
 ## что держит в руке; модели строятся при первом выборе
 func set_weapon(id: String) -> void:
+	if _carry_pose: _carry_pose.release()
 	weapon_id = id
 	aim_t = 0.0
 	stowed = false
@@ -591,10 +602,7 @@ func _weapon_mesh(k: MeshKit, id: String) -> void:
 			k.box(Vector3(0, -0.02, -1.52), Vector3(0.16, 0.04, 0.03), iron)
 			k.curve([Vector3(0, 0, -1.48), Vector3(0.05, -0.06, -1.44), Vector3(0.03, -0.16, -1.42)], 0.012, 0.004, Color.html("#b03a2e"), 4)
 		"hammer":
-			k.rod(Vector3(0, 0, 0.3), Vector3(0, 0, -0.98), 0.024, wood, 8)
-			k.box(Vector3(0, -0.12, -1.1), Vector3(0.17, 0.3, 0.22), iron, 0.0, false, steel)
-			k.box(Vector3(0, 0.18, -1.1), Vector3(0.12, 0.12, 0.16), dark)
-			k.rod(Vector3(0, -0.12, -1.1), Vector3(0, -0.2, -1.1), 0.08, iron, 8)
+			_hammer(k)
 		"crossbow":
 			# ложе вдоль руки, дуга поперёк, тетива, болт в желобе
 			k.box(Vector3(0, -0.04, -0.12), Vector3(0.05, 0.07, 0.62), wood)
@@ -630,6 +638,55 @@ func _weapon_mesh(k: MeshKit, id: String) -> void:
 			k.rod(Vector3(0, 0.1, -0.07), Vector3(0, 0.13, -0.07), 0.026, Color.html("#8a6a48"), 8)
 			k.curve([Vector3(0, 0.13, -0.07), Vector3(0.02, 0.17, -0.06), Vector3(0.0, 0.2, -0.05)], 0.006, 0.004, Color.html("#e0c160"), 4)
 			k.box(Vector3(0.0, 0.0, 0.16), Vector3(0.12, 0.1, 0.1), Color.html("#4f3122"))
+
+# Восьмигранные сечения со скошенными углами. Светлые кромки читаются
+# издалека без дополнительных текстур, материалов и отдельных мешей.
+func _hammer(k: MeshKit) -> void:
+	var bronze: Color = Color("#bb8646")
+	var leather: Color = Color("#482c23")
+	var steel: Color = Color("#697586")
+	var edge: Color = Color("#b7c0c9")
+	var dark: Color = Color("#333e4b")
+	var center: Vector3 = Vector3(0, 0, -0.88)
+	var levels: Array[Vector3] = [
+		Vector3(-0.224, 0.068, 0.07), Vector3(-0.208, 0.082, 0.084),
+		Vector3(-0.171, 0.082, 0.084), Vector3(-0.147, 0.056, 0.058),
+		Vector3(-0.101, 0.056, 0.058), Vector3(-0.067, 0.073, 0.083),
+		Vector3(0.071, 0.073, 0.083), Vector3(0.117, 0.052, 0.057),
+		Vector3(0.184, 0.036, 0.049), Vector3(0.201, 0.026, 0.041)]
+	var colors: Array[Color] = [edge, steel, dark, steel, dark, steel, dark, steel, edge]
+	var previous: PackedVector3Array = PackedVector3Array()
+	for i: int in levels.size():
+		var level: Vector3 = levels[i]
+		var ring: PackedVector3Array = PackedVector3Array()
+		for j: int in 8:
+			var a: float = (j + 0.5) * TAU / 8.0
+			var x: float = clampf(cos(a) * 1.8, -1.0, 1.0)
+			var z: float = clampf(sin(a) * 1.8, -1.0, 1.0)
+			ring.append(center + Vector3(x * level.y, level.x, z * level.z))
+		for j: int in 8:
+			var n: int = (j + 1) % 8
+			if i > 0:
+				var tint: Color = colors[i-1].lightened(0.12) if j % 2 == 0 else colors[i-1]
+				k.quad(previous[j], previous[n], ring[n], ring[j], tint, center + Vector3.UP * (level.x + levels[i-1].x) * 0.5)
+			if i == 0 or i == levels.size()-1:
+				k.tri(ring[j], ring[n], center + Vector3.UP * level.x, steel, center)
+		previous = ring
+	for side: float in [-1.0, 1.0]:
+		var badge: Vector3 = center + Vector3.RIGHT * side * 0.073
+		k.rod(badge, badge + Vector3.RIGHT * side * 0.006, 0.048, dark, 8)
+		k.rod(badge, badge + Vector3.RIGHT * side * 0.009, 0.034, bronze, 8)
+		k.rod(badge, badge + Vector3.RIGHT * side * 0.012, 0.019, edge, 6)
+	k.rod(Vector3.BACK * 0.27, center, 0.021, Color("#875230"), 10, 0.029)
+	k.rod(Vector3.FORWARD * 0.59, Vector3.FORWARD * 0.81, 0.028, dark, 10, 0.046)
+	k.rod(Vector3.FORWARD * 0.779, Vector3.FORWARD * 0.818, 0.049, bronze, 10)
+	k.rod(Vector3.BACK * 0.27, Vector3.FORWARD * 0.18, 0.027, leather, 10)
+	for i: int in 13:
+		var v: Vector3 = Vector3.BACK * (0.245 - 0.034 * i)
+		k.rod(v, v + Vector3.FORWARD * 0.007, 0.028, Color("#714734"), 10)
+	for z: float in [0.26, -0.18, -0.6]:
+		k.rod(Vector3.BACK * (z + 0.013), Vector3.BACK * (z - 0.013), 0.033, bronze, 10)
+	k.rod(Vector3.BACK * 0.27, Vector3.BACK * 0.301, 0.036, dark, 10, 0.024)
 
 # ---------- живое движение ----------
 # Всё, что «весит», идёт через пружины с лёгким перехлёстом: наклон, крен, высота таза,
@@ -715,6 +772,7 @@ func land(impact: float) -> void:
 
 ## state: idle walk run air hook climb swim dead sit; speed — м/с
 func animate(dt: float, state: String, speed: float) -> void:
+	if _carry_pose: _carry_pose.restore()
 	_t += dt
 	var acc: Vector2 = motion.acc
 	var yr: float = motion.yaw_rate
@@ -801,7 +859,9 @@ func animate(dt: float, state: String, speed: float) -> void:
 	# клинки: угол к горизонту «вперёд» (0 — вперёд, -PI/2 — вниз, ниже — назад к земле)
 	var bw := lerpf(-0.42, -2.75, r * g)
 	var bc := 0.7                 # насколько кисть доворачивает оружие против маха руки (1 — держит угол точно)
-	if is_hero: stow_mix = move_toward(stow_mix, 1.0 if stowed else 0.0, dt * 2.55)
+	if is_hero:
+		if stowed: aim_t = 0.0
+		stow_mix = move_toward(stow_mix, 1.0 if stowed else 0.0, dt * 2.55)
 	var free: float = smoothstep(0.18, 1.0, stow_mix)
 	if is_hero and ground:
 		_carry(s, g, r)
@@ -1135,6 +1195,7 @@ func animate(dt: float, state: String, speed: float) -> void:
 	if wpn:
 		var wx := wpn_x if wpn_x > -50.0 else (bw - (arm_r.rotation.x + elbow_r.rotation.x + torso.rotation.x) * bc if bw > -50.0 else 0.0)
 		wpn.rotation.x = lerpf(wpn.rotation.x, wx, fa)
+		_carry_pose.apply(self, dt, state, g, r, _carry_lag)
 		_place_prop(wpn, 1.0, smoothstep(0.0,1.0,stow_mix), ground)
 	if blade_r and weapon_id == "blades":
 		# клинок держит свой угол к земле независимо от маха руки (кисть доворачивает), а в ударе
