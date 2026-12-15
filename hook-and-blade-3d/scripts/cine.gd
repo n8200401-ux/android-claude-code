@@ -42,6 +42,7 @@ var hist_log: Array = []
 # реплика на экране
 var typed := 0.0
 var full := ""
+var _speaker: Node3D
 var tapped := false
 var narr := false
 
@@ -418,6 +419,27 @@ func note(who: String, text: String, is_narr := false) -> void:
 	hist_log.append({"who": who, "text": text, "narr": is_narr})
 	if hist_log.size() > 400: hist_log = hist_log.slice(hist_log.size() - 400)
 
+func _stop_speech() -> void:
+	if is_instance_valid(_speaker): _speaker.speak("")
+	_speaker = null
+
+# Мимика привязана к видимому актёру. Закадровый текст актёра не создаёт.
+func animate_line(key: String, text: String, speaker: String = "") -> void:
+	_stop_speech()
+	if key == "hero":
+		_speaker = main.player.model
+		_speaker.speak(text)
+		return
+	var actor_node: Node = _find_npc(key) if not key.is_empty() else null
+	if actor_node == null and not speaker.is_empty():
+		for resident: Node in main.npcs:
+			if resident.npc_name == speaker:
+				actor_node = resident
+				break
+	if actor_node != null and actor_node.visible and not actor_node.scarecrow:
+		_speaker = actor_node.body
+		_speaker.speak(text)
+
 func show_line(c: Dictionary) -> void:
 	var who: String = c.get("who", "")
 	narr = c.op == "narr" or not CAST.has(who)
@@ -427,6 +449,7 @@ func show_line(c: Dictionary) -> void:
 	note(who, full, narr)
 	ready_lbl.modulate.a = 0.0
 	if narr:
+		_stop_speech()
 		narr_lbl.text = ""
 		narr_lbl.visible = true
 		line_box.visible = false
@@ -442,6 +465,7 @@ func show_line(c: Dictionary) -> void:
 			if n != null:
 				var hp: Vector2 = main.player.px()
 				if Vector2(n.x - hp.x, n.y - hp.y).length() < 400.0: n.face_to(hp.x - n.x, hp.y - n.y)
+		animate_line(who, full)
 		main.sound("talk")
 	block = {"line": true}
 
@@ -538,6 +562,7 @@ func skip() -> void:
 	finish()
 
 func finish() -> void:
+	_stop_speech()
 	active = false
 	block = null
 	ui.visible = false
@@ -624,6 +649,7 @@ func update(dt: float) -> void:
 				if narr: narr_lbl.text = shown
 				else: text_lbl.text = shown
 			elif tapped:
+				_stop_speech()
 				block = null
 				tapped = false
 				line_box.visible = false

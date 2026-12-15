@@ -172,8 +172,10 @@ func _eye(side: float) -> void:
 		return t * 1.85 + (h * (1.0 - 0.17 * t) if upper else -h * (0.84 + 0.14 * t))
 	var white: Callable = func(t: float) -> Array:
 		return [lens.call(t, lid.call(t, false), 0), lens.call(t, lid.call(t, true), 0)]
+	kit.mid = 0.2
 	_strip(white, Color("#e2d5c6"), 16)
 	# Радужка обрезается тем же контуром, что и белок.
+	kit.mid = 0.1
 	for layer: int in 3:
 		var radius: float = [6.6, 5.5, 3.1][layer]
 		var color: Color = [iris.darkened(0.68), iris, Color("#181625")][layer]
@@ -190,24 +192,29 @@ func _eye(side: float) -> void:
 			var y: float = lid.call(t, upper)
 			var outer: float = y + sign_y * (3.4 + 5.1 * (1.0 - t * t))
 			return [lens.call(t, y, 2.1), _at(side * (eye_x + width * t), outer, 0.75)]
+		kit.mid = 0.3 if upper else 0.4
 		_strip(fold, skin * (Color(0.8, 0.68, 0.62) if upper else Color(0.94, 0.88, 0.84)), 16)
 		var rim: Callable = func(t: float) -> Array:
 			var y: float = lid.call(t, upper)
 			var w: float = (1.85 if upper else 0.82) * (1.0 - 0.5 * t * t)
 			return [lens.call(t, y - sign_y * 0.45, 2.6), lens.call(t, y + sign_y * w, 2.95)]
+		if upper: kit.mid = 0.8
 		_strip(rim, Color("#372224") if upper else skin * Color(0.63, 0.44, 0.43), 16)
 	var crease: Callable = func(t: float) -> Array:
 		var x: float = side * (eye_x + width * t)
 		var y: float = lid.call(t, true) + 2.3 + 1.9 * (1.0 - t * t)
 		var h: float = (1.0 - t * t) * 0.68
 		return [_at(x, y - h, 3.1), _at(x, y + h, 3.1)]
+	kit.mid = MeshKit.PLAIN
 	_strip(crease, skin * Color(0.69, 0.51, 0.46))
 	var arch: Callable = func(t: float) -> Array:
 		var x: float = side * (eye_x + 4.0 + t * 21.0)
 		var y: float = brow + 4.6 * (1.0 - t * t) + (1.1 if soft else 2.4) * t - 3.4 * smoothstep(0.36, 1.0, t)
 		var w: float = (2.25 if soft else 3.3) * (1.0 - 0.4 * t - 0.55 * t * t)
 		return [_at(x, y - w, 2.7), _at(x, y + w, 2.7)]
+	kit.mid = 0.5
 	_strip(arch, ink.lerp(hair, 0.32))
+	kit.mid = MeshKit.PLAIN
 
 func _ear(side: float) -> void:
 	var at: Vector3 = CENTER + Vector3(0.078 * side, -0.012, 0.004)
@@ -226,11 +233,14 @@ func _lips() -> void:
 			var y: float = line.call(t)
 			var h: float = (1.0 - t * t) * ((4.1 + 1.8 * sin(absf(t) * PI) if top else -6.3) * (1.0 if soft else 0.74))
 			return [_at(x, y, 0.9 + 2.1 * (1.0 - t * t)), _at(x, y + h, 0.8)]
+		kit.mid = MeshKit.PLAIN if top else 0.6
 		_strip(shape, lip.darkened(0.085) if top else lip, 16)
 	var crease: Callable = func(t: float) -> Array:
 		var y: float = line.call(t)
 		return [_at(mouth * t, y - 0.7, 3.5 - 1.8 * t * t), _at(mouth * t, y + 0.72, 3.5 - 1.8 * t * t)]
-	_strip(crease, lip.darkened(0.53), 16)
+	kit.mid = 0.7
+	_strip(crease, lip.darkened(0.64), 16)
+	kit.mid = MeshKit.PLAIN
 
 # Пучок волос с эллиптическим сечением, сужается к кончику.
 func _lock(a: Vector3, b: Vector3, c: Vector3, width: float, depth: float, outward: Vector3, color: Color) -> void:

@@ -8,6 +8,12 @@ var kid := false
 var hips: Node3D
 var torso: Node3D
 var head: Node3D
+const Foot = preload("res://scripts/footwork.gd")
+var _left: Foot
+var _right: Foot
+var _last_pos: Vector3
+var _last_yaw: float = 0.0
+var _tracked: bool = false
 var leg_l: Node3D
 var leg_r: Node3D
 var arm_l: Node3D
@@ -155,7 +161,12 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 		[Vector3(0, 0.06, 0.0), nr * 0.95, nr * 0.9, nr], [Vector3(0, 0.12, 0.0), nr * 0.9, nr * 0.85, nr * 0.9]], skin.darkened(0.17), 16, 2)
 	const Head = preload("res://scripts/human_head.gd")
 	var hc: Vector3 = Head.CENTER
-	Head.new().build(k, l, hero, child, beard)
+	var face: Head = Head.new()
+	face.build(k, l, hero, child, beard)
+	_rng.seed = sd0
+	_t = _rng.randf_range(0.0, 3.5)
+	_blink_in = _rng.randf_range(0.75, 3.8)
+	_gesture_in = _rng.randf_range(1.5, 6.5)
 	# головные уборы
 	if hat == "kerchief":
 		var kc: Color = Color.html("#c8322b")
@@ -198,7 +209,9 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 		k.loft([[hc + Vector3(0, 0.026, 0.005), 0.111, 0.134, 0.134], [hc + Vector3(0, 0.053, 0.005), 0.111, 0.134, 0.134]], metal.darkened(0.3), 28, 1)
 	# Повторяющиеся вершины лица, волос и головного убора храним один раз.
 	k.st.index()
-	_add(head, k)
+	_face_mat = mat().duplicate() as ShaderMaterial
+	_face_mat.set_shader_parameter("proportions", Vector3(face.eye_x, face.mouth, 2.2 if face.soft else 0.4))
+	_add(head, k, _face_mat)
 	var lw: float = 1.06 if fem else 1.0
 	for sd: float in [-1.0, 1.0]:
 		# нога: бедро с квадрицепсом и подколенными, колено
@@ -211,7 +224,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 			k.loft([[Vector3(0, -0.205, -0.006), 0.084, 0.087, 0.083], [Vector3(0, -0.24, -0.007), 0.081, 0.084, 0.08]], leather, 14, 1)
 			k.loft([[Vector3(0, -0.375, -0.005), 0.067, 0.071, 0.063], [Vector3(0, -0.405, -0.005), 0.064, 0.068, 0.06]], leather, 14, 1)
 		_add(leg, k)
-		var knee: Node3D = _node(leg, Vector3(0, -0.46, 0))
+		var knee: Node3D = _node(leg, Vector3.DOWN * Foot.THIGH)
 		k = MeshKit.new()
 		k.ell(Vector3(0, 0, -0.005), Vector3(0.057, 0.061, 0.06), Basis.IDENTITY, pants, 2)
 		# голень с икрой, сапог, стопа с носком и каблуком
@@ -220,16 +233,22 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 		k.loft([[Vector3(0, -0.16, 0.0), 0.06, 0.062, 0.068], [Vector3(0, -0.2, 0.0), 0.058, 0.06, 0.064],
 			[Vector3(0, -0.34, 0.0), 0.05, 0.054, 0.052], [Vector3(0, -0.44, 0.0), 0.052, 0.056, 0.054]], boots, 14, 2)
 		k.loft([[Vector3(0, -0.16, 0.0), 0.064, 0.066, 0.072], [Vector3(0, -0.185, 0.0), 0.062, 0.064, 0.07]], boots.lightened(0.12), 14, 1)
-		# Цельный подъём, округлённый носок и контурная подошва.
-		k.loft([[Vector3(0, -0.374, 0), 0.05, 0.056, 0.052],
-			[Vector3(0, -0.42, -0.014), 0.053, 0.085, 0.07],
-			[Vector3(0, -0.451, -0.057), 0.054, 0.112, 0.115],
-			[Vector3(0, -0.48, -0.065), 0.057, 0.129, 0.124],
-			[Vector3(0, -0.495, -0.064), 0.057, 0.13, 0.126]], boots, 16, 2)
-		k.loft([[Vector3(0, -0.483, -0.064), 0.06, 0.132, 0.126],
-			[Vector3(0, -0.506, -0.064), 0.059, 0.134, 0.127],
-			[Vector3(0, -0.507, -0.064), 0.0, 0.0, 0.0]], Color.html("#251c18"), 16, 1)
+		k.ell(Vector3(0, -Foot.SHIN, 0), Vector3(0.052, 0.05, 0.053), Basis.IDENTITY, boots, 2)
 		_add(knee, k)
+		var ankle: Node3D = _node(knee, Vector3.DOWN * Foot.SHIN)
+		k = MeshKit.new()
+		# Цельный подъём, округлённый носок и контурная подошва.
+		k.loft([[Vector3(0, Foot.SHIN - 0.374, 0), 0.05, 0.056, 0.052],
+			[Vector3(0, Foot.SHIN - 0.42, -0.014), 0.053, 0.085, 0.07],
+			[Vector3(0, Foot.SHIN - 0.451, -0.057), 0.054, 0.112, 0.115],
+			[Vector3(0, Foot.SHIN - 0.48, -0.065), 0.057, 0.129, 0.124],
+			[Vector3(0, Foot.SHIN - 0.495, -0.064), 0.057, 0.13, 0.126]], boots, 16, 2)
+		k.loft([[Vector3(0, Foot.SHIN - 0.483, -0.064), 0.06, 0.132, 0.126],
+			[Vector3(0, Foot.SHIN - 0.506, -0.064), 0.059, 0.134, 0.127],
+			[Vector3(0, Foot.SHIN - 0.507, -0.064), 0.0, 0.0, 0.0]], Color.html("#251c18"), 16, 1)
+		_add(ankle, k)
+		if sd < 0: _left = Foot.new(sd, leg, knee, ankle)
+		else: _right = Foot.new(sd, leg, knee, ankle)
 		# рука: дельта, бицепс и трицепс, локоть
 		var aw: float = 0.92 if fem else 1.0
 		var arm: Node3D = _node(torso, Vector3(0.219 * sd * sh, 0.5, 0))
@@ -334,9 +353,10 @@ func _node(parent: Node3D, pos: Vector3) -> Node3D:
 	parent.add_child(n)
 	return n
 
-func _add(parent: Node3D, k: MeshKit) -> void:
+func _add(parent: Node3D, k: MeshKit, material: ShaderMaterial = null) -> void:
+	if material == null: material = mat()
 	var mi := MeshInstance3D.new()
-	mi.mesh = k.build(mat(), mat())
+	mi.mesh = k.build(material, material)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 
@@ -379,7 +399,7 @@ func _carry(s: float, g: float, r: float) -> void:
 			_cr_el = -0.18 * idle - 0.6 * walk - 0.08 * run
 			_cr_er = _cr_el
 			_cr_side = 0.08 * idle + 0.14 * walk + 0.13 * run
-			_cr_bw = -1.0 * idle - 0.22 * walk - 2.62 * run
+			_cr_bw = -0.61 * idle - 0.22 * walk - 2.62 * run
 			_cr_lean = 0.2 * run
 		"great", "hammer", "scythe":
 			# тяжёлое — на правом плече, остриём назад-вверх; левая рука работает в шаге
@@ -510,6 +530,60 @@ func _weapon_mesh(k: MeshKit, id: String) -> void:
 # Всё, что «весит», идёт через пружины с лёгким перехлёстом: наклон, крен, высота таза,
 # поворот плеч, голова. Шаг привязан к пройденному пути — ступни не скользят.
 var motion := {"acc": Vector2.ZERO, "yaw_rate": 0.0, "vy": 0.0}   # пишет player.gd: ускорение (вперёд, вбок), м/с²
+# Мимика меняет вершины общей сетки в шейдере. Кости и сетки заново не строятся.
+var _face_mat: ShaderMaterial
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _blink_in: float = 0.0
+var _eye_target: float = 0.0
+var _eyes: float = 0.0
+var _speech: float = 0.0
+var _gesture: int = 0
+var _gesture_in: float = 0.0
+var _gesture_age: float = 0.0
+var _gesture_side: float = 1.0
+
+func speak(line: String) -> void:
+	_speech = clampf(line.length() * 0.048, 0.52, 5.8) if not line.is_empty() else 0.0
+	if not is_hero and _speech > 0.0:
+		_gesture = 1
+		_gesture_age = 0.0
+		_gesture_side = -_gesture_side
+		_gesture_in = _speech + _rng.randf_range(2.8, 6.2)
+
+func _expression(dt: float, state: String, idle: float, turn_rate: float) -> void:
+	_blink_in -= dt
+	if _blink_in < -0.18: _blink_in = _rng.randf_range(2.1, 5.3)
+	var blink: float = smoothstep(-0.18, -0.095, _blink_in) * (1.0 - smoothstep(-0.07, 0.0, _blink_in))
+	_look_t -= dt
+	if _look_t <= 0.0:
+		_look_t = _rng.randf_range(1.9, 4.9)
+		_look = _rng.randf_range(-0.48, 0.48) if _rng.randf() < 0.65 else 0.0
+		_eye_target = -_look * 1.35 + _rng.randf_range(-0.19, 0.19)
+	_speech = maxf(0.0, _speech - dt)
+	var talking: float = smoothstep(0, 0.2, _speech)
+	var gaze: float = _eye_target * idle * (1.0 - talking) - turn_rate * 0.11
+	_eyes = lerpf(_eyes, clampf(gaze, -1.0, 1.0), 1.0 - exp(-28.0 * dt))
+	var mouth: float = talking * (0.46 + 0.32 * sin(_t * 27.0) + 0.22 * sin(_t * 14.0))
+	var brows: float = talking * (0.54 + 0.4 * sin(_t * 6.0)) - minf(0.72, _land * 4.0 + atk_t)
+	if state == "dead":
+		blink = 1.0
+		mouth = 0.0
+	_face_mat.set_shader_parameter("expression", Vector4(blink, _eyes, brows, mouth))
+
+# Плавные вход и выход. У каждого жителя свой ритм, в движении руки свободны.
+func _gesture_weight(dt: float, idle: float) -> float:
+	if is_hero: return 0.0
+	_gesture_age += dt
+	_gesture_in -= dt
+	if _gesture_in <= 0.0 and idle > 0.96:
+		_gesture_age = 0.0
+		_gesture = _rng.randi_range(2, 4)
+		_gesture_side = 1.0 if _rng.randf() < 0.5 else -1.0
+		_gesture_in = _rng.randf_range(5.2, 10.0)
+	if _gesture == 0: return 0.0
+	var end: float = 1.52 if _gesture == 1 else 2.25
+	return smoothstep(0.0, 0.43, _gesture_age) * (1.0 - smoothstep(end - 0.56, end, _gesture_age)) * idle
+
 var _sp := {}
 var _t := 0.0
 var _look_t := 0.0
@@ -532,7 +606,7 @@ func _spr(key: String, target: float, k: float, z: float, dt: float) -> float:
 
 ## удар о землю: скорость падения, м/с
 func land(impact: float) -> void:
-	_land_v += clampf(impact, 0.0, 30.0) * 0.26
+	_land_v = maxf(_land_v, clampf(impact - 2.0, 0.0, 22.0) * 0.5)
 
 ## state: idle walk run air hook climb swim dead sit; speed — м/с
 func animate(dt: float, state: String, speed: float) -> void:
@@ -542,24 +616,45 @@ func animate(dt: float, state: String, speed: float) -> void:
 	var vy: float = motion.vy
 	var ground := state in ["idle", "walk", "run"]
 	var moving := state in ["walk", "run"] and speed > 0.3
-	_gait = move_toward(_gait, 1.0 if moving else 0.0, dt * (4.0 if moving else 2.5))
+	_gait = move_toward(_gait, 1.0 if moving else 0.0, dt * (4.0 if moving else (5.0 if ground else 10.0)))
 	var r := smoothstep(4.2, 7.6, speed)               # 0 — шаг, 1 — бег
-	# фаза шага по пройденному пути: длина шага растёт со скоростью
-	var stride := lerpf(0.75, 1.55, clampf(speed / 8.6, 0.0, 1.0)) * (0.8 if kid else 1.0)
-	if moving: phase += speed / (2.0 * stride) * TAU * dt
-	elif _gait > 0.01: phase += dt * 4.0 * _gait
-	var s := sin(phase)
-	var c := cos(phase)
-	var g := _gait
-	# --- ноги и руки в цикле шага ---
-	var amp_leg := lerpf(0.42, 0.78, r) * g
-	var lleg := s * amp_leg + 0.06 * g * r
-	var rleg := -s * amp_leg + 0.06 * g * r
-	# колено: на выносе ноги вперёд сгибается сильно (на бегу — пятка к ягодице), в опоре — чуть-чуть
-	var swing_l := maxf(0.0, sin(phase + 1.3))
-	var swing_r := maxf(0.0, sin(phase + 1.3 + PI))
-	var kl := (0.12 + r * 0.25 + swing_l * lerpf(0.75, 1.75, r)) * g
-	var kr := (0.12 + r * 0.25 + swing_r * lerpf(0.75, 1.75, r)) * g
+	# Длина шага и частота меняются вместе со скоростью, у детей шаг короче.
+	var pace: float = smoothstep(2.6, 8.6, speed)
+	var stride: float = lerpf(0.49, 0.86, smoothstep(0.0, 2.9, speed)) + 1.16 * pace
+	var travel: Vector3 = Vector3.FORWARD * speed * dt
+	var turn: float = 0.0
+	if is_inside_tree():
+		var frame: Transform3D = global_transform
+		var heading: float = atan2(frame.basis.z.x, frame.basis.z.z)
+		if _tracked and ground:
+			var shift: Vector3 = frame.basis.inverse() * (frame.origin - _last_pos)
+			shift.y = 0.0
+			if shift.length_squared() > 0.0000001 and shift.length() < 0.8:
+				travel = shift
+			turn = angle_difference(_last_yaw, heading)
+		_last_yaw = heading
+		_last_pos = frame.origin
+		_tracked = ground
+	# Доворот с короткими шагами, в том числе при развороте на месте.
+	var turning: float = smoothstep(2.4, 8.0, absf(yr))
+	stride *= 1.0 - 0.24 * turning
+	if moving:
+		phase = fposmod(phase + minf(travel.length(), 12.0 * dt) * PI / stride, TAU)
+	var s: float = cos(phase)
+	var g: float = _gait
+	var left_step: float = 0.0
+	var right_step: float = 0.0
+	if ground and not moving and g < 0.3 and atk_t <= 0.0:
+		left_step = _left.pivot(dt, turn, not _right.stepping() and (turn >= 0.0 or absf(_left.yaw) > 0.3))
+		right_step = _right.pivot(dt, turn, not _left.stepping())
+	elif not ground or moving and g < 0.95:
+		_left.release()
+		_right.release()
+	# Углы для поз в воздухе, на стене и в воде. На земле решаем от стопы.
+	var lleg: float = 0.0
+	var rleg: float = 0.0
+	var kl: float = 0.0
+	var kr: float = 0.0
 	var amp_arm := lerpf(0.32, 0.85, r) * g
 	var la := -s * amp_arm + 0.08 * r * g
 	var ra := s * amp_arm + 0.08 * r * g
@@ -568,28 +663,24 @@ func animate(dt: float, state: String, speed: float) -> void:
 	var arm_side := 0.07 + 0.16 * r * g
 	# --- таз: качание вверх-вниз, поворот, перенос веса ---
 	var hip_y := 0.95
-	var bob := 0.0
-	if moving:
-		# шаг: ниже всего, когда ноги расставлены; бег: проседание в опоре, взлёт в полёте
-		bob = lerpf(-0.035 * absf(s), 0.06 * (absf(s) - 0.55), r) - 0.05 * r
-	var pel_yaw := s * lerpf(0.12, 0.1, r) * g
-	var pel_roll := c * 0.045 * g * (1.0 - r * 0.5)
-	var sway := c * 0.025 * g * (1.0 - r * 0.6)
+	var support_wave: float = cos(2.0 * phase - 1.45)
+	var walk_height: float = 0.906 - 0.033 * cos(phase * 2.0)
+	var run_height: float = 0.887 - 0.063 * support_wave
+	var bob: float = (lerpf(walk_height, run_height, pace) - 0.95) * g
+	# Таз идёт за выносимым бедром, вес смещается к опорной стопе.
+	var weight: float = -sin(phase + 0.62 * pace) * g
+	var pel_yaw: float = -s * lerpf(0.105, 0.135, pace) * g
+	var pel_roll: float = weight * lerpf(0.041, 0.025, pace)
+	var sway: float = weight * lerpf(0.036, 0.016, pace) + (left_step - right_step) * 0.039
+	bob -= 0.024 * (left_step + right_step)
 	# --- покой: дыхание, перенос веса с ноги на ногу, взгляд по сторонам ---
 	var idle := (1.0 - g) * (1.0 if ground else 0.0)
 	var breath := sin(_t * 1.7) * 0.5 + 0.5
 	sway += idle * sin(_t * 0.37) * 0.022
 	pel_roll += idle * sin(_t * 0.37) * 0.03
-	lleg += idle * (0.03 + sin(_t * 0.37) * 0.025)
-	rleg += idle * (-0.02 - sin(_t * 0.37) * 0.025)
-	kl += idle * (0.1 + maxf(0.0, -sin(_t * 0.37)) * 0.12)
-	kr += idle * (0.1 + maxf(0.0, sin(_t * 0.37)) * 0.12)
 	la += idle * (sin(_t * 1.7 + 0.5) * 0.025)
 	ra += idle * (sin(_t * 1.7 + 0.9) * 0.025)
-	_look_t -= dt
-	if _look_t <= 0.0:
-		_look_t = randf_range(2.5, 6.0)
-		_look = randf_range(-0.6, 0.6) if randf() < 0.6 else 0.0
+	_expression(dt, state, idle, yr)
 	# --- наклон корпуса от ускорения, крен в повороте ---
 	var lean_t := 0.05 + r * 0.14 * g + clampf(acc.x * 0.022, -0.3, 0.32)
 	# крен только в настоящем повороте: мелкие поправки джойстиком корпус не раскачивают
@@ -805,6 +896,41 @@ func animate(dt: float, state: String, speed: float) -> void:
 				wpn_x = -1.25
 		if atk_kind != "slash" and atk_kind != "shoot": arm_side = maxf(arm_side, 0.05)
 		fa = minf(1.0, dt * 30.0)
+	var look_y: float = _spr("look", clampf(yr * 0.13, -0.55, 0.55) + _look * idle * (1.0 - smoothstep(0, 0.2, _speech)), 35.0, 0.82, dt)
+	var gesture: float = _gesture_weight(dt, idle + (1.0 if state == "sit" else 0.0))
+	if gesture > 0.0:
+		var raise: float = 0.0
+		var fold: float = 0.0
+		var across: float = 0.0
+		match _gesture:
+			1: # Открытая ладонь и кивок во время реплики
+				raise = 0.37 + 0.11 * sin(_gesture_age * 7.0)
+				fold = 1.31
+				across = -0.23
+				head_x -= 0.13 * gesture * sin(_gesture_age * 5.0)
+			2: # Поправляет ворот
+				raise = 0.91
+				fold = 2.36
+				across = 0.58
+				head_x -= 0.18 * gesture
+			3: # Кладёт руку на пояс, переносит вес
+				raise = -0.37
+				fold = 1.47
+				across = 0.6
+				arm_side += 0.23 * gesture
+				sway += 0.039 * _gesture_side * gesture
+			4: # Оглядывается, плечи следуют за головой
+				fold = 0.31
+				tw += 0.24 * _gesture_side * gesture
+				look_y += 0.54 * _gesture_side * gesture
+		if _gesture_side < 0:
+			la = lerpf(la, raise, gesture)
+			el = lerpf(el, -fold, gesture)
+			ya_l = -across * gesture
+		else:
+			ra = lerpf(ra, raise, gesture)
+			er = lerpf(er, -fold, gesture)
+			ya_r = across * gesture
 	# --- пружины веса ---
 	var lean := _spr("lean", lean_t, 70.0, 0.55, dt)
 	var bank := _spr("bank", bank_t, 40.0, 0.9, dt)
@@ -813,35 +939,39 @@ func animate(dt: float, state: String, speed: float) -> void:
 	var calm := 0.9 if is_hero and ground else 0.75
 	var tws := _spr("tw", tw, 260.0, 0.7, dt)
 	var twist := tws - pel_yaw * calm
-	# приземление: таз проседает и пружинит обратно
-	_land_v += (-90.0 * _land - 2.0 * sqrt(90.0) * 0.75 * _land_v) * dt
-	_land = clampf(_land + _land_v * dt, -0.05, 0.42)
-	var drop := maxf(0.0, _land) + atk_dip + (0.03 * breath * idle)
-	var hy := _spr("hy", hip_y + bob - drop, 400.0, 0.65, dt) if state != "dead" else lerpf(hips.position.y, hip_y, minf(1.0, dt * 6.0))
-	# ноги подгибаются под просевший таз, чтобы ступни остались на земле
-	if ground or state == "air":
-		var dd := clampf(0.95 - hy, 0.0, 0.5) if ground else 0.0
-		var a := acos(clampf(1.0 - dd / 0.95, -1.0, 1.0))
-		lleg += a
-		rleg += a
-		kl += a * 2.0
-		kr += a * 2.0
-		lean += a * 0.35
-		# удар о землю: руки вперёд и в стороны для равновесия, корпус клюёт вперёд
-		var ld := clampf(_land, 0.0, 0.42)
-		la += ld * 2.2
-		ra += ld * 2.0
-		arm_side += ld * 1.2
-		lean += ld * 1.1
-	var f := minf(1.0, dt * 16.0)
-	leg_l.rotation.x = lerpf(leg_l.rotation.x, lleg, f)
-	leg_r.rotation.x = lerpf(leg_r.rotation.x, rleg, f)
-	leg_l.rotation.z = lerpf(leg_l.rotation.z, -spread, f)
-	leg_r.rotation.z = lerpf(leg_r.rotation.z, spread, f)
-	knee_l.rotation.x = lerpf(knee_l.rotation.x, -kl, f)
-	knee_r.rotation.x = lerpf(knee_r.rotation.x, -kr, f)
-	if skirt:
-		skirt.rotation.x = (leg_l.rotation.x + leg_r.rotation.x)*0.46
+	# На удар сначала отвечают колени, затем корпус, голова и снаряжение.
+	var ticks: int = maxi(1, ceili(dt * 120.0))
+	var h: float = dt / ticks
+	for tick in ticks:
+		_land_v -= (123.0 * _land + 15.0 * _land_v) * h
+		_land = clampf(_land + _land_v * h, -0.03, 0.32)
+	var compression: float = maxf(0.0, _land) if ground else 0.0
+	var follow: float = _spr("impact", compression, 330.0, 0.71, dt)
+	var drop: float = atk_dip + 0.013 * breath * idle
+	var hy: float = _spr("hy", hip_y - drop, 400.0, 0.72, dt) if state != "dead" else lerpf(hips.position.y, hip_y, minf(1.0, dt * 6.0))
+	hy += bob - compression
+	lean += follow * 1.68 + 0.65 * atk_dip
+	head_x -= follow * 0.43
+	if ground and weapon_id == "blades" and atk_t <= 0.0:
+		bw += minf(0.54, 2.9 * compression + 1.6 * follow) * (1.0 - g)
+	la += compression * 2.5
+	ra += compression * 2.1
+	arm_side += follow * 1.72
+	var f: float = minf(1.0, dt * 16.0)
+	if not ground:
+		leg_l.rotation.x = lerpf(leg_l.rotation.x, lleg, f)
+		leg_r.rotation.x = lerpf(leg_r.rotation.x, rleg, f)
+		leg_l.rotation.z = lerpf(leg_l.rotation.z, -spread, f)
+		leg_r.rotation.z = lerpf(leg_r.rotation.z, spread, f)
+		leg_l.rotation.y = lerpf(leg_l.rotation.y, 0.0, f)
+		leg_r.rotation.y = lerpf(leg_r.rotation.y, 0.0, f)
+		knee_l.rotation.x = lerpf(knee_l.rotation.x, -kl, f)
+		knee_r.rotation.x = lerpf(knee_r.rotation.x, -kr, f)
+		for foot: Foot in [_left, _right]:
+			var angle: float = 0.0
+			if state == "air": angle = -0.35 * smoothstep(-6.0, 3.0, vy)
+			if state == "swim" or state == "hook": angle = -0.38
+			foot.ankle.rotation = foot.ankle.rotation.lerp(Vector3(angle, 0, 0), f)
 	arm_l.rotation.x = lerpf(arm_l.rotation.x, la, fa)
 	arm_r.rotation.x = lerpf(arm_r.rotation.x, ra, fa)
 	arm_l.rotation.y = lerpf(arm_l.rotation.y, ya_l, fa)
@@ -856,11 +986,22 @@ func animate(dt: float, state: String, speed: float) -> void:
 	hips.rotation.z = pel_roll + bank * 0.35
 	hips.position.y = hy
 	hips.position.x = sway
+	hips.position.z = compression * 0.51
+	if ground:
+		var cycle: float = phase / TAU
+		_left.place(cycle, stride, pace, g, spread, travel, turn, left_step)
+		_right.place(fposmod(cycle + 0.5, 1.0), stride, pace, g, spread, travel, turn, right_step)
+		hips.position.y = minf(hy, minf(_left.height_limit(hips), _right.height_limit(hips)))
+		_left.solve(hips)
+		_right.solve(hips)
+	if skirt:
+		var swing: float = leg_l.rotation.x + leg_r.rotation.x
+		if state != "sit": swing += 0.5 * (knee_l.rotation.x + knee_r.rotation.x)
+		skirt.rotation.x = swing * 0.46
 	torso.rotation.x = -lean - breath * 0.018 * idle
 	torso.rotation.y = twist
 	torso.rotation.z = bank * 0.65 - pel_roll * 0.8
 	# голова держит горизонт и смотрит туда, куда поворачиваем
-	var look_y := _spr("look", clampf(yr * 0.16, -0.55, 0.55) + _look * idle, 30.0, 0.8, dt)
 	head.rotation.x = _spr("hx", lean * 0.7 + head_x - bob * 0.8, 120.0, 0.7, dt)
 	head.rotation.y = look_y - tws * 0.6 - pel_yaw * (1.0 - calm)
 	head.rotation.z = -bank * 0.5 - torso.rotation.z * 0.5
@@ -878,7 +1019,7 @@ func animate(dt: float, state: String, speed: float) -> void:
 	if cape:
 		# плащ отлетает назад, сильнее в полёте и на тросе; при торможении захлёстывает вперёд
 		var flow := clampf(speed / 12.0, 0.0, 1.0) * (1.35 if state in ["air", "hook"] else 1.0)
-		var cb := 0.05 + flow * 1.1 + clampf(acc.x * 0.03, -0.25, 0.3) + clampf(-vy * 0.02, -0.2, 0.35)
+		var cb: float = 0.05 + follow * 1.25 + flow * 1.1 + clampf(acc.x * 0.03, -0.25, 0.3) + clampf(-vy * 0.02, -0.2, 0.35)
 		cape_bend = _spr("cape", cb, 18.0, 0.35, dt)
 		cape_wave += dt * (3.0 + speed * 0.6)
 		_cape_build()

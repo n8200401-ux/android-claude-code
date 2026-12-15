@@ -784,6 +784,7 @@ func _draw_rope() -> void:
 		hook_head.global_basis = Basis(Quaternion(Vector3.UP, dir)).scaled(Vector3.ONE * 1.6)
 
 func _cine_walk(dt: float) -> void:
+	var start: Vector3 = position
 	velocity = Vector3.ZERO
 	var st := "idle"
 	if goal != null:
@@ -801,6 +802,7 @@ func _cine_walk(dt: float) -> void:
 			position.z += dy / d * s * S
 			face_dir2(dx, dy)
 			st = "walk"
-	model.animate(dt, st, 2.0 if st == "walk" else 0.0)
+	model.motion = {"acc": Vector2.ZERO, "yaw_rate": 0.0, "vy": 0.0}
+	model.animate(dt, st, position.distance_to(start) / maxf(dt, 0.001))
 	model.position.y = 0.0
 	model.visible = true

@@ -109,10 +109,15 @@ func tick(dt: float, hero: Vector2, cam_pos: Vector3) -> void:
 					face_to(dx, dy)
 					walking = true
 	if far: return
+	var start: Vector3 = position
+	var previous: float = rotation.y
 	rotation.y = lerp_angle(rotation.y, yaw, minf(1.0, dt * 8.0))
 	position = Vector3(x * S, z * S, y * S)
 	if not scarecrow:
-		body.animate(dt, "walk" if walking else (pose if pose != "" else "idle"), 2.4 if walking else 0.0)
+		var speed: float = position.distance_to(start) / maxf(0.001, dt)
+		walking = walking or (speed > 0.3 and speed < 12.0 and pose == "")
+		body.motion.yaw_rate = angle_difference(previous, rotation.y) / maxf(0.001, dt)
+		body.animate(dt, "walk" if walking else (pose if pose != "" else "idle"), minf(speed, 9.0) if walking else 0.0)
 
 func next_line() -> String:
 	var l: String = lines[li % lines.size()]

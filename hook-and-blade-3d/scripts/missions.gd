@@ -98,6 +98,7 @@ func _tick_subs(dt: float) -> void:
 		subs_lbl.text = t + s.text.replace("[", "(")
 		subs.visible = true
 		sub_t = 2.4 + s.text.length() * 0.05
+		if s.who != null: cine.animate_line(s.key, s.text, s.who.name)
 		cine.note(s.key, s.text, s.who == null)
 
 # ---------- помощники ----------
