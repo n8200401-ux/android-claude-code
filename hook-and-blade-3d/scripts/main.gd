@@ -18,6 +18,13 @@ var missions: CanvasLayer
 var sun: DirectionalLight3D
 var env: Environment
 var sky_mat: ShaderMaterial
+var render_percent: int = 100
+var _light_elapsed: float = 0.0
+var _previous_inside: bool = false
+var _frame_seconds: float = 0.0
+var _frame_count: int = 0
+var _fast_windows: int = 0
+var _aim_frame: int = -1
 
 var npcs: Array = []
 var colossi: Array = []
@@ -111,12 +118,17 @@ func _ready() -> void:
 				await get_tree().create_timer(2.5).timeout
 		await _stage(lb, "Карта и текстуры")
 		G.load_world_data()
-		if not interrupted.is_empty(): G.settings.quality = 0
+		if not interrupted.is_empty():
+			G.settings.quality = 0
+			G.settings.resolution = 0
+			G.settings.distance = 0
 		await _stage(lb, "Окружение")
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
 	_make_env()
+	get_viewport().size_changed.connect(reset_resolution)
+	reset_resolution()
 	world = preload("res://scripts/world.gd").new()
 	world.name = "World"
 	add_child(world)
@@ -228,7 +240,14 @@ func _make_env() -> void:
 	env = Environment.new()
 	var sky := Sky.new()
 	sky_mat = ShaderMaterial.new()
-	sky_mat.shader = load("res://shaders/sky.gdshader")
+	if quality == 0:
+		sky_mat.shader = preload("res://shaders/sky_low.gdshader")
+		sky.radiance_size = Sky.RADIANCE_SIZE_32
+		env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+	else:
+		sky_mat.shader = preload("res://shaders/sky.gdshader")
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED if G.mobile_start else Viewport.MSAA_2X
 	sky.sky_material = sky_mat
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
@@ -237,13 +256,17 @@ func _make_env() -> void:
 	env.ambient_light_energy = 1.0
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.78, 0.85, 0.9)
-	env.fog_density = [0.005, 0.0034, 0.0016][quality]
+	env.fog_density = 0.76 / G.view_range() if quality == 0 else [0.005, 0.0034, 0.0016][quality]
 	env.fog_sky_affect = 0.0
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	we.environment = env
 	add_child(we)
 
-func _update_light(_dt: float) -> void:
+func _update_light(dt: float) -> void:
+	_light_elapsed += dt
+	if int(G.settings.quality) == 0 and dt > 0.0 and _light_elapsed < 0.2 and inside == _previous_inside: return
+	_light_elapsed = 0.0
+	_previous_inside = inside
 	var dk := G.darkness()
 	var h := G.hour()
 	# солнце ходит по небу днём, ночью свет — лунный
@@ -415,9 +438,61 @@ func save() -> void:
 	if inside: G.hero["pos"] = [G.W.tavern.door.x, G.W.tavern.door.y + 24.0, 0.0]
 	G.save_game(missions.serialize())
 
+# На низком целимся в высоту до 405 пикселей, на среднем до 810.
+# Масштабируется только 3D. Разрешение интерфейса и координаты прицела не меняются.
+func _default_resolution() -> int:
+	var height: int = maxi(1, get_window().size.y)
+	match int(G.settings.quality):
+		0: return clampi(floori(100.0 * 405.0 / height), 30, 55)
+		1: return clampi(floori(100.0 * 810.0 / height), 55, 80)
+	return 100
+
+func _apply_resolution(percent: int) -> void:
+	render_percent = clampi(percent, 30, 100)
+	get_viewport().scaling_3d_scale = render_percent * 0.01
+
+func reset_resolution() -> void:
+	_frame_seconds = 0.0
+	_frame_count = 0
+	_fast_windows = 0
+	var percent: int = int(G.settings.resolution)
+	_apply_resolution(_default_resolution() if percent == 0 else percent)
+
+func adjust_resolution(step: int) -> void:
+	G.settings.resolution = clampi(render_percent + step, 30, 100) if step != 0 else 0
+	reset_resolution()
+
+func adjust_distance(step: int) -> void:
+	G.settings.distance = clampi(G.view_range() + step, 90, 330) if step != 0 else 0
+	var meters: int = G.view_range()
+	for chunk: MeshInstance3D in world.chunk_nodes:
+		chunk.visibility_range_end = meters
+	if int(G.settings.quality) == 0: env.fog_density = 0.76 / meters
+
+func _adapt_resolution(dt: float) -> void:
+	if not G.mobile_start or int(G.settings.quality) != 0 or int(G.settings.resolution) != 0: return
+	if hud.blocked(): return
+	_frame_seconds += minf(dt, 0.1)
+	_frame_count += 1
+	if _frame_seconds < 2.0: return
+	# Не пересоздаём буфер из-за единичного длинного кадра. Возвращаем
+	# детализацию только после нескольких стабильных интервалов.
+	var fps: float = _frame_count / _frame_seconds
+	_frame_count = 0
+	_frame_seconds = 0.0
+	_fast_windows = _fast_windows + 1 if fps > 38.0 and render_percent < _default_resolution() else 0
+	if fps < 26.0 and render_percent > 30:
+		_apply_resolution(render_percent - (10 if fps < 20.0 else 5))
+	elif _fast_windows >= 3 and render_percent < _default_resolution():
+		_apply_resolution(mini(render_percent + 5, _default_resolution()))
+		_fast_windows = 0
+
 func set_quality(q: int) -> void:
 	if int(G.settings.get("quality", 1)) == q: return
+	if coop.room.socket != null: return
 	G.settings.quality = q
+	G.settings.resolution = 0
+	G.settings.distance = 0
 	save()
 	toast("Перестраиваю мир…", 2.0)
 	await get_tree().process_frame
@@ -1150,8 +1225,11 @@ func _physics_process(dt: float) -> void:
 		player.in_hook = false
 	player.held = player.held if cine.active else false
 	player.tick(dt)
-	if not busy: player.find_target()
-	else: player.aim_ok = false
+	if busy:
+		player.aim_ok = false
+	elif int(G.settings.quality) != 0 or _aim_frame != Engine.get_process_frames():
+		_aim_frame = Engine.get_process_frames()
+		player.find_target()
 
 	# сквозь Колосса не пройти
 	var pp: Vector3 = player.global_position
@@ -1170,6 +1248,7 @@ func _physics_process(dt: float) -> void:
 	var pin := {"x": p.x, "y": p.y, "z": player.pz(), "dead": player.mode == "dead" or busy}
 	var night := G.is_night()
 	var dead_list := []
+	var col_range: float = maxf(120.0, G.view_range())
 	for c in colossi:
 		if lure != null and c.alive and c.state == "wander" and Vector2(c.x - lure.x, c.y - lure.y).length() < 2600.0:
 			c.wx = lure.x
@@ -1184,7 +1263,7 @@ func _physics_process(dt: float) -> void:
 			dead_list.append(c)
 			continue
 		c.sync()
-		var far: bool = c.global_position.distance_to(cam.camera.global_position) > [140.0, 205.0, 330.0][int(G.settings.quality)]
+		var far: bool = c.global_position.distance_squared_to(cam.camera.global_position) > col_range * col_range
 		c.visible = c.alive and not far
 		if c.visible: c.animate(dt)
 	for c in dead_list:
@@ -1253,6 +1332,7 @@ func _scan() -> void:
 
 func _process(dt: float) -> void:
 	if not started: return
+	_adapt_resolution(dt)
 	_update_light(dt)
 	var busy: bool = cine.active
 	cam.tick(dt, 0.0 if busy else player.velocity.length())

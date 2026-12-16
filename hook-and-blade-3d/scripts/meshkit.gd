@@ -315,6 +315,9 @@ func sheet(a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
 ## two_side — изнанка тоже видна (пряди, капюшон), wrap_u — замкнуть по u.
 func surf(f: Callable, nu: int, nv: int, col, two_side := false, wrap_u := true) -> void:
 	if dry: return
+	if detail == 0:
+		nu = mini(nu, maxi(4, roundi(nu * 0.56)))
+		nv = maxi(1, roundi(nv * 0.55))
 	var cu := nu if wrap_u else nu + 1
 	var g: Array = []
 	for j in nv + 1:
@@ -404,9 +407,11 @@ func loft(rings: Array, col, nu := 14, per := 3) -> void:
 func build(mat: Material, glow_mat: Material) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	if n_main > 0:
+		if detail == 0: st.index()
 		st.commit(mesh)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, mat)
 	if n_glow > 0:
+		if detail == 0: glow.index()
 		glow.commit(mesh)
 		mesh.surface_set_material(mesh.get_surface_count() - 1, glow_mat)
 	return mesh

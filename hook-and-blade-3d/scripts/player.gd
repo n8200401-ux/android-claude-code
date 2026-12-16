@@ -758,6 +758,7 @@ func _reel(dt: float, md: Vector3) -> void:
 
 ## Трос — лента к камере (толще издали, чтобы не терялась), с провисом, пока крюк летит; на конце крюк.
 func _draw_rope() -> void:
+	if not hook_on and not hook_head.visible: return
 	rope_mesh.clear_surfaces()
 	if not hook_on:
 		hook_head.visible = false
@@ -766,7 +767,7 @@ func _draw_rope() -> void:
 	var b := a.lerp(hook_point, hook_fly)
 	var dist := a.distance_to(b)
 	var cam_pos: Vector3 = cam.camera.global_position if cam else a + Vector3(0, 5, 5)
-	var seg := 14
+	var seg: int = 7 if int(G.settings.quality) == 0 else 14
 	var slack := (1.0 - hook_fly) * 0.08 * dist + 0.02 * dist * (1.0 if mode == "climb" and rc.get("phase", 1) == 0 else 0.0)
 	var pts: Array[Vector3] = []
 	for i in seg + 1:

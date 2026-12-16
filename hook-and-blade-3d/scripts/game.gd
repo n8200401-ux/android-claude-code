@@ -19,7 +19,7 @@ const Gear = preload("res://scripts/gear.gd")
 var hero := {"hp_bonus": 0, "rope": 0, "motor": 0, "xp": 0, "level": 1, "pts": 0, "weapons": {"blades": 0}, "weapon": "blades", "skills": {}, "upm": {}, "ammo": {}, "v2": true}
 var flags := {}                 # открытые сундуки, увиденные места
 var save_mission: Dictionary = {}
-var settings := {"sens": 1.0, "quality": 1}
+var settings := {"sens": 1.0, "quality": 1, "resolution": 0, "distance": 0}
 var autotest := false
 var surf: TextureLayered   # массив текстур поверхностей — общий для всех материалов
 var baking := false
@@ -58,6 +58,11 @@ func load_world_data() -> void:
 	surf = load("res://textures/surfaces.jpg")
 	if not autotest: _load()
 	settings.quality = clampi(int(settings.quality), 0, 2)
+
+func view_range() -> int:
+	var meters: int = int(settings.distance)
+	if meters == 0: return [100, 190, 330][int(settings.quality)]
+	return clampi(meters, 90, 330)
 
 func _json(path: String) -> Variant:
 	var t := FileAccess.get_file_as_string(path)

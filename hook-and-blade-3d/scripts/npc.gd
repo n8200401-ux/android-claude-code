@@ -77,10 +77,14 @@ func step(dt: float) -> bool:
 	walking = true
 	return false
 
+var _pose_time: float = 0.0
+
 func tick(dt: float, hero: Vector2, cam_pos: Vector3) -> void:
 	walking = false
-	var limit: float = [44.0, 68.0, 120.0][int(G.settings.quality)]
-	var far: bool = (Vector3(x,z,y) * S).distance_squared_to(cam_pos) > limit * limit
+	var quality: int = int(G.settings.quality)
+	var limit: float = [30.0, 68.0, 120.0][quality]
+	var distance_sq: float = (Vector3(x,z,y) * S).distance_squared_to(cam_pos)
+	var far: bool = distance_sq > limit * limit
 	visible = not far
 	if held:
 		if goal != null: step(dt)
@@ -109,7 +113,17 @@ func tick(dt: float, hero: Vector2, cam_pos: Vector3) -> void:
 					y += dy / d * sp * dt
 					face_to(dx, dy)
 					walking = true
-	if far: return
+	if far:
+		_pose_time = 0.0
+		return
+	# Маршрут и диалоги обновляются каждый такт. Прореживаем только позу.
+	if quality == 0 and not held:
+		_pose_time += dt
+		# Разносим работу по тактам, чтобы толпа не обновлялась вся одновременно.
+		var stride: int = 2 if distance_sq < 64.0 else (4 if distance_sq < 256.0 else 6)
+		if (Engine.get_physics_frames() + get_index()) % stride != 0: return
+		dt = _pose_time
+	_pose_time = 0.0
 	var start: Vector3 = position
 	var previous: float = rotation.y
 	rotation.y = lerp_angle(rotation.y, yaw, minf(1.0, dt * 8.0))

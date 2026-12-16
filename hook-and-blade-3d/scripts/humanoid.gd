@@ -21,6 +21,8 @@ var arm_r: Node3D
 var skirt: Node3D
 var cape: Node3D
 var cape_im: ImmediateMesh
+var _cape_material: ShaderMaterial
+var _detail: int = 2
 var cape_color := Color.WHITE
 var cape_bend := 0.05      # насколько низ плаща отлетел назад (рад)
 var cape_wave := 0.0
@@ -58,6 +60,7 @@ static func mat() -> ShaderMaterial:
 func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 	look = l
 	is_hero = hero
+	_detail = 0 if int(G.settings.quality) == 0 else 2
 	if hero: _carry_pose = CarryPose.new()
 	kid = child
 	var skin: Color = Color.html(l.get("skin", "#f1c7a0"))
@@ -96,7 +99,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 		[Vector3(0, 0.54, 0.008), 0.202 * sh, 0.091, 0.095],
 		[Vector3(0, 0.579, 0.012), 0.07, 0.056, 0.058],
 		[Vector3(0, 0.591, 0.012), 0.0, 0.0, 0.0]]
-	k = MeshKit.new()
+	k = MeshKit.new(_detail)
 	var _lf0: Callable = func(u: float, t: float) -> Color:
 		if t < 2.6: return pants
 		if is_hero and t > 3.1 and t < 8.6 and (u < 0.055 or u > 0.945): return shirt
@@ -136,7 +139,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 			k.sheet(Vector3(-0.126, 0.09, -0.123), Vector3(0.126, 0.09, -0.123), Vector3(0.19, -0.34, -0.19), Vector3(-0.19, -0.34, -0.19), shirt)
 	if fem and not is_hero:
 		skirt = _node(hips, Vector3.ZERO)
-		var hem: MeshKit = MeshKit.new()
+		var hem: MeshKit = MeshKit.new(_detail)
 		var drape: Callable = func(u: float, v: float) -> Vector3:
 			var a: float = TAU * u
 			var tuck: float = sin(13.0 * a) * 0.012 * v
@@ -160,7 +163,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 		k.box(Vector3(0, 0.261, -0.154), Vector3(0.045, 0.045, 0.006), leather)
 	_add(torso, k)
 	head = _node(torso, Vector3(0, 0.62, 0))
-	k = MeshKit.new()
+	k = MeshKit.new(_detail)
 	# шея
 	var nr: float = 0.044 if fem else 0.053
 	k.loft([[Vector3(0, -0.1, 0.01), nr * 1.25, nr * 1.1, nr * 1.2], [Vector3(0, -0.02, 0.008), nr, nr * 0.95, nr],
@@ -222,7 +225,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 	for sd: float in [-1.0, 1.0]:
 		# нога: бедро с квадрицепсом и подколенными, колено
 		var leg: Node3D = _node(hips, Vector3(0.095 * sd, 0, 0))
-		k = MeshKit.new()
+		k = MeshKit.new(_detail)
 		k.loft([[Vector3(0, 0.03, 0), 0.085 * lw, 0.085, 0.09], [Vector3(0, -0.06, -0.004), 0.092 * lw, 0.09, 0.095 * lw],
 			[Vector3(0, -0.2, -0.008), 0.08 * lw, 0.082, 0.078], [Vector3(0, -0.34, -0.006), 0.066, 0.07, 0.062],
 			[Vector3(0, -0.46, -0.004), 0.055, 0.058, 0.054]], pants, 14, 2)
@@ -231,7 +234,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 			k.loft([[Vector3(0, -0.375, -0.005), 0.067, 0.071, 0.063], [Vector3(0, -0.405, -0.005), 0.064, 0.068, 0.06]], leather, 14, 1)
 		_add(leg, k)
 		var knee: Node3D = _node(leg, Vector3.DOWN * Foot.THIGH)
-		k = MeshKit.new()
+		k = MeshKit.new(_detail)
 		k.ell(Vector3(0, 0, -0.005), Vector3(0.057, 0.061, 0.06), Basis.IDENTITY, pants, 2)
 		# голень с икрой, сапог, стопа с носком и каблуком
 		k.loft([[Vector3(0, 0.03, -0.004), 0.054, 0.058, 0.052], [Vector3(0, -0.06, 0.0), 0.056, 0.054, 0.066],
@@ -242,7 +245,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 		k.ell(Vector3(0, -Foot.SHIN, 0), Vector3(0.052, 0.05, 0.053), Basis.IDENTITY, boots, 2)
 		_add(knee, k)
 		var ankle: Node3D = _node(knee, Vector3.DOWN * Foot.SHIN)
-		k = MeshKit.new()
+		k = MeshKit.new(_detail)
 		# Цельный подъём, округлённый носок и контурная подошва.
 		k.loft([[Vector3(0, Foot.SHIN - 0.374, 0), 0.05, 0.056, 0.052],
 			[Vector3(0, Foot.SHIN - 0.42, -0.014), 0.053, 0.085, 0.07],
@@ -258,7 +261,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 		# рука: дельта, бицепс и трицепс, локоть
 		var aw: float = 0.92 if fem else 1.0
 		var arm: Node3D = _node(torso, Vector3(0.219 * sd * sh, 0.5, 0))
-		k = MeshKit.new()
+		k = MeshKit.new(_detail)
 		k.loft([[Vector3(-sd * 0.043, 0.052, 0), 0.0, 0.0],
 			[Vector3(-sd * 0.028, 0.043, 0), 0.062 * aw, 0.067 * aw],
 			[Vector3(-sd * 0.009, -0.013, 0), 0.079 * aw, 0.085 * aw],
@@ -278,7 +281,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 			k.loft([[Vector3(0, -0.052, 0), 0.085, 0.093], [Vector3(0, -0.065, 0), 0.083, 0.092]], scarf.lightened(0.23), 16, 1)
 		_add(arm, k)
 		var elbow: Node3D = _node(arm, Vector3(0, -0.3, 0))
-		k = MeshKit.new()
+		k = MeshKit.new(_detail)
 		k.ell(Vector3.ZERO, Vector3(0.049, 0.052, 0.051) * aw, Basis.IDENTITY, sleeve, 2)
 		# предплечье, манжета, кисть: ладонь, четыре пальца по две фаланги, большой палец
 		k.loft([[Vector3(0, 0.02, 0.0), 0.043 * aw, 0.043 * aw, 0.046 * aw], [Vector3(0, -0.05, 0.0), 0.053 * aw, 0.054 * aw, 0.055 * aw],
@@ -293,7 +296,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 		if hero:
 			k.ell(Vector3(0, -0.259, -0.004), Vector3(0.031, 0.045, 0.03), Basis.IDENTITY, hand, 1)
 			_add(elbow, k)
-			k = MeshKit.new()
+			k = MeshKit.new(_detail)
 		k.ell(Vector3(0, -0.252, 0.0), Vector3(0.024 * aw, 0.02, 0.019 * aw), Basis(), hand, 1)
 		k.ell(Vector3(0, -0.29, -0.004), Vector3(0.037 * aw, 0.049, 0.024), Basis(), hand, 2)
 		for f in 4:
@@ -316,7 +319,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 		if is_hero:
 			# рукоять с гардой и спуском, длинный клинок с долом
 			var bl: Node3D = _node(elbow, Vector3(0, -0.33, -0.03))
-			k = MeshKit.new()
+			k = MeshKit.new(_detail)
 			k.box(Vector3(0, -0.06, 0), Vector3(0.045, 0.13, 0.05), Color.html("#3c3f48"))
 			k.box(Vector3(0, 0.0, -0.03), Vector3(0.02, 0.05, 0.03), metal)
 			k.box(Vector3(0, -0.05, -0.08), Vector3(0.07, 0.07, 0.06), metal, 0.0, false, steel)
@@ -327,7 +330,7 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 			else: blade_r = bl
 	if is_hero:
 		# УПМ: катушки с тросом на бёдрах, ножны, баллоны с вентилями, газовый блок за спиной
-		k = MeshKit.new()
+		k = MeshKit.new(_detail)
 		for s2: float in [-1.0, 1.0]:
 			k.cyl(Vector3(0.24 * s2, -0.12, -0.02), 0.075, 0.075, 0.06, metal, 12)
 			k.cyl(Vector3(0.24 * s2, -0.06, -0.02), 0.05, 0.05, 0.02, Color.html("#c07a4a"), 10)
@@ -351,6 +354,12 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 		mi.mesh = cape_im
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cape.add_child(mi)
+		if _detail == 0:
+			_cape_material = ShaderMaterial.new()
+			_cape_material.shader = preload("res://shaders/cape_low.gdshader")
+			mi.material_override = _cape_material
+			mi.extra_cull_margin = 1.0
+			cape_bend = 0.0
 		_cape_build()
 	if child:
 		scale = Vector3.ONE * 0.72
@@ -568,7 +577,7 @@ func set_weapon(id: String) -> void:
 	if id == "blades": return
 	if not _wpn_nodes.has(id):
 		var n := _node(elbow_r, Vector3(0, -0.33, -0.03))
-		var k := MeshKit.new()
+		var k := MeshKit.new(_detail)
 		_weapon_mesh(k, id)
 		_add(n, k)
 		_wpn_nodes[id] = n
@@ -1214,7 +1223,10 @@ func animate(dt: float, state: String, speed: float) -> void:
 		var cb: float = 0.05 + follow * 1.25 + flow * 1.1 + clampf(acc.x * 0.03, -0.25, 0.3) + clampf(-vy * 0.02, -0.2, 0.35)
 		cape_bend = _spr("cape", cb, 18.0, 0.35, dt)
 		cape_wave += dt * (3.0 + speed * 0.6)
-		_cape_build()
+		if _cape_material:
+			_cape_material.set_shader_parameter("motion", Vector2(cape_bend, cape_wave))
+		else:
+			_cape_build()
 
 # ---------- плащ ----------
 # верхние ряды держатся за плечи: [y, z середины, полуширина, обхват, угол охвата]

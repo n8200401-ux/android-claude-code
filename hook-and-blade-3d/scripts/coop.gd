@@ -77,6 +77,7 @@ func _changed() -> void:
 		_pin.clear()
 		_hits.clear()
 		if guest: _restore()
+	if main.hud.menu_open: main.hud._menu_text()
 	if main.hud.panel_open and main.hud.panel_kind == "coop":
 		main.hud._fill_panel()
 	elif room.socket == null and not room.status.is_empty():

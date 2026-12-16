@@ -106,10 +106,13 @@ func _mat(c: Color) -> ShaderMaterial:
 		_outline.shader = load("res://shaders/outline.gdshader")
 		_outline.set_shader_parameter("width", 0.09)
 	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/toon.gdshader")
-	m.set_shader_parameter("surf", G.surf)
+	if int(G.settings.quality) == 0:
+		m.shader = preload("res://shaders/toon_low.gdshader")
+	else:
+		m.shader = preload("res://shaders/toon.gdshader")
+		m.set_shader_parameter("surf", G.surf)
+		m.next_pass = _outline
 	m.set_shader_parameter("tint", c)
-	m.next_pass = _outline
 	return m
 
 func _cap(parent: Node3D, r: float, h: float, mat: Material, offset: Vector3, sc := Vector3.ONE) -> MeshInstance3D:

@@ -9,6 +9,7 @@ const S := 1.0 / 15.0
 var mat_toon: ShaderMaterial
 var mat_glow: ShaderMaterial
 var mat_fire: ShaderMaterial
+var chunk_nodes: Array[MeshInstance3D] = []
 var chunks := {}         # Vector2i -> MeshKit
 var body: StaticBody3D   # всё твёрдое
 var roofs: StaticBody3D  # крыши — отдельно, чтобы понять «стою на крыше»
@@ -80,18 +81,18 @@ func _ready() -> void:
 			baked = v
 			dry_kit = MeshKit.new(quality)
 			dry_kit.dry = true
-	var toon := load("res://shaders/toon.gdshader") as Shader
+	var toon: Shader = preload("res://shaders/toon_low.gdshader") if quality == 0 else preload("res://shaders/toon.gdshader")
 	mat_toon = ShaderMaterial.new()
 	mat_toon.shader = toon
-	mat_toon.set_shader_parameter("surf", G.surf)
+	if quality > 0: mat_toon.set_shader_parameter("surf", G.surf)
 	mat_glow = ShaderMaterial.new()
 	mat_glow.shader = toon
-	mat_glow.set_shader_parameter("surf", G.surf)
+	if quality > 0: mat_glow.set_shader_parameter("surf", G.surf)
 	mat_glow.set_shader_parameter("glow", Color(0.95, 0.72, 0.32))
 	mat_glow.set_shader_parameter("glow_day", 0.0)
 	mat_fire = ShaderMaterial.new()
 	mat_fire.shader = toon
-	mat_fire.set_shader_parameter("surf", G.surf)
+	if quality > 0: mat_fire.set_shader_parameter("surf", G.surf)
 	mat_fire.set_shader_parameter("glow", Color(0.9, 0.5, 0.15))
 	mat_fire.set_shader_parameter("glow_day", 0.6)
 	body = StaticBody3D.new()
@@ -118,11 +119,12 @@ func _ground() -> void:
 	var w: float = G.W.W * S
 	var h: float = G.W.H * S
 	var gm := ShaderMaterial.new()
-	gm.shader = load("res://shaders/ground.gdshader")
+	gm.shader = preload("res://shaders/ground_low.gdshader") if quality == 0 else preload("res://shaders/ground.gdshader")
 	gm.set_shader_parameter("surf", G.surf)
 	gm.set_shader_parameter("cmap", G.ground_tex)
-	gm.set_shader_parameter("kmap", G.ground_tex)
-	gm.set_shader_parameter("detail_range", [48.0, 95.0, 230.0][quality])
+	if quality > 0:
+		gm.set_shader_parameter("kmap", G.ground_tex)
+		gm.set_shader_parameter("detail_range", 95.0 if quality == 1 else 230.0)
 	gm.set_shader_parameter("world_size", Vector2(w, h))
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(w, h)
@@ -139,8 +141,8 @@ func _ground() -> void:
 	var far := PlaneMesh.new()
 	far.size = Vector2(w + 1400, h + 1400)
 	var fm := ShaderMaterial.new()
-	fm.shader = load("res://shaders/toon.gdshader")
-	fm.set_shader_parameter("surf", G.surf)
+	fm.shader = mat_toon.shader
+	if quality > 0: fm.set_shader_parameter("surf", G.surf)
 	fm.set_shader_parameter("tint", Color.html("#7f9659"))
 	var fmi := MeshInstance3D.new()
 	fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -258,7 +260,8 @@ func _cyl_shape(x: float, y: float, r: float, h: float, z0 := 0.0) -> void:
 func _chunk_node(mesh: Mesh, k: Vector2i) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
-	mi.visibility_range_end = [135.0, 190.0, 330.0][quality]
+	chunk_nodes.append(mi)
+	mi.visibility_range_end = G.view_range()
 	mi.visibility_range_end_margin = 8.0
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality > 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.name = "Chunk_%d_%d" % [k.x, k.y]

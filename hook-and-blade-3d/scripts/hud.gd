@@ -107,6 +107,7 @@ func _layout() -> void:
 	if menu:
 		menu.size = Vector2(620 * sc, vs.y - 48 * sc)
 		menu.position = (vs - menu.size) * 0.5
+		if menu_open: _menu_text()
 
 # ---------- меню ----------
 func _build_menu() -> void:
@@ -146,6 +147,7 @@ func _build_menu() -> void:
 	q.add_theme_font_size_override("font_size", 22)
 	v.add_child(q)
 	var row := HBoxContainer.new()
+	row.name = "Profiles"
 	for i in 3:
 		var b := Button.new()
 		b.text = ["Низкое", "Среднее", "Высокое"][i]
@@ -157,6 +159,8 @@ func _build_menu() -> void:
 			_menu_text())
 		row.add_child(b)
 	v.add_child(row)
+	_graphics_row(v, "Resolution", main.adjust_resolution, 5)
+	_graphics_row(v, "Range", main.adjust_distance, 10)
 	var sl := Label.new()
 	sl.name = "Sens"
 	sl.add_theme_font_size_override("font_size", 22)
@@ -199,14 +203,44 @@ func _mbtn(v: Container, t: String, f: Callable) -> void:
 	b.pressed.connect(f)
 	v.add_child(b)
 
+func _graphics_row(parent: Container, key: String, apply: Callable, step: int) -> void:
+	var row: HBoxContainer = HBoxContainer.new()
+	parent.add_child(row)
+	var value: Label = Label.new()
+	value.name = key
+	value.add_theme_font_size_override("font_size", 21)
+	value.custom_minimum_size.x = 270
+	row.add_child(value)
+	for delta: int in [-step, step, 0]:
+		var title: String = "Авто" if delta == 0 else ("−" if delta < 0 else "+")
+		_mbtn(row, title, func():
+			apply.call(delta)
+			_menu_text())
+
 func _menu_text() -> void:
-	menu.find_child("Q", true, false).text = "Качество графики: " + ["низкое", "среднее", "высокое"][int(G.settings.quality)] + " (меняется сразу)"
+	var quality: int = int(G.settings.quality)
+	var online: bool = main.coop.room.socket != null
+	menu.find_child("Q", true, false).text = "Профиль меняется вне комнаты" if online else "Качество графики"
+	var profiles: Node = menu.find_child("Profiles", true, false)
+	for i: int in 3:
+		var button: Button = profiles.get_child(i) as Button
+		button.disabled = online
+		button.add_theme_color_override("font_color", GOLD if i == quality else Color.WHITE)
+		button.add_theme_color_override("font_disabled_color", GOLD if i == quality else Color("#8c939b"))
+	menu.find_child("Resolution", true, false).text = "3D  ·  %d%%%s" % [main.render_percent, "  Авто" if int(G.settings.resolution) == 0 else ""]
+	menu.find_child("Range", true, false).text = "Дальность  ·  %d м" % G.view_range()
+	for key: String in ["Resolution", "Range"]:
+		var row: Node = menu.find_child(key, true, false).get_parent()
+		var auto_button: Button = row.get_child(3) as Button
+		var automatic: bool = int(G.settings.resolution if key == "Resolution" else G.settings.distance) == 0
+		auto_button.add_theme_color_override("font_color", GOLD if automatic else Color.WHITE)
 	menu.find_child("Sens", true, false).text = "Чувствительность обзора: %.1f" % G.settings.sens
 
 func open_menu() -> void:
 	menu_open = true
 	_menu_text()
 	menu.visible = true
+	(menu.get_child(0) as ScrollContainer).scroll_vertical = 0
 	_layout()
 	_release_all()
 
