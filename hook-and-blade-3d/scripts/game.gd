@@ -27,7 +27,21 @@ var autoshot := ""
 
 signal toast(text: String, sec: float)
 
+# На телефоне показываем экран загрузки до распаковки карты и текстур.
+var mobile_start: bool = OS.has_feature("android")
+
 func _init() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a == "--autotest": autotest = true
+		if a == "--bake": baking = true
+		if a.begins_with("--shot="): autoshot = a.substr(7)
+		if a == "--mobile-start": mobile_start = true
+	if baking or autotest: mobile_start = false
+	if not mobile_start: load_world_data()
+
+func load_world_data() -> void:
+	if not W.is_empty(): return
+	if mobile_start: settings.quality = 0
 	W = _json("res://data/world.json")
 	preload("res://scripts/frontier.gd").new().extend(W, _json("res://data/frontier.json"))
 	STORY = _json("res://data/story.json")
@@ -42,11 +56,8 @@ func _init() -> void:
 	ground_tex = ImageTexture.create_from_image(ground_img)
 	# массив текстур поверхностей — общий для всех материалов
 	surf = load("res://textures/surfaces.jpg")
-	for a in OS.get_cmdline_user_args():
-		if a == "--autotest": autotest = true
-		if a == "--bake": baking = true
-		if a.begins_with("--shot="): autoshot = a.substr(7)
 	if not autotest: _load()
+	settings.quality = clampi(int(settings.quality), 0, 2)
 
 func _json(path: String) -> Variant:
 	var t := FileAccess.get_file_as_string(path)

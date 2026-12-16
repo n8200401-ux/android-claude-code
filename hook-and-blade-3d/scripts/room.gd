@@ -12,7 +12,7 @@ var connected: bool = false
 var socket: WebSocketPeer
 enum { OPENING, CONNECTING, SUBSCRIBING, READY }
 var _stage: int = OPENING
-var _crypto: Crypto = Crypto.new()
+var _crypto: Crypto
 var _key: PackedByteArray
 var _mac: PackedByteArray
 var _inbox: String
@@ -31,6 +31,7 @@ func ready() -> bool:
 
 func start(create: bool, invite: String = "", endpoint: String = SERVER) -> void:
 	if socket != null: return
+	if _crypto == null: _crypto = Crypto.new()
 	host = create
 	code = _crypto.generate_random_bytes(8).hex_encode().to_upper() if host else invite.strip_edges().to_upper().replace(" ", "").replace("-", "")
 	if code.length() != 16 or not code.is_valid_hex_number(false):

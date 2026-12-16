@@ -63,6 +63,17 @@ var auto_step := 0
 var started := false
 var splash: CanvasLayer
 
+# Отдельный маркер запуска. Сохранение персонажа не трогаем.
+const BOOT_FILE: String = "user://startup.txt"
+
+func _stage(label: Label, title: String) -> void:
+	label.text = "КРЮК И КЛИНОК\n\n" + title + "…"
+	var marker: FileAccess = FileAccess.open(BOOT_FILE, FileAccess.WRITE)
+	if marker != null:
+		marker.store_string(title)
+		marker.close()
+	await get_tree().process_frame
+
 func _ready() -> void:
 	if G.baking:
 		for q in 3:
@@ -90,6 +101,18 @@ func _ready() -> void:
 	lb.add_theme_color_override("font_color", Color("#ffe08a"))
 	splash.add_child(lb)
 	add_child(splash)
+	var interrupted: String = ""
+	if G.mobile_start:
+		get_viewport().disable_3d = true
+		if FileAccess.file_exists(BOOT_FILE):
+			interrupted = FileAccess.get_file_as_string(BOOT_FILE).left(40)
+			if not interrupted.is_empty():
+				lb.text = "Прошлая загрузка прервалась\n«%s»\nЗапускаю на низкой графике" % interrupted
+				await get_tree().create_timer(2.5).timeout
+		await _stage(lb, "Карта и текстуры")
+		G.load_world_data()
+		if not interrupted.is_empty(): G.settings.quality = 0
+		await _stage(lb, "Окружение")
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()
@@ -102,6 +125,7 @@ func _ready() -> void:
 	add_child(proj)
 	print("BUILD_MS ", Time.get_ticks_msec() - t0)
 	_build_anchors()
+	if G.mobile_start: await _stage(lb, "Герой")
 
 	cam = preload("res://scripts/camera_rig.gd").new()
 	cam.name = "Cam"
@@ -123,7 +147,11 @@ func _ready() -> void:
 	player.died.connect(_on_died)
 	player.hurt.connect(func(_d: float): hud.hurt_flash = 0.5)
 
-	for d in G.W.npcs: add_npc(d)
+	if G.mobile_start: await _stage(lb, "Жители")
+	for d: Dictionary in G.W.npcs:
+		add_npc(d)
+		if G.mobile_start and npcs.size() % 4 == 0: await get_tree().process_frame
+	if G.mobile_start: await _stage(lb, "Трактир и Колоссы")
 	_build_interior()
 	var i := 0
 	for z: Dictionary in G.W.zones:
@@ -135,7 +163,9 @@ func _ready() -> void:
 		c.keep_out()
 		colossi.append(c)
 		i += 1
+		if G.mobile_start and i % 3 == 0: await get_tree().process_frame
 
+	if G.mobile_start: await _stage(lb, "Интерфейс")
 	cine = preload("res://scripts/cine.gd").new()
 	cine.main = self
 	cine.CAST = G.STORY.CAST
@@ -166,6 +196,11 @@ func _ready() -> void:
 		missions.started = true
 		G.set_hour(12.0)
 	_update_light(0.0)
+	if G.mobile_start:
+		await _stage(lb, "Первый кадр")
+		get_viewport().disable_3d = false
+		await RenderingServer.frame_post_draw
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(BOOT_FILE))
 	splash.queue_free()
 	started = true
 	print("READY_MS ", Time.get_ticks_msec() - t0)
@@ -176,7 +211,9 @@ func _make_env() -> void:
 	sun.light_color = Color(1.0, 0.96, 0.88)
 	sun.light_energy = 0.8
 	var quality: int = int(G.settings.get("quality", 1))
-	RenderingServer.directional_shadow_atlas_set_size(4096 if quality == 2 else 2048, true)
+	var atlas: int = 4096 if quality == 2 else 2048
+	if G.mobile_start: atlas = [256, 1024, 2048][quality]
+	RenderingServer.directional_shadow_atlas_set_size(atlas, true)
 	sun.shadow_enabled = quality > 0
 	sun.directional_shadow_max_distance = 90.0 if quality == 2 else 54.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
