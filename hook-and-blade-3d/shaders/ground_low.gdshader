@@ -1,9 +1,11 @@
 // Без 16-слойного атласа. Небольшая вариация оттенков на земле
 // привязана к миру и затухает вдали, чтобы не рябить на ходу.
 shader_type spatial;
-render_mode cull_back, specular_disabled, vertex_lighting;
+render_mode fog_disabled, cull_back, specular_disabled, vertex_lighting;
 uniform sampler2D cmap : filter_linear, repeat_disable;
 uniform vec2 world_size;
+uniform vec3 horizon : source_color = vec3(.7, .82, .88);
+uniform float view_range = 190.0;
 varying vec2 terrain_pos;
 
 void vertex() {
@@ -11,7 +13,9 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 ground = texture(cmap, terrain_pos / world_size);
+	float dist = distance(terrain_pos, CAMERA_POSITION_WORLD.xz);
+	vec2 uv = 1.0 - abs(1.0 - abs(terrain_pos / world_size));
+	vec4 ground = texture(cmap, uv);
 	vec3 color = ground.rgb;
 	float kind = ground.a * 255.0;
 	if (kind > 139.0) {
@@ -21,5 +25,9 @@ void fragment() {
 		float near_k = 1.0 - smoothstep(8.0, 32.0, distance(terrain_pos, CAMERA_POSITION_WORLD.xz));
 		color *= 1.0 + grain * near_k * 0.075;
 	}
-	ALBEDO = color;
+	// За последним рядом построек земля сливается с дымкой у подножия гор.
+	float outside = length(max(abs(terrain_pos - world_size * .5) - world_size * .5, vec2(0.0)));
+	float haze = max(smoothstep(.24, 1.15, dist / view_range), smoothstep(0.0, 74.0, outside));
+	ALBEDO = color * (1.0 - haze);
+	EMISSION = horizon * vec3(.85,.92,.96) * haze;
 }

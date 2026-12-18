@@ -1,5 +1,6 @@
 // Небо: градиент, солнце или луна, облака
 shader_type sky;
+#include "res://shaders/horizon.gdshaderinc"
 uniform vec3 top_col : source_color = vec3(0.42, 0.62, 0.86);
 uniform vec3 hor_col : source_color = vec3(0.8, 0.86, 0.9);
 uniform vec3 sun_col : source_color = vec3(1.0, 0.95, 0.8);
@@ -27,5 +28,5 @@ void sky() {
 		float st = step(0.9965, h2(floor(d.xz / (d.y + 0.3) * 220.0)));
 		c += vec3(st) * night * (1.0 - cl) * 0.9;
 	}
-	COLOR = c;
+	COLOR = ranges(c, d, hor_col, night);
 }

@@ -11,7 +11,7 @@ global uniform float night_k;
 uniform vec4 tint : source_color = vec4(1.0);
 uniform vec4 glow : source_color = vec4(0.0, 0.0, 0.0, 1.0);
 uniform float glow_day = 0.0;
-uniform float rim = 0.18;
+uniform float rim = 0.13;
 uniform float soft = 0.0;   // 1 — мягкий переход света в тень (лица людей)
 
 varying vec3 wp;
@@ -40,6 +40,8 @@ vec3 surface(vec3 c, float id, vec3 p, vec3 n, float dist) {
 	vec3 t = texture(surf, vec3(uv * SURF_SCALE[layer], float(layer))).rgb;
 	vec3 rec = c * clamp(dot(t, vec3(0.3, 0.59, 0.11)) / max(dot(SURF_REF[layer], vec3(0.3, 0.59, 0.11)), 0.04), 0.0, 2.5);
 	vec3 near = mix(t, rec, SURF_TINT[layer]);
+	// Вместо белых бликов на листве оставляем цвет кроны.
+	if (layer == 6) near = mix(c, near, .54);
 	return mix(near, far, smoothstep(75.0, 140.0, dist));
 }
 

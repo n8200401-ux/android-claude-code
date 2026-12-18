@@ -4,7 +4,7 @@ const Palette = preload("res://scripts/ui_skin.gd")
 const Skyline = preload("res://scripts/skyline.gd")
 const Trials = preload("res://scripts/flight_trials.gd")
 const Gear = preload("res://scripts/gear.gd")
-const SECTIONS := ["Задание", "Полёты", "Настройки", "Помощь"]
+const SECTIONS := ["Задание", "Полёты", "Маяки", "Настройки", "Помощь"]
 var main: Node
 var hud: CanvasLayer
 var pages: Array[VBoxContainer] = []
@@ -22,6 +22,10 @@ var erase: Button
 var room: Button
 var flight_note: Label
 var cancel_flight: Button
+var signal_note: Label
+var signal_total: Label
+var signal_buttons: Array[Button] = []
+var return_btn: Button
 var records: Array[Label] = []
 var launch: Array[Button] = []
 var confirm := ""
@@ -56,6 +60,7 @@ func configure(owner_hud: CanvasLayer) -> void:
 	var nav := _row(right)
 	for i in SECTIONS.size():
 		var tab := _button(nav, SECTIONS[i], select.bind(i))
+		tab.add_theme_font_size_override("font_size", 19)
 		tab.toggle_mode = true
 		tabs.append(tab)
 	scroll = ScrollContainer.new()
@@ -69,8 +74,9 @@ func configure(owner_hud: CanvasLayer) -> void:
 		pages.append(box)
 	_build_story(pages[0])
 	_build_flights(pages[1])
-	_build_settings(pages[2])
-	_build_help(pages[3])
+	_build_beacons(pages[2])
+	_build_settings(pages[3])
+	_build_help(pages[4])
 	_build_confirmation()
 	visible = false
 
@@ -147,6 +153,41 @@ func _build_flights(v: VBoxContainer) -> void:
 		main.end_trial()
 		hud.close_menu())
 
+func _build_beacons(v: VBoxContainer) -> void:
+	signal_total = _label(v, "", 26, Palette.GOLD)
+	signal_note = _label(v, "", 18, Palette.PAPER, true)
+	for i in 3:
+		var row := _row(v)
+		for j in 2:
+			var beacon: Dictionary = G.W.signals[2*i+j]
+			var b := _button(row, "", func():
+				main.nav.route(beacon)
+				hud.close_menu())
+			b.custom_minimum_size.y = 71
+			b.add_theme_font_size_override("font_size", 18)
+			signal_buttons.append(b)
+	_label(v, "Долетай до кристалла наверху. Каждый маяк даёт 3 осколка и 45 опыта. За все шесть получишь очко навыка.", 17, Palette.QUIET, true)
+	return_btn = _button(v, "Вернуться во двор ордена", func():
+		main.nav.go_home()
+		hud.close_menu())
+
+func _beacons_text() -> void:
+	var nav: RefCounted = main.nav
+	var ready: bool = nav.at_station()
+	signal_total.text = "Маяки дальних земель   ·   %d / 6" % nav.count
+	if main.trials.active(): signal_note.text = "Закончи полёт на время, чтобы выбрать маяк."
+	elif ready: signal_note.text = "Выбери маяк. Если он далеко, повозка бесплатно довезёт до ближайшей к нему станции."
+	else: signal_note.text = "Выбери маяк, чтобы поставить метку. Из безопасных мест и от зажжённых маяков доступны поездки."
+	for i in signal_buttons.size():
+		var beacon: Dictionary = G.W.signals[i]
+		var meters := roundi(main.player.px().distance_to(Vector2(beacon.x,beacon.y))*G.S)
+		var b := signal_buttons[i]
+		var lit: bool = nav.lit(beacon)
+		b.text = "%s\n%s   ·   %d м" % [beacon.name,"Зажжён" if lit else "Найти",meters]
+		b.add_theme_color_override("font_color",Palette.MINT if lit else Palette.PAPER)
+		b.disabled = main.trials.active()
+	return_btn.disabled = not ready or main.player.px().distance_to(Vector2(G.W.start.x,G.W.start.y)) < 120
+
 func _settings_row(v: VBoxContainer, key: String, callback: Callable, step: float, reset_text := "Авто") -> void:
 	var row := _row(v)
 	var label := _label(row, "", 20)
@@ -181,6 +222,7 @@ func _build_settings(v: VBoxContainer) -> void:
 	for key in ["motion", "fps"]:
 		var b := _button(row, "", func():
 			G.settings[key] = not G.settings[key]
+			if key == "motion": main.world.jet_material.set_shader_parameter("motion",1.0 if G.settings.motion else 0.0)
 			refresh())
 		b.name = key
 		b.toggle_mode = true
@@ -189,6 +231,7 @@ func _build_settings(v: VBoxContainer) -> void:
 func _build_help(v: VBoxContainer) -> void:
 	for pair in [
 		["Взлёт и крюк", "Наведи прицел на край крыши и удерживай крюк. Отпусти его на скорости, чтобы перелететь улицу. У стены удерживай прыжок для подъёма."],
+		["Крылья", "Удерживай прыжок, когда падаешь. Направляй планер джойстиком. Прыжок с круглой паровой площадки подбросит над крышами."],
 		["Бой с Колоссом", "Бей по ногам, пока Колосс не опустится на колено. Зацепись за светящееся ядро на загривке и ударь в полёте. Пар помогает уйти от топота."],
 		["В дороге", "У насоса наполни баллоны, в сумке найди повязки и капсулы с паром. Чтобы перечитать реплику, коснись субтитра."],
 		["Клавиатура", "WASD — движение, Shift — бег, мышь с зажатой левой кнопкой — обзор. Пробел — прыжок, J — удар, K — крюк, L — пар, E — действие, Q — оружие. M — карта, H — герой, I — сумка, Esc — назад."]]:
@@ -276,6 +319,7 @@ func refresh() -> void:
 	erase.disabled = online or active
 	room.disabled = active
 	_update_flights()
+	_beacons_text()
 	_settings_text(online)
 
 func _update_flights() -> void:

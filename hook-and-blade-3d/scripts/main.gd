@@ -9,6 +9,7 @@ const CELL := 700.0
 
 const Trials = preload("res://scripts/flight_trials.gd")
 var trials := Trials.new()
+var nav := preload("res://scripts/navigation.gd").new()
 const SoundBank = preload("res://scripts/sound_bank.gd")
 var sfx: SoundBank
 const Coop = preload("res://scripts/coop.gd")
@@ -91,7 +92,11 @@ func _ready() -> void:
 			G.settings.quality = q
 			var w = preload("res://scripts/world.gd").new()
 			add_child(w)
-			w.bake(ProjectSettings.globalize_path("res://baked/q%d/" % q))
+			if w.bake(ProjectSettings.globalize_path("res://baked/q%d/" % q)) != OK:
+				push_error("Не удалось записать участки мира")
+				w.free()
+				get_tree().quit(1)
+				return
 			w.free()
 			print("BAKED q", q)
 		if SoundBank.bake() != OK:
@@ -206,6 +211,7 @@ func _ready() -> void:
 	coop = Coop.new()
 	coop.main = self
 	add_child(coop)
+	nav.setup(self)
 	hud = preload("res://scripts/hud.gd").new()
 	hud.main = self
 	hud.player = player
@@ -296,13 +302,15 @@ func _update_light(dt: float) -> void:
 	var eve := clampf(1.0 - absf(h - 19.0) / 1.6, 0.0, 1.0) + clampf(1.0 - absf(h - 5.5) / 1.2, 0.0, 1.0)
 	var sc := Color(1.0, 0.96, 0.88).lerp(Color(1.0, 0.66, 0.42), clampf(eve, 0.0, 1.0) * (1.0 - dk))
 	sun.light_color = sc.lerp(Color(0.55, 0.64, 0.95), dk)
-	sun.light_energy = lerpf(0.8, 0.22, dk)
-	env.ambient_light_color = Color(0.36, 0.37, 0.48).lerp(Color(0.13, 0.15, 0.26), dk)
+	sun.light_energy = lerpf(0.65, 0.22, dk)
+	env.ambient_light_color = Color(0.345, 0.38, 0.475).lerp(Color(0.13, 0.15, 0.26), dk)
 	env.fog_light_color = Color(0.78, 0.85, 0.9).lerp(Color(0.86, 0.62, 0.5), eve * 0.4 * (1.0 - dk)).lerp(Color(0.08, 0.1, 0.18), dk)
-	sky_mat.set_shader_parameter("sun_dir", -sun.global_transform.basis.z if dk < 0.5 else sun.global_transform.basis.z)
+	sky_mat.set_shader_parameter("sun_dir", sun.global_transform.basis.z)
 	sky_mat.set_shader_parameter("night", dk)
-	sky_mat.set_shader_parameter("top_col", Color(0.42, 0.62, 0.86).lerp(Color(0.05, 0.06, 0.15), dk))
-	sky_mat.set_shader_parameter("hor_col", Color(0.8, 0.86, 0.9).lerp(Color(0.98, 0.7, 0.5), eve * 0.6 * (1.0 - dk)).lerp(Color(0.1, 0.12, 0.22), dk))
+	sky_mat.set_shader_parameter("top_col", Color(0.19, 0.47, 0.76).lerp(Color(0.05, 0.06, 0.15), dk))
+	var horizon := Color("#b2d0df").lerp(Color("#ffb073"), eve * .86 * (1.0 - dk)).lerp(Color("#22294b"),dk)
+	sky_mat.set_shader_parameter("hor_col", horizon)
+	world.ground_material.set_shader_parameter("horizon", horizon)
 	RenderingServer.global_shader_parameter_set("night_k", dk)
 	if inside:
 		# в зале — только огонь и фонари, солнце не светит сквозь потолок
@@ -442,6 +450,7 @@ func toast(t: String, sec := 2.4) -> void:
 func on_cine(on: bool) -> void:
 	if on:
 		if inside: leave_tavern()
+		player.interrupt_attack()
 		if not coop.guest: _remember_player()
 		hud._release_all()
 		player.in_hook = false
@@ -503,6 +512,8 @@ func adjust_distance(step: int) -> void:
 	var meters: int = G.view_range()
 	for chunk: MeshInstance3D in world.chunk_nodes:
 		chunk.visibility_range_end = meters
+	world.stream_at(cam.camera.global_position, true)
+	world.ground_material.set_shader_parameter("view_range", float(meters))
 	if int(G.settings.quality) == 0: env.fog_density = 0.76 / meters
 
 func _adapt_resolution(dt: float) -> void:
@@ -1269,6 +1280,10 @@ func _ring() -> MeshInstance3D:
 
 func _world_marks(t: float) -> Array:
 	var marks: Array = trials.marks() if trials.active() else ([] if coop.guest else missions.world_marks())
+	if not trials.active() and not inside:
+		for beacon in G.W.signals:
+			if player.px().distance_squared_to(Vector2(beacon.x, beacon.y)) < 3000.0*3000.0:
+				marks.append({"x":beacon.x,"y":beacon.y,"z":beacon.z,"kind":"beacon","lit":nav.lit(beacon)})
 	var np := 0
 	var ri := 0
 	var pp := player.global_position
@@ -1297,6 +1312,7 @@ func _world_marks(t: float) -> Array:
 		var col := Color("#ffe08a")
 		if m.kind == "start": col = Color.html(m.col)
 		elif m.kind == "area": col = Color("#ff7a5a")
+		if m.kind == "beacon": col = Color("#45fadd") if m.lit else Color("#ffae42")
 		col.a = 0.32 + 0.08 * sin(t * 3.0)
 		mi.material_override.albedo_color = col
 	for k in range(np, mark_pool.size()): mark_pool[k].visible = false
@@ -1340,6 +1356,7 @@ func _physics_process(dt: float) -> void:
 	player.held = player.held if cine.active else false
 	player.tick(dt)
 	_flight_tick(dt)
+	nav.tick()
 	sfx.flight(dt, player.velocity.length() if not busy and player.mode in ["air", "hook"] else 0.0)
 	if busy:
 		player.aim_ok = false
@@ -1430,7 +1447,7 @@ func _scan() -> void:
 		outer_zones.remove_at(i)
 		var uid: int = 0
 		for existing: Node in colossi: uid = maxi(uid,existing.id+1)
-		var resident: Node = _new_col(ROLL[randi()%ROLL.size()], zone.x, zone.y, zone, uid)
+		var resident: Node = _new_col(zone.get("kind", ROLL[randi()%ROLL.size()]), zone.x, zone.y, zone, uid)
 		resident.keep_out()
 		colossi.append(resident)
 		break
@@ -1454,6 +1471,7 @@ func _process(dt: float) -> void:
 	_update_light(dt)
 	var busy: bool = cine.active
 	cam.tick(dt, 0.0 if busy else player.velocity.length())
+	world.stream_at(cam.camera.global_position)
 	var t := Time.get_ticks_msec() * 0.001
 	var marks := _world_marks(t)
 	# сведения для интерфейса
@@ -1480,6 +1498,7 @@ func _process(dt: float) -> void:
 	var sm := []
 	var cpos: Vector3 = cam.camera.global_position
 	for m in marks:
+		if m.kind == "beacon": continue
 		if m.kind == "ring" and not m.get("next", false): continue
 		var pos := G.p3(m.x, m.y, m.get("z", 0.0)) + Vector3(0, 3.0, 0)
 		var dist := pos.distance_to(player.global_position)
@@ -1494,6 +1513,9 @@ func _process(dt: float) -> void:
 		for q in sm:
 			if Vector2(q.pos.x, q.pos.z).distance_to(Vector2(pos.x, pos.z)) < 2.0: dup = true
 		if not dup: sm.append({"pos": pos, "col": Color("#ffe08a"), "letter": "", "dist": pos.distance_to(player.global_position)})
+	if nav.active() and not trials.active() and not inside:
+		var pin := G.p3(nav.pin.x,nav.pin.y,nav.height + 36.0)
+		sm.append({"pos":pin,"letter":"","personal":true,"col":nav.PIN,"dist":pin.distance_to(player.global_position)})
 	info.screen_marks = sm
 	info.action = cur_action.label if cur_action != null else ""
 	hud.tick(dt, info)

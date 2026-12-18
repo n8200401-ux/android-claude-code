@@ -35,6 +35,18 @@ var inv_t := 0.0
 var regen_t := 0.0
 var dead_t := 0.0
 var dash_t := 0.0
+var gliding := false
+var jump_buffer := 0.0
+var grace := 0.0
+var hold_t := 0.0
+var launch_cd := 0.0
+var over_current := false
+var climb_hint := false
+var swing_buffer := 0.0
+var waiting_hook := false
+var pending_throw := {}
+var evasion := 0.0
+var evaded := false
 var atk_cd := 0.0
 var atk_hit_t := -1.0
 var atk_side := 1.0
@@ -173,7 +185,40 @@ func _ready() -> void:
 	tanks = max_tanks()
 	gas = steam_max()
 
+func clear_input() -> void:
+	jump_buffer = 0.0
+	swing_buffer = 0.0
+	waiting_hook = false
+	hold_t = 0.0
+	in_move = Vector2.ZERO
+	in_climb = false
+	in_hook = false
+
+func interrupt_attack() -> void:
+	swing_buffer = 0.0
+	# Бросок прерван до выпуска оружия. Заряд остаётся в сумке.
+	if not pending_throw.is_empty():
+		var id: String = pending_throw.w.id
+		G.hero.ammo[id] = mini(int(pending_throw.w.mag),int(G.hero.ammo.get(id,0))+1)
+		gun_reload = 0.0
+		pending_throw = {}
+	atk_hit_t = -1.0
+	air_hits = 0
+	atk_cd = 0.0
+	evaded = false
+	evasion = 0.0
+	gliding = false
+
 func set_px(x: float, y: float, z := 0.0) -> void:
+	clear_input()
+	interrupt_attack()
+	grace = 0.0
+	dash_t = 0.0
+	launch_cd = 0.0
+	over_current = false
+	_was_floor = true
+	_fall_v = 0.0
+	last_wall = {}
 	position = Vector3(x * S, z * S, y * S)
 	velocity = Vector3.ZERO
 	stop_rope()
@@ -240,7 +285,12 @@ func shoot_hook() -> bool:
 	if not aim_ok:
 		main.toast("Не за что зацепиться — наведи прицел", 1.2)
 		return false
-	if not use_gas(GAS_HOOK * float(stats().steam_mul)): return false
+	if hook_on: return false
+	if not use_gas(GAS_HOOK * float(stats().steam_mul)):
+		waiting_hook = reload_t > 0.0 and in_hook
+		return false
+	waiting_hook = false
+	gliding = false
 	hook_on = true
 	hook_point = aim_point
 	hook_node = aim_node
@@ -277,7 +327,7 @@ func use_gas(n: float) -> bool:
 func steam() -> void:
 	if main.inside: return
 	if mode == "dead" or held or not rc.is_empty(): return
-	if not use_gas(GAS_DASH * float(stats().steam_mul)): return
+	if dash_t > 0.0 or not use_gas(GAS_DASH * float(stats().steam_mul)): return
 	var d := move_dir()
 	if d == Vector3.ZERO:
 		d = -cam.camera.global_transform.basis.z
@@ -292,15 +342,50 @@ func steam() -> void:
 		velocity = d * DASH * float(stats().speed_mul) + Vector3(0, 4.0 if not is_on_floor() else 3.0, 0)
 		if mode == "ground": mode = "air"
 	dash_t = 0.2
+	evaded = false
+	evasion = .18
+	gliding = false
 	main.sound("steam")
+
+func _on_current() -> bool:
+	if main.inside or position.y > 1.65 or launch_cd > 0.0: return false
+	var p := px()
+	for point: Vector2 in G.W.currents:
+		if point.distance_squared_to(p) <= 47.0*47.0: return true
+	return false
+
+func _jump() -> void:
+	velocity.y = JUMP
+	if _on_current():
+		launch_cd = 1.25
+		velocity.y = 41.0
+		main.sound("steam")
+		main.burst(global_position + Vector3.UP*.22, Color("#83f8e4"), 18)
+		if not G.flags.get("learnedGlide",false):
+			main.toast("Держи прыжок в полёте, чтобы раскрыть крылья", 3.0)
+			G.flags.learnedGlide = true
+	jump_buffer = 0.0
+	grace = 0.0
+	mode = "air"
 
 func jump_or_climb_pressed() -> void:
 	if held or mode == "dead": return
-	if mode == "ground" and wall_ahead().is_empty():
-		velocity.y = JUMP
-		mode = "air"
-	elif mode == "swim":
+	hold_t = 0.0
+	if mode == "swim":
 		velocity.y = 4.0
+		return
+	if mode not in ["ground", "air"] or not wall_ahead().is_empty(): return
+	if mode == "ground" or grace > 0.0 or _on_current(): _jump()
+	else: jump_buffer = .14
+
+func _glide(dt: float, move: Vector3) -> void:
+	var desired := move.normalized() if move.length_squared() > .08 else Vector3(-sin(cam.yaw),0,-cos(cam.yaw))
+	var speed := Vector2(velocity.x,velocity.z).length()
+	var target := desired * clampf(speed - 2.8*dt, 18.5*speed_mul, 33)
+	var horizontal := Vector3(velocity.x,0,velocity.z).move_toward(target,dt*31.0)
+	velocity.x = horizontal.x
+	velocity.z = horizontal.z
+	velocity.y = move_toward(velocity.y,-2.45,dt*41.0)
 
 func attack() -> void:
 	if main.inside:
@@ -315,7 +400,11 @@ func attack() -> void:
 	if w.type == "ranged":
 		_fire(w)
 		return
-	if atk_cd > 0.0: return
+	if atk_cd > 0.0:
+		if atk_cd <= .155: swing_buffer = .16
+		return
+	swing_buffer = 0.0
+	gliding = false
 	var fw := Vector3(-sin(face_yaw), 0, -cos(face_yaw))
 	if not is_on_floor() and mode in ["air", "hook"]:
 		# в полёте — круговой удар, бьёт дважды
@@ -364,8 +453,9 @@ func _fire(w: Dictionary) -> void:
 	# снаряд вылетает чуть позже — когда рука дошла (бросок) или сразу (выстрел)
 	var delay := 0.14 if w.id in ["knives", "bombs"] else 0.0
 	if delay > 0.0:
-		get_tree().create_timer(delay).timeout.connect(func():
-			if mode != "dead": main.shoot(self, w, _aim_dir()))
+		# Время идёт только в игровом тике. В паузе и при просмотре карты
+		# рука и снаряд остаются в одной фазе движения.
+		pending_throw = {"left":delay, "w":w, "dir":dir}
 	else: main.shoot(self, w, dir)
 	if w.has("recoil"):
 		velocity -= Vector3(dir.x, 0, dir.z).normalized() * float(w.recoil) * S * 0.5 * (0.6 if not is_on_floor() else 1.0)
@@ -390,6 +480,13 @@ func _aim_dir() -> Vector3:
 
 func hurt_by(dmg: float, from: Vector3) -> void:
 	if inv_t > 0.0 or mode == "dead" or held: return
+	if evasion > 0.0:
+		if not evaded:
+			evaded = true
+			gas = minf(steam_max(), gas + 5)
+			main.sound("latch")
+			main.add_num(global_position+Vector3.UP*2.1,"Уворот!  +5 пара",Color("#83f8e4"))
+		return
 	hp -= dmg
 	inv_t = 1.1
 	if not rc.is_empty():
@@ -404,6 +501,8 @@ func hurt_by(dmg: float, from: Vector3) -> void:
 	hurt.emit(dmg)
 	if hp <= 0.0:
 		hp = 0.0
+		clear_input()
+		interrupt_attack()
 		mode = "dead"
 		dead_t = 3.0
 		velocity = Vector3.ZERO
@@ -545,6 +644,12 @@ func can_climb() -> bool:
 # ---------- кадр ----------
 func tick(dt: float) -> void:
 	inv_t = maxf(0.0, inv_t - dt)
+	launch_cd = maxf(0.0,launch_cd-dt)
+	evasion = maxf(0.0,evasion-dt)
+	hold_t = hold_t + dt if in_climb else 0.0
+	grace = maxf(0.0,grace-dt)
+	jump_buffer = maxf(0.0,jump_buffer-dt)
+	swing_buffer = maxf(0.0,swing_buffer-dt)
 	atk_cd = maxf(0.0, atk_cd - dt)
 	if atk_cd <= 0.0: combo_t += dt
 	gun_cd = maxf(0.0, gun_cd - dt)
@@ -578,6 +683,17 @@ func tick(dt: float) -> void:
 		_cine_walk(dt)
 		_draw_rope()
 		return
+	if not pending_throw.is_empty():
+		pending_throw.left -= dt
+		if pending_throw.left <= 0.0:
+			main.shoot(self,pending_throw.w,pending_throw.dir)
+			pending_throw = {}
+	if swing_buffer > 0.0 and atk_cd <= 0.0: attack()
+	if waiting_hook:
+		if not in_hook: waiting_hook = false
+		elif reload_t <= 0.0:
+			waiting_hook = false
+			if aim_ok: shoot_hook()
 	if atk_hit_t >= 0.0:
 		atk_hit_t -= dt
 		if atk_hit_t < 0.0:
@@ -597,7 +713,10 @@ func tick(dt: float) -> void:
 			# удар «держит» ноги: во время замаха и реза почти не бежим
 			if atk_cd > 0.12: target *= 0.45
 			if land_t > 0.0: target *= 0.35
-			if is_on_floor() and dash_t <= 0.0:
+			gliding = mode == "air" and in_climb and hold_t > .14 and not is_on_floor() and velocity.y < .3 and dash_t <= 0 and atk_cd <= 0.0 and not main.inside
+			if gliding:
+				_glide(dt, md)
+			elif is_on_floor() and dash_t <= 0.0 and velocity.y <= 0.0:
 				# вес: разгон и торможение с инерцией, резкий разворот сперва гасит скорость
 				var hv := Vector3(velocity.x, 0, velocity.z)
 				var cur := hv.length()
@@ -658,6 +777,7 @@ func tick(dt: float) -> void:
 				velocity += side * in_move.x * 2.5
 		"hook":
 			_reel(dt, md)
+	if mode != "air": gliding = false
 	var rc_state := ""
 	var vy_before := velocity.y
 	if not rc.is_empty():
@@ -675,7 +795,14 @@ func tick(dt: float) -> void:
 				land_t = clampf((imp - 12.0) * 0.03, 0.08, 0.35)
 				main.shake(minf(9.0, imp * 0.4))
 	_fall_v = minf(velocity.y, 0.0) if not on_fl else 0.0
+	if on_fl and mode in ["air", "ground"] and velocity.y <= 0 and rc.is_empty():
+		gliding = false
+		mode = "ground"
+		grace = .105
+		if jump_buffer > 0.0: _jump()
 	_was_floor = on_fl
+	over_current = _on_current()
+	climb_hint = can_climb()
 	land_t = maxf(0.0, land_t - dt)
 	# стою на крыше?
 	on_roof = false
@@ -713,13 +840,13 @@ func tick(dt: float) -> void:
 	var spd := hv2.length()
 	match mode:
 		"ground": st = ("run" if spd > 6.5 else "walk") if spd > 0.5 else "idle"
-		"air": st = "air"
+		"air": st = "glide" if gliding else "air"
 		"hook": st = "hook"
 		"climb": st = rc_state if rc_state != "" else "climb"
 		"swim": st = "swim"
 	model.animate(dt, st, spd)
 	model.position.y = -0.95 if mode == "swim" else 0.0
-	model.visible = inv_t <= 0.0 or fmod(inv_t, 0.16) > 0.06
+	model.visible = not G.settings.motion or inv_t <= 0.0 or fmod(inv_t, 0.16) > 0.06
 	_draw_rope()
 
 ## Крюк держится за Колосса — отцепиться, как только тот гибнет (тело прячется, но не удаляется).

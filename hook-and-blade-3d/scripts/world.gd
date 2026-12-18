@@ -3,12 +3,15 @@ extends Node3D
 ## Всё неподвижное склеено в сетки по кускам 60×60 м (меньше вызовов отрисовки),
 ## столкновения — простые формы в одном статическом теле.
 
+const Landmarks = preload("res://scripts/landmarks.gd")
 const CHUNK := 900.0     # размер куска в пикселях мира (60 м)
 const S := 1.0 / 15.0
 
 var mat_toon: ShaderMaterial
 var mat_glow: ShaderMaterial
 var mat_fire: ShaderMaterial
+var ground_material: ShaderMaterial
+var jet_material: ShaderMaterial
 var chunk_nodes: Array[MeshInstance3D] = []
 var chunks := {}         # Vector2i -> MeshKit
 var body: StaticBody3D   # всё твёрдое
@@ -43,7 +46,12 @@ func c(name: String) -> Color:
 static func P(x: float, y: float, z: float = 0.0) -> Vector3:
 	return Vector3(x * S, z * S, y * S)
 
-var baked: Array = []     # [[x, y, main, glow], ...] — готовые сетки из res://baked
+const BAKE_VERSION := 3
+var baked := {}         # индекс по координатам чанка, сетки читаются с диска по мере движения
+var residents := {}
+var pending: Array[Vector2i] = []
+var last_eye := Vector2.INF
+var last_range := -1
 var dry_kit: MeshKit
 
 func kit_at(x: float, y: float) -> MeshKit:
@@ -77,10 +85,11 @@ func _ready() -> void:
 	var lp := "res://baked/q%d/list.json" % quality
 	if not G.baking and FileAccess.file_exists(lp):
 		var v: Variant = JSON.parse_string(FileAccess.get_file_as_string(lp))
-		if typeof(v) == TYPE_ARRAY:
-			baked = v
-			dry_kit = MeshKit.new(quality)
-			dry_kit.dry = true
+		if v is Dictionary and v.get("version") == BAKE_VERSION and v.get("w") == G.W.W and v.get("h") == G.W.H:
+			for entry in v.chunks: baked[Vector2i(entry[0],entry[1])] = entry
+			if not baked.is_empty():
+				dry_kit = MeshKit.new(quality)
+				dry_kit.dry = true
 	var toon: Shader = load("res://shaders/toon_low.gdshader" if quality == 0 else "res://shaders/toon.gdshader")
 	mat_toon = ShaderMaterial.new()
 	mat_toon.shader = toon
@@ -113,6 +122,27 @@ func _ready() -> void:
 	for b in G.W.bridges: _bridge(b)
 	_bridge(G.W.pier, true)
 	_flush()
+	if not G.baking: _currents()
+
+func _currents() -> void:
+	jet_material = ShaderMaterial.new()
+	jet_material.shader = preload("res://shaders/current.gdshader")
+	jet_material.set_shader_parameter("motion", 1.0 if G.settings.motion else 0.0)
+	var shape := CylinderMesh.new()
+	shape.cap_bottom = false
+	shape.cap_top = false
+	shape.height = 7.0
+	shape.top_radius = 1.65
+	shape.bottom_radius = 2.88
+	shape.radial_segments = 16
+	for p: Vector2 in G.W.currents:
+		var jet := MeshInstance3D.new()
+		jet.mesh = shape
+		jet.material_override = jet_material
+		jet.position = P(p.x,p.y) + Vector3.UP*3.69
+		jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		jet.visibility_range_end = minf(G.view_range(), 113.0)
+		add_child(jet)
 
 # ---------- земля и вода ----------
 func _ground() -> void:
@@ -126,8 +156,10 @@ func _ground() -> void:
 		gm.set_shader_parameter("kmap", G.ground_tex)
 		gm.set_shader_parameter("detail_range", 95.0 if quality == 1 else 230.0)
 	gm.set_shader_parameter("world_size", Vector2(w, h))
+	gm.set_shader_parameter("view_range", float(G.view_range()))
+	ground_material = gm
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(w, h)
+	pm.size = Vector2(w + 1100.0, h + 1100.0)
 	pm.subdivide_width = 24
 	pm.subdivide_depth = 20
 	var mi := MeshInstance3D.new()
@@ -137,19 +169,6 @@ func _ground() -> void:
 	mi.position = Vector3(w * 0.5, 0, h * 0.5)
 	mi.name = "Ground"
 	add_child(mi)
-	# поле за краем карты, чтобы горизонт не обрывался
-	var far := PlaneMesh.new()
-	far.size = Vector2(w + 1400, h + 1400)
-	var fm := ShaderMaterial.new()
-	fm.shader = mat_toon.shader
-	if quality > 0: fm.set_shader_parameter("surf", G.surf)
-	fm.set_shader_parameter("tint", Color.html("#7f9659"))
-	var fmi := MeshInstance3D.new()
-	fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	fmi.mesh = far
-	fmi.material_override = fm
-	fmi.position = Vector3(w * 0.5, -0.05, h * 0.5)
-	add_child(fmi)
 	# пол и края мира
 	var floor_shape := CollisionShape3D.new()
 	floor_shape.shape = WorldBoundaryShape3D.new()
@@ -257,7 +276,7 @@ func _cyl_shape(x: float, y: float, r: float, h: float, z0 := 0.0) -> void:
 	cs.position = P(x, y, (z0 + h) * 0.5)
 	body.add_child(cs)
 
-func _chunk_node(mesh: Mesh, k: Vector2i) -> void:
+func _chunk_node(mesh: Mesh, k: Vector2i) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	chunk_nodes.append(mi)
@@ -266,39 +285,86 @@ func _chunk_node(mesh: Mesh, k: Vector2i) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if quality > 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.name = "Chunk_%d_%d" % [k.x, k.y]
 	add_child(mi)
+	return mi
 
 ## запечь куски мира в файлы (вызывается при сборке: godot -- --bake)
-func bake(dir: String) -> void:
-	DirAccess.make_dir_recursive_absolute(dir)
+func bake(dir: String) -> Error:
+	var error := DirAccess.make_dir_recursive_absolute(dir)
+	if error != OK: return error
 	var list := []
 	for k in chunks:
 		var kit: MeshKit = chunks[k]
 		if kit.empty(): continue
 		var mesh := kit.build(null, null)
-		ResourceSaver.save(mesh, dir + "c_%d_%d.res" % [k.x, k.y], ResourceSaver.FLAG_COMPRESS)
+		error = ResourceSaver.save(mesh, dir + "c_%d_%d.res" % [k.x, k.y], ResourceSaver.FLAG_COMPRESS)
+		if error != OK: return error
 		list.append([k.x, k.y, kit.n_main > 0, kit.n_glow > 0])
 	var f := FileAccess.open(dir + "list.json", FileAccess.WRITE)
-	f.store_string(JSON.stringify(list))
+	if not f: return FileAccess.get_open_error()
+	f.store_string(JSON.stringify({"version":BAKE_VERSION, "w":G.W.W, "h":G.W.H, "chunks":list}))
+	f.flush()
+	error = f.get_error()
 	f.close()
 	chunks.clear()
+	return error
 
 func _flush() -> void:
 	if G.baking: return
 	if dry_kit:
-		for e in baked:
-			var mesh: ArrayMesh = load("res://baked/q%d/c_%d_%d.res" % [quality, int(e[0]), int(e[1])])
-			var si := 0
-			if e[2]:
-				mesh.surface_set_material(si, mat_toon)
-				si += 1
-			if e[3]: mesh.surface_set_material(si, mat_glow)
-			_chunk_node(mesh, Vector2i(int(e[0]), int(e[1])))
+		var home: Array = G.hero.get("pos",[G.W.start.x,G.W.start.y])
+		stream_at(P(home[0],home[1]), true)
 		return
 	for k in chunks:
 		var kit: MeshKit = chunks[k]
 		if kit.empty(): continue
 		_chunk_node(kit.build(mat_toon, mat_glow), k)
 	chunks.clear()
+
+func _load_chunk(key: Vector2i) -> void:
+	var info: Array = baked[key]
+	var mesh: ArrayMesh = load("res://baked/q%d/c_%d_%d.res" % [quality, key.x, key.y])
+	if mesh == null:
+		push_error("Не загружен участок мира %s" % key)
+		return
+	if info[2]: mesh.surface_set_material(0, mat_toon)
+	if info[3]: mesh.surface_set_material(1 if info[2] else 0, mat_glow)
+	residents[key] = _chunk_node(mesh, key)
+
+## Коллизии и зацепы остаются на всей карте. Только тяжёлые сетки привязаны
+## к камере. Запас до выгрузки больше запаса до загрузки, чтобы при поворотах
+## или ходьбе вдоль границы чанки не читались с диска по кругу.
+func stream_at(eye: Vector3, immediate := false) -> void:
+	if not dry_kit: return
+	var pos := Vector2(eye.x, eye.z)
+	var travel := pos.distance_squared_to(last_eye)
+	var meters := G.view_range()
+	if travel > 12.0*12.0 or last_range != meters or immediate:
+		immediate = immediate or travel > 60.0*60.0
+		last_range = meters
+		last_eye = pos
+		pending.clear()
+		var cell := CHUNK*S
+		var near := meters + cell * 1.5
+		var far := near + cell
+		for key: Vector2i in residents.keys():
+			if pos.distance_squared_to((Vector2(key)+Vector2(.5,.5))*cell) <= far*far: continue
+			var old: MeshInstance3D = residents[key]
+			chunk_nodes.erase(old)
+			residents.erase(key)
+			old.queue_free()
+		var center := Vector2i((pos/cell).floor())
+		var radius := ceili(near/cell)
+		for ix in range(center.x-radius,center.x+radius+1):
+			for iy in range(center.y-radius,center.y+radius+1):
+				var key := Vector2i(ix,iy)
+				if not baked.has(key) or residents.has(key): continue
+				if pos.distance_squared_to((Vector2(key)+Vector2(.5,.5))*cell) <= near*near: pending.append(key)
+		var at := pos/cell - Vector2(.5,.5)
+		pending.sort_custom(func(a: Vector2i,b: Vector2i): return at.distance_squared_to(Vector2(a)) > at.distance_squared_to(Vector2(b)))
+	# После поездки и при старте видимые дома нужны немедленно. В движении
+	# оставляем подгрузке до двух чанков на кадр, начиная с ближайших.
+	for i in (pending.size() if immediate else mini(pending.size(), 2)):
+		_load_chunk(pending.pop_back())
 
 func _seed_of(x: float, y: float) -> Dictionary:
 	return seeds.get("%d_%d" % [int(x), int(y)], {})
@@ -359,6 +425,8 @@ func _solid(s: Dictionary) -> void:
 		var r: float = s.r * S
 		var h: float = s.h * S
 		match kind:
+			"signal", "mast", "pavilion", "arch", "orrery", "snowpine", "blossom", "basalt":
+				Landmarks.build(self, k, s, base, r, h)
 			"tree":
 				_cyl_shape(s.x, s.y, s.r, s.h * 0.7)
 				var t := _seed_of(s.x, s.y)
@@ -1151,6 +1219,7 @@ func _thing(t: Dictionary) -> void:
 	var k := kit_at(t.x, t.y)
 	var base := P(t.x, t.y)
 	match kind:
+		"current": Landmarks.current(k, base)
 		"bush":
 			var r: float = t.get("r", 12) * S * 1.4
 			var bc: Color = [c("leaf"), c("leafDark"), c("leafLight")][int(t.get("v", 0)) % 3]

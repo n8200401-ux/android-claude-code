@@ -3,7 +3,7 @@ extends Node3D
 const Room = preload("res://scripts/room.gd")
 const Gear = preload("res://scripts/gear.gd")
 const Human = preload("res://scripts/humanoid.gd")
-const MODES: Array[String] = ["ground", "hook", "air", "swim", "climb", "dead"]
+const MODES: Array[String] = ["ground", "hook", "air", "swim", "climb", "dead", "glide"]
 const ACTIONS: Array[String] = ["slash", "heavy", "shoot", "spin", "throw", "thrust"]
 const EVENTS: Array[String] = ["stomp", "swipe", "scream", "roar"]
 const TINT: Color = Color("#5cf7dc")
@@ -148,7 +148,7 @@ func _send_frame() -> void:
 	var h: Vector3 = p.hook_point
 	var paused: bool = main.hud.blocked() or main.missions.busy()
 	var state: Array = [roundi(v.x*100), roundi(v.y*100), roundi(v.z*100), roundi(p.face_yaw*1000),
-		p.mode, roundi(Vector2(p.velocity.x,p.velocity.z).length()*100) if not paused else 0,
+		"glide" if p.gliding else p.mode, roundi(Vector2(p.velocity.x,p.velocity.z).length()*100) if not paused else 0,
 		roundi(p.hp), m.weapon_id, m.stowed, main.inside, paused, m.attack_serial, m.atk_kind,
 		roundi(m.atk_dur*1000), m.atk_side, p.hook_on, roundi(h.x*100), roundi(h.y*100), roundi(h.z*100)]
 	var rows: Array = []

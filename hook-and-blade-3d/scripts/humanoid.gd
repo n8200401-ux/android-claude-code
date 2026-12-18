@@ -4,6 +4,8 @@ extends Node3D
 
 var look: Dictionary = {}
 var is_hero := false
+const Glider = preload("res://scripts/glider.gd")
+var glider: Glider
 var kid := false
 var hips: Node3D
 var torso: Node3D
@@ -361,6 +363,10 @@ func setup(l: Dictionary, hero: bool = false, child: bool = false) -> void:
 			mi.extra_cull_margin = 1.0
 			cape_bend = 0.0
 		_cape_build()
+	if is_hero:
+		glider = Glider.new()
+		torso.add_child(glider)
+		glider.setup(mat())
 	if child:
 		scale = Vector3.ONE * 0.72
 		head.scale = Vector3.ONE * 1.14
@@ -787,6 +793,7 @@ func animate(dt: float, state: String, speed: float) -> void:
 	_t += dt
 	var acc: Vector2 = motion.acc
 	var yr: float = motion.yaw_rate
+	if glider: glider.tick(dt, state == "glide", yr)
 	var vy: float = motion.vy
 	var ground := state in ["idle", "walk", "run"]
 	var moving := state in ["walk", "run"] and speed > 0.3
@@ -903,6 +910,22 @@ func animate(dt: float, state: String, speed: float) -> void:
 		bc = 1.0
 		lean_t += _cr_lean
 	match state:
+		"glide":
+			# Локти держат рукояти, корпус отклоняется в сторону виража.
+			arm_side = 1.32
+			la = .39
+			ra = .39
+			el = -.59
+			er = -.59
+			lleg = -.43
+			rleg = -.57
+			kl = .39
+			kr = .51
+			spread = .14
+			bw = -.84
+			lean_t = .51
+			bank_t = clampf(yr*.105,-.37,.37)
+			head_x = .1
 		"air":
 			# вверх — подбирает ноги, вниз — тянется к земле и раскидывает руки для баланса
 			var up := clampf(vy / 7.0, -1.0, 1.0)
@@ -1219,7 +1242,7 @@ func animate(dt: float, state: String, speed: float) -> void:
 		_place_prop(blade_r,1.0,smoothstep(0.0,1.0,stow_mix),ground)
 	if cape:
 		# плащ отлетает назад, сильнее в полёте и на тросе; при торможении захлёстывает вперёд
-		var flow := clampf(speed / 12.0, 0.0, 1.0) * (1.35 if state in ["air", "hook"] else 1.0)
+		var flow := clampf(speed / 12.0, 0.0, 1.0) * (1.35 if state in ["air", "hook", "glide"] else 1.0)
 		var cb: float = 0.05 + follow * 1.25 + flow * 1.1 + clampf(acc.x * 0.03, -0.25, 0.3) + clampf(-vy * 0.02, -0.2, 0.35)
 		cape_bend = _spr("cape", cb, 18.0, 0.35, dt)
 		cape_wave += dt * (3.0 + speed * 0.6)

@@ -58,7 +58,9 @@ func tick(dt: float, speed: float) -> void:
 		global_position = global_position.lerp(want, minf(1.0, dt * 14.0))
 	rotation.y = yaw
 	pitch_node.rotation.x = pitch
-	arm.spring_length = lerpf(arm.spring_length, 5.2 + clampf(speed - 8.0, 0.0, 20.0) * 0.12, minf(1.0, dt * 3.0))
+	var length := 5.2 + clampf(speed - 8.0, 0.0, 20.0)*.12
+	if target and target.gliding: length = maxf(length, 6.9)
+	arm.spring_length = lerpf(arm.spring_length, length, minf(1.0, dt*3.0))
 	# сдвиг вправо от плеча — только пока справа нет стены, иначе пружина начинается внутри неё
 	var side := 0.55
 	var right := pitch_node.global_basis.x

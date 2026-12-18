@@ -46,21 +46,34 @@ func load_world_data() -> void:
 	if not W.is_empty(): return
 	if mobile_start: settings.quality = 0
 	W = _json("res://data/world.json")
-	preload("res://scripts/frontier.gd").new().extend(W, _json("res://data/frontier.json"))
+	var frontier := preload("res://scripts/frontier.gd").new()
+	frontier.extend(W, _json("res://data/frontier.json"))
 	STORY = _json("res://data/story.json")
 	KINDS = _json("res://data/colossi.json").KINDS
 	var pts: Array = W.river
 	for i in pts.size() - 1:
 		river_segs.append([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]])
-	var meta: Dictionary = _json("res://data/ground.json")
-	var raw := FileAccess.get_file_as_bytes("res://data/ground.bin")
-	var px := raw.decompress(int(meta.size), FileAccess.COMPRESSION_DEFLATE)
-	var ground_img: Image = Image.create_from_data(int(meta.w), int(meta.h), false, Image.FORMAT_RGBA8, px)
-	ground_tex = ImageTexture.create_from_image(ground_img)
+	preload("res://scripts/reaches.gd").new().extend(W, _json("res://data/reaches.json"), frontier, water_at)
 	if not autotest and not baking: _load()
 	settings.quality = clampi(int(settings.quality), 0, 2)
 
+var _ground_small := false
+
+func _load_ground() -> void:
+	var small := int(settings.quality) == 0
+	if ground_tex and small == _ground_small: return
+	var meta: Dictionary = _json("res://data/ground.json")
+	var raw := FileAccess.get_file_as_bytes("res://data/ground_low.bin" if small else "res://data/ground.bin")
+	var divisor := 2 if small else 1
+	var width := int(meta.w) / divisor
+	var height := int(meta.h) / divisor
+	var px := raw.decompress(width*height*4, FileAccess.COMPRESSION_DEFLATE)
+	var ground_img := Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, px)
+	ground_tex = ImageTexture.create_from_image(ground_img)
+	_ground_small = small
+
 func prepare_surfaces() -> void:
+	_load_ground()
 	# Низкий профиль и запекание не используют массив. Решение о загрузке
 	# принимается после проверки startup.txt, иначе повторный запуск тоже падает.
 	if int(settings.quality) == 0 or baking or DisplayServer.get_name() == "headless":

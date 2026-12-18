@@ -480,9 +480,7 @@ func _release_all() -> void:
 	look_ids.clear()
 	btn_ids.clear()
 	for k in pressed.keys(): _btn(k, false)
-	player.in_move = Vector2.ZERO
-	player.in_climb = false
-	player.in_hook = false
+	player.clear_input()
 
 # ---------- касания ----------
 func _hit_button(p: Vector2) -> String:
@@ -655,10 +653,16 @@ func _draw_button(c: CanvasItem, key: String, b: Dictionary, aim: bool) -> void:
 			accent = MINT
 			detail = action_label
 		"jump":
-			if player.can_climb():
+			if player.climb_hint:
 				symbol = "climb"
 				label = "ЛЕЗТЬ"
 				accent = MINT
+			elif player.over_current:
+				label = "ВЗЛЁТ"
+				accent = MINT
+			elif player.mode == "air" and not main.inside:
+				label = "КРЫЛЬЯ"
+				accent = MINT if player.gliding else ICE
 		"swap":
 			var weapon: Dictionary = player.weapon()
 			label = "Достать" if G.hero.stowed else "Убрать"
