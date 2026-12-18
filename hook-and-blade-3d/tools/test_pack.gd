@@ -57,6 +57,8 @@ func _ready() -> void:
 	var id: String = G.hero.bag.back()
 	assert(Pack.sell(G.hero,id,false)>0)
 	assert(Pack.sell(G.hero,id,false)==0)
+	sfx.stop_all()
+	for i in 10: await get_tree().process_frame
 	print("PACK_OK")
 	get_tree().quit()
 

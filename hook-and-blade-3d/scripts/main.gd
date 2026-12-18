@@ -7,6 +7,10 @@ const S := 1.0 / 15.0
 const ROLL := ["walker", "walker", "crawler", "stalker", "leaper", "howler"]
 const CELL := 700.0
 
+const Trials = preload("res://scripts/flight_trials.gd")
+var trials := Trials.new()
+const SoundBank = preload("res://scripts/sound_bank.gd")
+var sfx: SoundBank
 const Coop = preload("res://scripts/coop.gd")
 var coop: Coop
 var world: Node3D
@@ -90,6 +94,11 @@ func _ready() -> void:
 			w.bake(ProjectSettings.globalize_path("res://baked/q%d/" % q))
 			w.free()
 			print("BAKED q", q)
+		if SoundBank.bake() != OK:
+			push_error("Не удалось сохранить банк звуков")
+			get_tree().quit(1)
+			return
+		print("BAKED sound")
 		get_tree().quit()
 		return
 	# экран загрузки, пока строится мир
@@ -124,6 +133,9 @@ func _ready() -> void:
 			G.settings.distance = 0
 		await _stage(lb, "Текстуры")
 	G.prepare_surfaces()
+	sfx = SoundBank.new()
+	add_child(sfx)
+	sfx.set_level(G.settings.volume * 0.01)
 	if G.mobile_start: await _stage(lb, "Окружение")
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -160,7 +172,9 @@ func _ready() -> void:
 	if not G.autotest: _restore_vitals()
 	cam.snap()
 	player.died.connect(_on_died)
-	player.hurt.connect(func(_d: float): hud.hurt_flash = 0.5)
+	player.hurt.connect(func(_d: float):
+		hud.hurt_flash = 0.5
+		sound("hurt"))
 
 	if G.mobile_start: await _stage(lb, "Жители")
 	for d: Dictionary in G.W.npcs:
@@ -309,18 +323,20 @@ func anchor_points() -> Array:
 	_anchors_cache = []
 	var p: Vector2 = player.px()
 	var ck := Vector2i(int(floor(p.x / CELL)), int(floor(p.y / CELL)))
-	for dx in range(-1, 2):
-		for dy in range(-1, 2):
+	var reach := ceili(float(player.stats().hook_range) / (S * CELL))
+	for dx in range(-reach, reach + 1):
+		for dy in range(-reach, reach + 1):
 			for v in anchor_grid.get(ck + Vector2i(dx, dy), []):
-				_anchors_cache.append([v, null])
+				_anchors_cache.append([v, null, 1.0])
+	if trials.active(): _anchors_cache.append([trials.target(), null, .08])
 	var pp := player.global_position
 	for c in colossi:
 		if not c.alive or c.state == "dying": continue
 		if c.global_position.distance_to(pp) > 90.0: continue
-		_anchors_cache.append([c.core.global_position, c.core])
-		_anchors_cache.append([c.neck.global_position, c.neck])
+		_anchors_cache.append([c.core.global_position, c.core, .12])
+		_anchors_cache.append([c.neck.global_position, c.neck, .32])
 		for n in c.thighs + c.shins + c.uarms + c.farms:
-			_anchors_cache.append([n.global_position, n])
+			_anchors_cache.append([n.global_position, n, .55])
 	return _anchors_cache
 
 # ---------- жители и Колоссы ----------
@@ -415,10 +431,10 @@ func set_clock(h: float) -> void:
 	G.set_hour(h)
 
 func shake(n: float) -> void:
-	cam.shake = maxf(cam.shake, n)
+	if G.settings.motion: cam.shake = maxf(cam.shake, n)
 
-func sound(_name: String) -> void:
-	pass
+func sound(key: String) -> void:
+	sfx.cue(key)
 
 func toast(t: String, sec := 2.4) -> void:
 	if hud: hud.toast(t, sec)
@@ -522,7 +538,7 @@ func set_quality(q: int) -> void:
 func on_button(name: String, on: bool) -> void:
 	if not started: return
 	# отпускание кнопки проходит всегда — иначе «держит» прыжок/крюк после сцены или меню
-	if hud.blocked() and on and name != "menu": return
+	if hud.blocked() and on: return
 	match name:
 		"atk":
 			if on: player.attack()
@@ -551,6 +567,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if not started: return
 	if not (e is InputEventKey) or e.echo: return
 	var on: bool = e.pressed
+	if on and cine.active and not cine.log_open() and e.physical_keycode in [KEY_SPACE, KEY_ENTER]:
+		cine.tap_line()
+		return
 	match e.physical_keycode:
 		KEY_SPACE: on_button("jump", on)
 		KEY_J, KEY_ENTER: on_button("atk", on)
@@ -568,15 +587,65 @@ func _unhandled_input(e: InputEvent) -> void:
 			if on and hud.map_open: hud.close_map()
 			elif on: on_button("map", true)
 		KEY_ESCAPE:
-			if on and hud.map_open: hud.close_map()
-			elif on and hud.panel_open: hud.close_panel()
-			elif on and hud.menu_open: hud.close_menu()
-			elif on: on_button("menu", true)
+			if on: hud.back()
 
 # ---------- кнопка «Использовать» ----------
+# Маршруты не заменяют принятое задание и не сбрасывают его прогресс.
+func trial_lock() -> String:
+	if coop.room.socket != null: return "Полёты на время доступны вне комнаты."
+	if inside: return "Выйди из трактира, чтобы начать полёт."
+	if player.mode == "dead": return "Дождись возрождения."
+	var step = missions.step_def()
+	if step != null and step.t in ["follow", "escort", "kill", "boss", "survive", "carry", "items"]:
+		return "Заверши текущий этап задания, чтобы начать полёт."
+	return ""
+
+func _flight_pos() -> Vector3:
+	var p: Vector2 = player.px()
+	return Vector3(p.x, p.y, player.pz())
+
+func begin_trial(course: Dictionary) -> bool:
+	if not trial_lock().is_empty() or course not in Trials.ROUTES: return false
+	trials.select(course, _flight_pos())
+	hud.toasts.clear()
+	_anchors_frame = -1
+	cur_action = null
+	return true
+
+func end_trial() -> void:
+	trials.cancel()
+	_anchors_frame = -1
+	toast("Полёт завершён", 1.8)
+
+func _flight_tick(dt: float) -> void:
+	if not trials.active(): return
+	if player.mode == "dead" or inside or coop.guest:
+		trials.cancel()
+		return
+	var event := trials.advance(dt, _flight_pos(), G.flags)
+	if event.is_empty(): return
+	_anchors_frame = -1
+	if not event.has("finish"):
+		sound("pickup")
+		if event.start: toast("Старт!", 1.0)
+		return
+	sound("bell")
+	var result := "%s   ·   %.2f с" % [event.rank, event.time]
+	if event.record: result += "   ·   Личный рекорд!"
+	if event.shards > 0:
+		G.stats.shards += event.shards
+		G.gain_xp(event.xp)
+		result += "   +%d ◆" % event.shards
+	toast(result, 4.0)
+	save()
+
 func find_action():
 	if cine.active or missions.busy(): return null
 	if player.mode == "dead": return null
+	if trials.active():
+		if player.reload_t <= 0.0 and player.tanks > 0 and player.gas < 50.0 and player.mode != "climb":
+			return {"kind": "reload", "label": "Сменить"}
+		return null
 	if inside:
 		var gp: Vector3 = player.global_position
 		if interior.near_door(gp): return {"kind": "exit", "label": "Выйти"}
@@ -634,6 +703,7 @@ func do_action(a: Dictionary) -> void:
 			if not c.node.visible or G.flags.has("chest:" + str(c.id)): return
 			c.node.visible = false
 			G.flags["chest:" + str(c.id)] = true
+			sound("chest")
 			var n := 3 + randi() % 3
 			G.stats.chests += 1
 			G.stats.shards += n
@@ -673,6 +743,7 @@ func do_action(a: Dictionary) -> void:
 				player.reload_t = 1.2
 				toast("Баллоны накачаны", 1.6)
 		"reload":
+			if player.tanks <= 0 or player.reload_t > 0.0: return
 			player.tanks -= 1
 			player.gas = player.steam_max()
 			player.reload_t = 0.9
@@ -698,25 +769,14 @@ func _use_haven(h: Dictionary) -> void:
 			buff.herb = 120.0
 			toast("Горький отвар. Раны затягиваются на глазах (2 минуты)", 2.6)
 		"well":
-			if G.stats.shards < 1:
-				toast("Нужен 1 осколок, чтобы бросить в колодец", 1.8)
+			if G.flags.get("springDay", -1) == G.day():
+				toast("Вода вернётся завтра", 1.8)
 				return
-			G.stats.shards -= 1
-			var r := randf()
-			if r < 0.4:
-				G.gain_xp(120)
-				toast("Из колодца пахнуло теплом. +120 опыта", 2.4)
-			elif r < 0.65:
-				G.stats.shards += 3
-				toast("На дне блеснуло: +3 осколка", 2.4)
-			elif r < 0.85:
-				player.hp = player.max_hp()
-				buff.herb = 60.0
-				toast("Вода исцеляет: здоровье полное, и раны затягиваются ещё минуту", 2.6)
-			elif r < 0.95:
-				G.hero.pts += 1
-				toast("Колодец исполнил желание: +1 очко навыка!", 2.8)
-			else: toast("Тишина. Только эхо смеётся в ответ…", 2.4)
+			G.flags.springDay = G.day()
+			player.hp = player.max_hp()
+			player.gas = player.steam_max()
+			sound("pickup")
+			toast("Родниковая вода восстановила здоровье и пар", 2.5)
 			save()
 		"post":
 			hud.open_panel("post")
@@ -751,6 +811,7 @@ func _use_haven(h: Dictionary) -> void:
 
 # ---------- награды и бой ----------
 func reward(m: Dictionary) -> void:
+	sound("chest")
 	var r: Dictionary = m.get("reward", {})
 	if r.has("weapon"):
 		if not G.hero.weapons.has(r.weapon):
@@ -805,6 +866,7 @@ func melee_hit(p, a: Dictionary) -> void:
 	var pp: Vector2 = p.px()
 	var pz: float = p.pz()
 	var hit := false
+	var core_hit := false
 	var reach: float = a.r
 	var arc: float = a.arc
 	for d in world.dummies:
@@ -824,6 +886,7 @@ func melee_hit(p, a: Dictionary) -> void:
 		if part == "": continue
 		hit = true
 		if part == "core":
+			core_hit = true
 			# на скорости (с тросом) ядро режется глубже
 			var fast := speed > 20.0
 			var dmg: float = roundf(base * float(w.core) * (1.0 + speed / 40.0) * (1.5 if fast else 1.0))
@@ -843,6 +906,7 @@ func melee_hit(p, a: Dictionary) -> void:
 		if pz < 30.0 and Vector2(n.x - pp.x, n.y - pp.y).length() < reach + 14.0 and not n.held:
 			missions.sub_q.append({"key": "", "who": {"name": n.npc_name, "col": "#ffb0a0"}, "text": ["Эй! Убери железку!", "Я гражданский! Гражданский я!", "Мама!", "Тренируйся на соломе, Стриж!"][randi() % 4]})
 	if hit:
+		sound("core" if core_hit else "hit")
 		hitstop = 0.07 if w.id in ["great", "hammer"] else 0.05
 		shake(6.0 if w.id in ["great", "hammer"] else 4.0)
 
@@ -891,6 +955,7 @@ func _update_pickups(dt: float) -> void:
 		mi.rotate_y(dt * 6.0)
 		if (pk.t > 0.9 and mi.global_position.distance_to(hp3) < 1.2) or pk.t > 8.0:
 			G.stats.shards += 1
+			sound("pickup")
 			add_num(hp3 + Vector3(0, 1.0, 0), "+1 ◆", Color("#4ff0d1"), "shard")
 			mi.queue_free()
 			pickups.remove_at(i)
@@ -915,10 +980,11 @@ func dummy_hit(d: Dictionary) -> void:
 ## выстрел героя
 func shoot(p, w: Dictionary, dir: Vector3) -> void:
 	proj.fire(p, w, dir)
-	sound("shot")
+	sound("gun" if w.id in ["shotgun", "musket"] else "shot")
 
 ## попадание снаряда
 func shot_hit(c, part: String, dmg: float, pos: Vector3) -> void:
+	sound("core" if part == "core" else "hit")
 	dmg = maxf(1.0, dmg)
 	if part == "core":
 		_burst(pos, Color("#4ff0d1"), 4)
@@ -994,6 +1060,7 @@ func _col_event(e: Dictionary) -> void:
 	var calm: bool = cine.active or missions.busy() or inside
 	match e.type:
 		"stomp":
+			if d < 900.0 and not calm: sound("stomp")
 			if d < 900.0: shake(maxf(2.0, 14.0 - d / 60.0))
 			if d < 900.0: _dust(G.p3(e.x, e.y), e.r * S)
 			var k: float = (p.x - e.x) / e.r
@@ -1003,6 +1070,7 @@ func _col_event(e: Dictionary) -> void:
 			var da := wrapf(atan2(p.y - e.y, p.x - e.x) - e.a, -PI, PI)
 			if not calm and d < e.r and absf(da) < 1.3 and pz < e.h: player.hurt_by(e.get("dmg", 20.0), G.p3(e.x, e.y))
 		"roar", "scream":
+			if d < (1900.0 if e.type == "scream" else 800.0) and not calm: sound("roar")
 			var kind: String = e.get("kind", "walker")
 			var K: Dictionary = G.KINDS.get(kind, {})
 			if e.type == "scream" and d < 1900.0:
@@ -1083,6 +1151,7 @@ func respawn() -> void:
 	toast("Очнулся: " + str(b.name), 2.2)
 
 func _on_died() -> void:
+	trials.cancel()
 	if not coop.guest: missions.event("dead")
 	toast("Ты погиб…", 2.0)
 
@@ -1175,13 +1244,31 @@ func _ring() -> MeshInstance3D:
 	tm.rings = 24
 	tm.ring_segments = 6
 	mi.mesh = tm
-	mi.material_override = mark_mat.duplicate()
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	# Плотная лента остаётся золотой и на фоне неба. Вторая геометрия —
+	# тёмная кромка с обеих сторон без наложения прозрачных поверхностей.
+	var rim := MeshInstance3D.new()
+	var edge := TorusMesh.new()
+	edge.inner_radius = 2.50
+	edge.outer_radius = 3.20
+	edge.rings = 24
+	edge.ring_segments = 6
+	rim.mesh = edge
+	var outline := StandardMaterial3D.new()
+	outline.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	outline.cull_mode = BaseMaterial3D.CULL_FRONT
+	outline.albedo_color = Color("#553822")
+	rim.material_override = outline
+	rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.add_child(rim)
+	mi.material_override = material
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	return mi
 
 func _world_marks(t: float) -> Array:
-	var marks: Array = [] if coop.guest else missions.world_marks()
+	var marks: Array = trials.marks() if trials.active() else ([] if coop.guest else missions.world_marks())
 	var np := 0
 	var ri := 0
 	var pp := player.global_position
@@ -1193,8 +1280,13 @@ func _world_marks(t: float) -> Array:
 			ri += 1
 			r.visible = true
 			r.position = pos
-			r.rotation = Vector3(PI * 0.5, t * 0.6, 0)
-			r.material_override.albedo_color = Color(1.0, 0.88, 0.4, 0.9 if m.get("next", false) else 0.35)
+			r.rotation = Vector3(PI * .5, m.get("yaw", t * .6), 0)
+			r.scale = Vector3.ONE * (1.4 if trials.active() else 1.0)
+			var tint := Color("#ffcc52") if m.get("next", false) else Color("#80dbeb", .46)
+			if m.get("finish", false): tint = Color("#63ffbd", 1.0 if m.next else .53)
+			r.material_override.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED if m.next else BaseMaterial3D.TRANSPARENCY_ALPHA
+			r.get_child(0).visible = m.next
+			r.material_override.albedo_color = tint
 			continue
 		if pos.distance_to(pp) > 380.0: continue
 		if np >= mark_pool.size(): mark_pool.append(_pillar())
@@ -1214,7 +1306,7 @@ func _world_marks(t: float) -> Array:
 # ---------- кадр ----------
 func _physics_process(dt: float) -> void:
 	if not started: return
-	if cine.log_open() or hud.menu_open or hud.map_open or hud.panel_open:
+	if hud.paused():
 		if G.autotest and hud.panel_open: _autotest(dt)
 		return
 	if hitstop > 0.0:
@@ -1227,7 +1319,7 @@ func _physics_process(dt: float) -> void:
 	if buff.herb > 0.0 and player.mode != "dead": player.hp = minf(player.max_hp(), player.hp + 6.0 * dt)
 	proj.update(dt)
 	_update_pickups(dt)
-	if not (cine.active or missions.busy()): _ambient_chat(dt)
+	if not (trials.active() or missions.busy()): _ambient_chat(dt)
 	if interior: interior.update(dt, inside)
 	for i in range(nums.size() - 1, -1, -1):
 		nums[i].t += dt
@@ -1236,8 +1328,9 @@ func _physics_process(dt: float) -> void:
 		lure.t -= dt
 		if lure.t <= 0.0: lure = null
 	cine.update(dt)
-	if coop.guest: missions._tick_subs(dt)
-	else: missions.update(dt)
+	if not trials.active():
+		if coop.guest: missions._tick_subs(dt)
+		else: missions.update(dt)
 	var busy: bool = cine.active or missions.busy()
 	cur_action = find_action()
 
@@ -1246,6 +1339,8 @@ func _physics_process(dt: float) -> void:
 		player.in_hook = false
 	player.held = player.held if cine.active else false
 	player.tick(dt)
+	_flight_tick(dt)
+	sfx.flight(dt, player.velocity.length() if not busy and player.mode in ["air", "hook"] else 0.0)
 	if busy:
 		player.aim_ok = false
 	elif int(G.settings.quality) != 0 or _aim_frame != Engine.get_process_frames():
@@ -1349,10 +1444,12 @@ func _scan() -> void:
 		if Vector2(sp.x - p.x, sp.y - p.y).length() < 320.0: G.flags["sp:" + str(sp.name)] = true
 	if player.on_roof:
 		G.flags["roof"] = true
-		if not coop.guest: missions.event("roof")
+		if not coop.guest and not trials.active(): missions.event("roof")
 
 func _process(dt: float) -> void:
 	if not started: return
+	hud.sync_layers()
+	if hud.paused(): return
 	_adapt_resolution(dt)
 	_update_light(dt)
 	var busy: bool = cine.active
@@ -1366,8 +1463,14 @@ func _process(dt: float) -> void:
 	var bs = missions.boss()
 	if bs != null and Vector2(bs.x - p.x, bs.y - p.y).length() < 1800.0:
 		info.boss = {"name": G.KINDS[bs.kind].name, "k": bs.hp / bs.max_hp}
-	info.marks = [] if coop.guest else missions.markers()
-	info.targets = [] if coop.guest else missions.targets()
+	if trials.active():
+		info.quest = trials.status()
+		var target := trials.point(trials.index)
+		info.targets = [Vector2(target.x, target.y)]
+		info.marks = []
+	else:
+		info.marks = [] if coop.guest else missions.markers()
+		info.targets = [] if coop.guest else missions.targets()
 	var cl := []
 	var see: bool = buff.get("see", 0.0) > 0.0
 	for c in colossi:
@@ -1383,27 +1486,28 @@ func _process(dt: float) -> void:
 		if m.kind == "start" and dist > 500.0: continue
 		var col := Color("#ffe08a")
 		if m.kind == "start": col = Color.html(m.col)
+		if m.get("finish", false): col = Color("#63ffbd")
 		sm.append({"pos": pos, "col": col, "letter": m.get("letter", ""), "dist": dist})
 	for tv in info.targets:
 		var pos := G.p3(tv.x, tv.y, 0.0) + Vector3(0, 3.0, 0)
 		var dup := false
 		for q in sm:
-			if q.pos.distance_to(pos) < 2.0: dup = true
+			if Vector2(q.pos.x, q.pos.z).distance_to(Vector2(pos.x, pos.z)) < 2.0: dup = true
 		if not dup: sm.append({"pos": pos, "col": Color("#ffe08a"), "letter": "", "dist": pos.distance_to(player.global_position)})
 	info.screen_marks = sm
 	info.action = cur_action.label if cur_action != null else ""
 	hud.tick(dt, info)
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST and started:
-		if hud.map_open: hud.close_map()
-		elif hud.panel_open: hud.close_panel()
-		elif hud.menu_open: hud.close_menu()
-		elif cine.log_open(): cine.close_log()
-		else: hud.open_menu()
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and started: hud.back()
+	if started and not G.autotest and what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED]:
+		hud._release_all()
+		if not hud.blocked(): hud.open_menu()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_PAUSED:
 		if started:
-			if what == NOTIFICATION_WM_CLOSE_REQUEST and coop.room.socket != null: coop.room.leave()
+			if what == NOTIFICATION_WM_CLOSE_REQUEST:
+				sfx.stop_all()
+				if coop.room.socket != null: coop.room.leave()
 			save()
 
 # ---------- автотест: проходит кусок игры и снимает экран ----------

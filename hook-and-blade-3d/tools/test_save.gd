@@ -18,6 +18,8 @@ func _ready() -> void:
 	_steps()
 	assert(Store.clear(slot) == OK)
 	assert(Store.recover(slot).is_empty())
+	sfx.stop_all()
+	for i in 10: await get_tree().process_frame
 	print("SAVE_OK")
 	get_tree().quit()
 

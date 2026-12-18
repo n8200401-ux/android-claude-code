@@ -69,6 +69,7 @@ func _ready() -> void:
 	layer = 5
 	CAST = G.STORY.CAST
 	ui = Control.new()
+	ui.theme = preload("res://scripts/ui_skin.gd").theme()
 	ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui.gui_input.connect(_on_tap)
@@ -131,6 +132,7 @@ func _ready() -> void:
 	btn_skip.pressed.connect(skip)
 	# история реплик
 	hist = PanelContainer.new()
+	hist.theme = preload("res://scripts/ui_skin.gd").theme()
 	var hb := StyleBoxFlat.new()
 	hb.bg_color = Color(0.05, 0.04, 0.07, 0.96)
 	hb.content_margin_left = 24
@@ -198,7 +200,6 @@ func _layout() -> void:
 	bar_top.size = Vector2(vs.x, bh)
 	bar_bot.position = Vector2(0, vs.y - bh)
 	bar_bot.size = Vector2(vs.x, bh)
-	fade_rect.size = vs
 	var w := minf(vs.x * 0.8, 1000.0)
 	line_box.position = Vector2((vs.x - w) * 0.5, vs.y - bh - 190)
 	line_box.size = Vector2(w, 170)
@@ -479,6 +480,8 @@ func _on_tap(e: InputEvent) -> void:
 		tap_line()
 
 func open_log() -> void:
+	if log_open(): return
+	main.hud._release_all()
 	for ch in hist_list.get_children(): ch.queue_free()
 	if hist_log.is_empty():
 		var l := _label(22, Color("#b9b3c6"))

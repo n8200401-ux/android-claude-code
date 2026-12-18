@@ -41,6 +41,9 @@ func snap() -> void:
 	if target: global_position = target.global_position + Vector3(0, 1.5, 0)
 
 func tick(dt: float, speed: float) -> void:
+	if not G.settings.motion:
+		shake = 0.0
+		speed = 0.0
 	_t += dt
 	shake = maxf(0.0, shake - dt * 18.0)
 	var sh := Vector3(sin(_t * 61.0), cos(_t * 53.0), sin(_t * 47.0)) * shake * 0.012

@@ -47,6 +47,7 @@ var land_t := 0.0        # тяжёлое приземление: пару мг�
 var _prev_hv := Vector3.ZERO
 var _acc_s := Vector2.ZERO
 var _yaw_rate := 0.0
+var _step_dist := 0.0
 var _was_floor := true
 var _fall_v := 0.0
 
@@ -219,8 +220,8 @@ func find_target() -> void:
 		if d > rng or d < 2.5: continue
 		var dir := (p - from).normalized()
 		var dt := dir.dot(fwd)
-		if dt < cos_lim: continue
-		var score := (1.0 - dt) * (0.4 if a[1] != null else 1.0)
+		if dt < (cos(deg_to_rad(17.0)) if a[2] < .1 else cos_lim): continue
+		var score := (1.0 - dt) * float(a[2])
 		if score < best:
 			var q2 := PhysicsRayQueryParameters3D.create(chest, p, 1)
 			q2.exclude = [get_rid()]
@@ -484,6 +485,7 @@ func _rope_climb(dt: float) -> String:
 			var dist: float = reel_pos().distance_to(rc.anchor)
 			hook_fly = minf(1.0, hook_fly + dt * 70.0 / maxf(dist, 3.0))
 			if hook_fly >= 1.0:
+				main.sound("latch")
 				rc.phase = 1
 				rc.t = 0.0
 				rc.p0 = global_position
@@ -667,6 +669,7 @@ func tick(dt: float) -> void:
 	if on_fl and not _was_floor and mode != "climb" and rc.is_empty():
 		var imp := -minf(vy_before, _fall_v)
 		if imp > 3.0:
+			main.sound("land")
 			model.land(imp)
 			if imp > 12.0:
 				land_t = clampf((imp - 12.0) * 0.03, 0.08, 0.35)
@@ -682,6 +685,12 @@ func tick(dt: float) -> void:
 			if col.get_collider() == world.roofs and col.get_normal().y > 0.4: on_roof = true
 	# поворот модели
 	var hv2 := Vector3(velocity.x, 0, velocity.z)
+	if on_fl and mode == "ground" and hv2.length_squared() > 1.5:
+		_step_dist += hv2.length() * dt
+		if _step_dist > (2.25 if running else 1.6):
+			_step_dist = 0.0
+			main.sound("step")
+	else: _step_dist = 0.0
 	var prev_yaw := face_yaw
 	if mode != "climb" and hv2.length() > 0.6:
 		var want := atan2(-hv2.x, -hv2.z)
@@ -734,6 +743,7 @@ func _reel(dt: float, md: Vector3) -> void:
 		# крюк ещё летит — героя пока не тянет
 		var fd := reel_pos().distance_to(hook_point)
 		hook_fly = minf(1.0, hook_fly + dt * 90.0 / maxf(fd, 3.0))
+		if hook_fly >= 1.0: main.sound("latch")
 		velocity.y -= GRAV * dt
 		return
 	var chest := global_position + Vector3(0, 1.0, 0)

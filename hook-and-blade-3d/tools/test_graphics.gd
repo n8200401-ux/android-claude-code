@@ -49,4 +49,7 @@ func _ready() -> void:
 		previous = now
 	times.sort()
 	print("GRAPHICS_OK scale=", render_percent, " median_ms=", times[45] * 0.001, " p95_ms=", times[85] * 0.001)
+	set_physics_process(false)
+	sfx.stop_all()
+	for i in 8: await get_tree().process_frame
 	get_tree().quit()

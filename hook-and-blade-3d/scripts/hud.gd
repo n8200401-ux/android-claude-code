@@ -44,7 +44,10 @@ var map_tex: ImageTexture
 var mini_img: Image
 var map_open := false
 var menu_open := false
-var menu: PanelContainer
+const Palette = preload("res://scripts/ui_skin.gd")
+const PauseMenu = preload("res://scripts/pause_menu.gd")
+var menu: PauseMenu
+var shade: ColorRect
 var map_view: Control
 var font: Font
 const BagView = preload("res://scripts/bag_view.gd")
@@ -65,6 +68,11 @@ func _ready() -> void:
 	draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	draw.draw.connect(_draw_hud)
 	add_child(draw)
+	shade = ColorRect.new()
+	shade.color = Color(.015, .055, .11, .65)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.hide()
+	add_child(shade)
 	map_tex = G.ground_tex
 	map_view = Control.new()
 	map_view.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -86,7 +94,7 @@ func _ready() -> void:
 func _layout() -> void:
 	if map_open: map_view.queue_redraw()
 	vs = get_viewport().get_visible_rect().size
-	sc = clampf(vs.y / 720.0, 0.7, 1.6)
+	sc = clampf(minf(vs.x / 1280.0, vs.y / 720.0), 0.7, 1.6)
 	var r0 := 74.0 * sc
 	var br := Vector2(vs.x - 120 * sc, vs.y - 120 * sc)
 	buttons = {
@@ -105,93 +113,14 @@ func _layout() -> void:
 		panel.position = Vector2(vs.x * 0.5 - 330 * sc, 30 * sc)
 		panel.size = Vector2(660 * sc, vs.y - 60 * sc)
 	if menu:
-		menu.size = Vector2(620 * sc, vs.y - 48 * sc)
+		menu.size = Vector2(1040 * sc, minf(vs.y - 70 * sc, 612 * sc))
 		menu.position = (vs - menu.size) * 0.5
 		if menu_open: _menu_text()
 
 # ---------- меню ----------
 func _build_menu() -> void:
-	menu = PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.07, 0.05, 0.1, 0.95)
-	sb.set_corner_radius_all(18)
-	sb.content_margin_left = 26
-	sb.content_margin_right = 26
-	sb.content_margin_top = 20
-	sb.content_margin_bottom = 20
-	menu.add_theme_stylebox_override("panel", sb)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 9)
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	menu.add_child(scroll)
-	scroll.add_child(v)
-	var t := Label.new()
-	t.text = "Крюк и клинок"
-	t.add_theme_font_size_override("font_size", 34)
-	t.add_theme_color_override("font_color", Color("#ffe08a"))
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(t)
-	var play: HBoxContainer = HBoxContainer.new()
-	v.add_child(play)
-	_mbtn(play, "Продолжить", close_menu)
-	_mbtn(play, "Вдвоём", func():
-		close_menu()
-		open_panel("coop"))
-	_mbtn(v, "История реплик", func():
-		close_menu()
-		main.cine.open_log())
-	var q := Label.new()
-	q.name = "Q"
-	q.add_theme_font_size_override("font_size", 22)
-	v.add_child(q)
-	var row := HBoxContainer.new()
-	row.name = "Profiles"
-	for i in 3:
-		var b := Button.new()
-		b.text = ["Низкое", "Среднее", "Высокое"][i]
-		b.add_theme_font_size_override("font_size", 22)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size.y = 56
-		b.pressed.connect(func():
-			main.set_quality(i)
-			_menu_text())
-		row.add_child(b)
-	v.add_child(row)
-	_graphics_row(v, "Resolution", main.adjust_resolution, 5)
-	_graphics_row(v, "Range", main.adjust_distance, 10)
-	var sl := Label.new()
-	sl.name = "Sens"
-	sl.add_theme_font_size_override("font_size", 22)
-	v.add_child(sl)
-	var row2 := HBoxContainer.new()
-	for d in [-0.2, 0.2]:
-		var b := Button.new()
-		b.text = "Медленнее" if d < 0 else "Быстрее"
-		b.add_theme_font_size_override("font_size", 22)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size.y = 56
-		b.pressed.connect(func():
-			G.settings.sens = clampf(G.settings.sens + d, 0.4, 2.6)
-			_menu_text())
-		row2.add_child(b)
-	v.add_child(row2)
-	_mbtn(v, "Отложить задание", func():
-		if not main.coop.guest: main.missions.abandon()
-		else: main.toast("Твоё задание на паузе", 1.8)
-		close_menu())
-	_mbtn(v, "Начать игру заново", func():
-		if main.coop.room.socket != null: main.coop.room.leave()
-		G.reset_save()
-		get_tree().reload_current_scene())
-	var help := Label.new()
-	help.text = "Крюк: держи — тянет к точке в прицеле, отпусти — подбросит.\nПар: рывок. Прыжок у стены — лезть вверх.\nЯдро Колосса — на загривке. Удар на скорости сильнее."
-	help.add_theme_font_size_override("font_size", 18)
-	help.add_theme_color_override("font_color", Color("#b9b3c6"))
-	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	v.add_child(help)
-	menu.visible = false
+	menu = PauseMenu.new()
+	menu.configure(self)
 	add_child(menu)
 
 func _mbtn(v: Container, t: String, f: Callable) -> void:
@@ -203,44 +132,15 @@ func _mbtn(v: Container, t: String, f: Callable) -> void:
 	b.pressed.connect(f)
 	v.add_child(b)
 
-func _graphics_row(parent: Container, key: String, apply: Callable, step: int) -> void:
-	var row: HBoxContainer = HBoxContainer.new()
-	parent.add_child(row)
-	var value: Label = Label.new()
-	value.name = key
-	value.add_theme_font_size_override("font_size", 21)
-	value.custom_minimum_size.x = 270
-	row.add_child(value)
-	for delta: int in [-step, step, 0]:
-		var title: String = "Авто" if delta == 0 else ("−" if delta < 0 else "+")
-		_mbtn(row, title, func():
-			apply.call(delta)
-			_menu_text())
-
 func _menu_text() -> void:
-	var quality: int = int(G.settings.quality)
-	var online: bool = main.coop.room.socket != null
-	menu.find_child("Q", true, false).text = "Профиль меняется вне комнаты" if online else "Качество графики"
-	var profiles: Node = menu.find_child("Profiles", true, false)
-	for i: int in 3:
-		var button: Button = profiles.get_child(i) as Button
-		button.disabled = online
-		button.add_theme_color_override("font_color", GOLD if i == quality else Color.WHITE)
-		button.add_theme_color_override("font_disabled_color", GOLD if i == quality else Color("#8c939b"))
-	menu.find_child("Resolution", true, false).text = "3D  ·  %d%%%s" % [main.render_percent, "  Авто" if int(G.settings.resolution) == 0 else ""]
-	menu.find_child("Range", true, false).text = "Дальность  ·  %d м" % G.view_range()
-	for key: String in ["Resolution", "Range"]:
-		var row: Node = menu.find_child(key, true, false).get_parent()
-		var auto_button: Button = row.get_child(3) as Button
-		var automatic: bool = int(G.settings.resolution if key == "Resolution" else G.settings.distance) == 0
-		auto_button.add_theme_color_override("font_color", GOLD if automatic else Color.WHITE)
-	menu.find_child("Sens", true, false).text = "Чувствительность обзора: %.1f" % G.settings.sens
+	menu.refresh()
 
 func open_menu() -> void:
+	if blocked(): return
 	menu_open = true
-	_menu_text()
+	menu.dismiss()
+	menu.select(1 if main.trials.active() else 0)
 	menu.visible = true
-	(menu.get_child(0) as ScrollContainer).scroll_vertical = 0
 	_layout()
 	_release_all()
 
@@ -327,14 +227,8 @@ func close_map() -> void:
 # ---------- окно: кузница, герой, трактир ----------
 func _build_panel() -> void:
 	panel = PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.07, 0.05, 0.1, 0.96)
-	sb.set_corner_radius_all(18)
-	sb.content_margin_left = 22
-	sb.content_margin_right = 22
-	sb.content_margin_top = 16
-	sb.content_margin_bottom = 16
-	panel.add_theme_stylebox_override("panel", sb)
+	panel.theme = Palette.theme()
+	panel.add_theme_stylebox_override("panel", Palette.frame())
 	var sc2 := ScrollContainer.new()
 	sc2.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(sc2)
@@ -556,11 +450,32 @@ func _fill_panel() -> void:
 				_row(fd.name, fd.text, btn, not used and shards >= int(fd.cost) and player.hp < player.max_hp(), func(): main.eat(fd))
 	_close_btn()
 
+func paused() -> bool:
+	return menu_open or map_open or panel_open or main.cine.log_open() or main.missions.choice_bg.visible
+
 func blocked() -> bool:
-	return menu_open or map_open or panel_open or main.cine.active or main.cine.log_open() or main.missions.choice_bg.visible
+	return paused() or main.cine.active
+
+func sync_layers() -> void:
+	var panel_visible := menu_open or panel_open or map_open
+	draw.visible = not panel_visible and not main.cine.active and not main.cine.log_open() and not main.missions.choice_bg.visible
+	shade.visible = menu_open or (panel_open and not bag.visible)
+	main.missions.visible = not panel_visible and not main.cine.log_open() and not main.cine.active and not main.trials.active()
+
+func back() -> void:
+	if main.cine.log_open(): main.cine.close_log()
+	elif map_open: close_map()
+	elif panel_open: close_panel()
+	elif menu_open:
+		if not menu.confirm.is_empty(): menu.dismiss()
+		elif menu.page != 0: menu.select(0)
+		else: close_menu()
+	elif not main.missions.busy(): open_menu()
 
 func _release_all() -> void:
 	joy_id = -1
+	_kb_on = false
+	main.sfx.quiet()
 	mouse_look = false
 	look_ids.clear()
 	btn_ids.clear()
@@ -583,13 +498,19 @@ func _btn(name: String, on: bool) -> void:
 	main.on_button(name, on)
 
 func _input(e: InputEvent) -> void:
+	if not main.started: return
+	if (e is InputEventScreenTouch or e is InputEventMouseButton) and e.pressed and not blocked():
+		var subtitle: Control = main.missions.subs
+		if subtitle.is_visible_in_tree() and subtitle.get_global_rect().has_point(e.position): return
 	if e is InputEventScreenTouch:
 		if blocked() and e.pressed: return
 		if e.pressed:
 			var b := _hit_button(e.position)
 			if b != "":
+				var already := btn_ids.values().has(b)
 				btn_ids[e.index] = b
-				_btn(b, true)
+				if not already: _btn(b, true)
+				get_viewport().set_input_as_handled()
 			elif e.position.x < vs.x * 0.42 and joy_id < 0:
 				joy_id = e.index
 				joy_base = e.position
@@ -598,8 +519,10 @@ func _input(e: InputEvent) -> void:
 				look_ids[e.index] = e.position
 		else:
 			if btn_ids.has(e.index):
-				_btn(btn_ids[e.index], false)
+				var released: String = btn_ids[e.index]
 				btn_ids.erase(e.index)
+				if not btn_ids.values().has(released): _btn(released, false)
+				get_viewport().set_input_as_handled()
 			if e.index == joy_id:
 				joy_id = -1
 				player.in_move = Vector2.ZERO
@@ -624,6 +547,7 @@ func _input(e: InputEvent) -> void:
 				if b != "":
 					btn_ids[-2] = b
 					_btn(b, true)
+					get_viewport().set_input_as_handled()
 				else: mouse_look = true
 			else:
 				mouse_look = false
@@ -631,7 +555,7 @@ func _input(e: InputEvent) -> void:
 					_btn(btn_ids[-2], false)
 					btn_ids.erase(-2)
 	elif e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION and mouse_look and not blocked():
-		main.cam.look(e.relative.x * 0.005, e.relative.y * 0.004)
+		main.cam.look(e.relative.x * 0.005 * G.settings.sens, e.relative.y * 0.004 * G.settings.sens)
 
 func _key_move() -> Vector2:
 	var v := Vector2.ZERO
@@ -655,8 +579,7 @@ func tick(dt: float, info: Dictionary) -> void:
 	toasts = toasts.filter(func(t): return t.t > 0.0)
 	action_label = info.get("action", "")
 	set_meta("info", info)
-	draw.visible = not main.cine.active and not bag.visible
-	draw.queue_redraw()
+	if draw.visible: draw.queue_redraw()
 
 
 func toast(text: String, sec := 2.4) -> void:
@@ -701,6 +624,10 @@ func _status(c: CanvasItem) -> void:
 	_txt(c, Vector2(50, 95) * sc, G.clock_str(), int(17 * sc), Color.WHITE)
 	_txt(c, Vector2(141, 95) * sc, str(int(G.stats.shards)), int(17 * sc), Color.WHITE)
 	_txt(c, Vector2(232, 95) * sc, "Ур. %d" % int(G.hero.level), int(17 * sc), Color.WHITE)
+	if not G.settings.fps:
+		var fraction := float(G.hero.xp) / Gear.xp_need(G.hero.level)
+		_bar(c, Vector2(302, 87) * sc, 68*sc, 5*sc, fraction, GOLD)
+		return
 	# Частота отрисовки движка, а не число физических тиков.
 	var fps: int = roundi(Engine.get_frames_per_second())
 	var color: Color = MINT if fps >= 30 else (GOLD if fps >= 20 else Color("#ff9386"))
@@ -802,12 +729,14 @@ func _draw_hud() -> void:
 	var aim: bool = player.aim_ok
 	var ac := Color("#ffe08a") if aim else Color(1, 1, 1, 0.55)
 	if aim and player.aim_node != null: ac = Color("#4ff0d1")
+	c.draw_arc(ctr, 14 * sc, 0, TAU, 24, Color(INK, .72), 5.0 * sc)
 	c.draw_arc(ctr, 14 * sc, 0, TAU, 24, ac, 2.5 * sc)
 	c.draw_circle(ctr, 2.5 * sc, ac)
 	# точка на экране, куда цепляется крюк
 	if aim:
 		var sp: Vector2 = main.cam.camera.unproject_position(player.aim_point)
 		if not main.cam.camera.is_position_behind(player.aim_point):
+			c.draw_arc(sp, 9 * sc, 0, TAU, 16, Color(INK, .76), 5 * sc)
 			c.draw_arc(sp, 9 * sc, 0, TAU, 16, ac, 3 * sc)
 	# метки заданий на экране (как в больших песочницах: ромб над целью)
 	for m in info.get("screen_marks", []):
