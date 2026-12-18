@@ -157,6 +157,7 @@ func _ready() -> void:
 	if pos.size() >= 2 and not G.autotest: player.set_px(pos[0], pos[1], float(pos[2]) + 2.0 if pos.size() >= 3 else 0.0)
 	else: player.set_px(start.x, start.y, 0.0)
 	cam.yaw = PI
+	if not G.autotest: _restore_vitals()
 	cam.snap()
 	player.died.connect(_on_died)
 	player.hurt.connect(func(_d: float): hud.hurt_flash = 0.5)
@@ -217,6 +218,9 @@ func _ready() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(BOOT_FILE))
 	splash.queue_free()
 	started = true
+	if not G.save_notice.is_empty():
+		toast(G.save_notice, 5.0)
+		G.save_notice = ""
 	print("READY_MS ", Time.get_ticks_msec() - t0)
 
 # ---------- окружение: небо, солнце, туман ----------
@@ -422,6 +426,7 @@ func toast(t: String, sec := 2.4) -> void:
 func on_cine(on: bool) -> void:
 	if on:
 		if inside: leave_tavern()
+		if not coop.guest: _remember_player()
 		hud._release_all()
 		player.in_hook = false
 		player.in_climb = false
@@ -431,13 +436,26 @@ func on_cine(on: bool) -> void:
 		cam.override = false
 		cam.snap()
 
-func save() -> void:
-	if coop != null and coop.guest:
-		G.save_game(missions.serialize())
-		return
+func _restore_vitals() -> void:
+	var v: Dictionary = G.hero.get("vitals", {})
+	player.hp = clampf(G.Store.number(v.get("hp"), player.max_hp()), 0.01, player.max_hp())
+	player.gas = clampf(G.Store.number(v.get("gas"), player.steam_max()), 0, player.steam_max())
+	player.tanks = clampi(int(G.Store.number(v.get("tanks"), player.max_tanks())), 0, player.max_tanks())
+	cam.yaw = G.Store.number(v.get("yaw"), PI)
+
+func _remember_player() -> void:
 	var p: Vector2 = player.px()
-	G.hero["pos"] = [p.x, p.y, maxf(0.0, player.pz())]
-	if inside: G.hero["pos"] = [G.W.tavern.door.x, G.W.tavern.door.y + 24.0, 0.0]
+	G.hero.pos = [p.x, p.y, maxf(0.0, player.pz())]
+	G.hero.vitals = {"hp": player.hp, "gas": player.gas, "tanks": player.tanks, "yaw": cam.yaw}
+	if inside: G.hero.pos = [G.W.tavern.door.x, G.W.tavern.door.y + 24.0, 0.0]
+	if player.mode == "dead":
+		var safe := nearest_safe()
+		G.hero.pos = [safe.x, safe.y, 0.0]
+		G.hero.vitals = {"tanks": maxi(1, player.tanks)}
+
+func save() -> void:
+	# У гостя есть своя точка возвращения, у сцен — временная постановка героя.
+	if not coop.guest and not cine.active: _remember_player()
 	G.save_game(missions.serialize())
 
 # На низком целимся в высоту до 405 пикселей, на среднем до 810.
@@ -963,6 +981,7 @@ func _kill(c) -> void:
 	shake(10.0)
 	var K: Dictionary = G.KINDS[c.kind]
 	G.stats.kills += 1
+	if not coop.guest: missions.defeated(c.tag)
 	_drop_shards(c.core_pos(), int(K.shards))
 	_burst(c.core_pos(), Color("#4ff0d1"), 30)
 	toast("%s повержен! Собери осколки ядра" % K.name, 2.6)

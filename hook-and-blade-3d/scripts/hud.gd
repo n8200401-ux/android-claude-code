@@ -247,7 +247,7 @@ func open_menu() -> void:
 func close_menu() -> void:
 	menu_open = false
 	menu.visible = false
-	G.save_game(main.missions.serialize())
+	main.save()
 
 var map_zoom: float = 1.0
 var map_center: Vector2
@@ -369,7 +369,7 @@ func close_panel() -> void:
 			return
 	panel_open = false
 	panel.visible = false
-	G.save_game(main.missions.serialize())
+	main.save()
 
 func _lbl(t: String, size: int, col := Color("#e6e1f0"), wrap := false) -> Label:
 	var l := Label.new()

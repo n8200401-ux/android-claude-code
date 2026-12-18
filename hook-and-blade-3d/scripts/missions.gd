@@ -16,6 +16,8 @@ var R = null            # состояние шага
 var reset_pending := false
 var started := false
 var uid := ""
+var checkpoint := {}
+const Store = preload("res://scripts/save_store.gd")
 # рация
 var sub_q: Array = []
 var sub_t := 0.0
@@ -31,7 +33,7 @@ func _ready() -> void:
 	ACTS = G.STORY.ACTS
 	for m in MISSIONS: by_id[m.id] = m
 	uid = str(randi() % 100000)
-	for k in G.save_mission: st[k] = G.save_mission[k]
+	_read_state(G.save_mission)
 	subs = PanelContainer.new()
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.06, 0.05, 0.09, 0.78)
@@ -63,6 +65,22 @@ func _ready() -> void:
 	choice_bg.add_child(choice_box)
 	get_viewport().size_changed.connect(_layout)
 	_layout()
+
+func _read_state(saved: Dictionary) -> void:
+	st = {"done": [], "active": null, "step": 0, "prologue": saved.get("prologue") == true, "choice": null}
+	checkpoint = {}
+	if saved.get("done") is Array:
+		for id in saved.done:
+			if id is String and by_id.has(id) and id not in st.done: st.done.append(id)
+	if saved.get("choice") is String: st.choice = saved.choice
+	var id: Variant = saved.get("active")
+	if not id is String or not by_id.has(id) or st.done.has(id): return
+	st.prologue = true
+	st.active = id
+	st.step = int(Store.number(saved.get("step")))
+	# Ровно после последнего шага ещё может идти финальная сцена.
+	if st.step < 0 or st.step > by_id[id].steps.size(): st.step = 0
+	if saved.get("progress") is Dictionary: checkpoint = saved.progress
 
 func _layout() -> void:
 	var vs := get_viewport().get_visible_rect().size
@@ -145,7 +163,7 @@ func _place(s: Dictionary) -> void:
 		n.z = pl[3] if pl.size() > 3 else 0.0
 		n.goal = null
 
-func begin() -> void:
+func begin(progress := {}) -> void:
 	var s = step_def()
 	if s == null: return
 	R = {"t": 0.0, "done": false}
@@ -153,26 +171,30 @@ func begin() -> void:
 	for l in s.get("say", []): sub(l)
 	if s.has("hint"): main.toast(s.hint, 3.2)
 	match s.t:
-		"hits": R.base = G.stats.dummyHits
-		"rings": R.i = 0
+		"hits": R.base = G.stats.dummyHits - clampi(int(Store.number(progress.get("hits"))), 0, mini(s.n, G.stats.dummyHits))
+		"rings":
+			R.i = clampi(int(Store.number(progress.get("index"))), 0, s.pts.size() - 1)
+			R.t = maxf(0.0, Store.number(progress.get("seconds")))
 		"kill", "boss":
-			R.seen = false
-			var i := 0
-			for sp in s.spawn:
+			R.defeated = _indices(progress.get("defeated"), s.spawn.size())
+			R.seen = not R.defeated.is_empty()
+			for i in s.spawn.size():
+				if R.defeated.has(i): continue
+				var sp: Array = s.spawn[i]
 				var o: Dictionary = sp[3] if sp.size() > 3 else {}
 				main.spawn_col(sp[0], sp[1], sp[2], tag_base() + (":boss" if s.t == "boss" else "") + ":" + str(i), true, o.get("hpMul", 1.0))
-				i += 1
 		"items":
-			R.got = []
+			R.got = _indices(progress.get("items"), s.pts.size())
 			_hunters(s)
 		"go", "carry": _hunters(s)
 		"follow":
 			var n = cine.keep(s.who)
-			n.x = s.path[0][0]
-			n.y = s.path[0][1]
+			R.i = clampi(int(Store.number(progress.get("index"), 1)), 1, s.path.size() - 1)
+			n.x = s.path[R.i - 1][0]
+			n.y = s.path[R.i - 1][1]
+			n.goal = null
 			n.z = s.get("z", 0.0)
 			R.n = n
-			R.i = 1
 			R.lines = []
 			R.nag = 0.0
 		"escort":
@@ -187,7 +209,25 @@ func begin() -> void:
 			for w in s.get("waves", []): R.waves.append({"w": w, "on": false})
 			R.left = 0.0
 		"scene": cine.play(s.s, func(): if R != null: R.done = true)
-		"choice": _show_choice(s)
+		"choice":
+			for option in s.options:
+				if st.choice == option.id:
+					cine.play(option.scene, func(): if R != null: R.done = true)
+					return
+			_show_choice(s)
+
+static func _indices(values: Variant, count: int) -> Array:
+	var result := []
+	if values is Array:
+		for v in values:
+			var i := int(Store.number(v, -1))
+			if i >= 0 and i < count and not result.has(i): result.append(i)
+	return result
+
+func defeated(tag: String) -> void:
+	if R == null or not R.has("defeated") or not tag.begins_with(tag_base() + ":"): return
+	var i := int(tag.get_slice(":", tag.get_slice_count(":") - 1))
+	if not R.defeated.has(i): R.defeated.append(i)
 
 func _hunters(s: Dictionary) -> void:
 	var i := 0
@@ -208,7 +248,7 @@ func _dispose(hard: bool) -> void:
 	if hard: main.despawn("m:%s:%s:" % [uid, st.active])
 	else:
 		for c in main.colossi:
-			if c.tag.begins_with(tag_base()): c.hunt = false
+			if c.tag.begins_with(tag_base() + ":"): c.hunt = false
 	main.hunted = false
 	R = null
 
@@ -237,7 +277,7 @@ func _tick(dt: float) -> bool:
 				main.toast("Не успел. Ещё раз — с первого кольца", 2.4)
 			return false
 		"kill", "boss":
-			var n := _alive_tagged(tag_base()).size()
+			var n := _alive_tagged(tag_base() + ":").size()
 			if n > 0: R.seen = true
 			if not R.seen and R.t > 6.0: R.seen = true
 			return R.seen and n == 0
@@ -330,7 +370,8 @@ func next() -> void:
 ## Задание выполнено: награда, новые метки. Зовётся после финальной сцены —
 ## или при загрузке, если игру закрыли прямо во время неё.
 func _complete(m: Dictionary) -> void:
-	if not st.done.has(m.id): st.done.append(m.id)
+	if st.active != m.id or st.done.has(m.id): return
+	st.done.append(m.id)
 	st.active = null
 	st.step = 0
 	_release_actors(m)
@@ -373,7 +414,7 @@ func current():
 				if s.has("time") and R.i > 0: text += " · %d с" % maxi(0, ceili(s.time - R.t))
 			"items": text += " (%d/%d)" % [R.got.size(), s.pts.size()]
 			"kill":
-				var n := _alive_tagged(tag_base()).size()
+				var n := _alive_tagged(tag_base() + ":").size()
 				if s.spawn.size() > 1: text += " (%d/%d)" % [s.spawn.size() - n, s.spawn.size()]
 			"survive": text += " · %d с" % maxi(0, ceili(s.time - R.left))
 		if ((s.t == "go" and s.get("night", false)) or s.t == "night") and not night(): text += " — дождись ночи"
@@ -422,12 +463,14 @@ func action():
 
 func do_action(a: Dictionary) -> void:
 	match a.kind:
-		"m-start": start(a.m)
+		"m-start":
+			if st.active == null and not st.done.has(a.m.id): start(a.m)
 		"m-wait":
 			G.set_hour(21.5)
 			main.toast("Ты сел ждать. Стемнело.", 2.2)
 		"m-item":
 			var s = step_def()
+			if s == null or s.t != "items" or R == null or R.got.has(a.i) or a.i < 0 or a.i >= s.pts.size(): return
 			R.got.append(a.i)
 			main.sound("chest")
 			main.toast("%s (%d/%d)" % [s.pts[a.i][2] if s.pts[a.i].size() > 2 else "Находка", R.got.size(), s.pts.size()], 2.0)
@@ -471,7 +514,8 @@ func update(dt: float) -> void:
 			return
 		if st.active != null and by_id.has(st.active):
 			if step_def() == null: _complete(mission())
-			else: begin()
+			else: begin(checkpoint)
+			checkpoint = {}
 		else: st.active = null
 	if cine.active: return
 	if reset_pending and main.player.mode != "dead":
@@ -506,7 +550,7 @@ func targets() -> Array:
 		"rings": return [Vector2(s.pts[R.i][0], s.pts[R.i][1])] if R.i < s.pts.size() else []
 		"kill", "boss":
 			var out := []
-			for c in _alive_tagged(tag_base()): out.append(Vector2(c.x, c.y))
+			for c in _alive_tagged(tag_base() + ":"): out.append(Vector2(c.x, c.y))
 			return out
 		"items":
 			var out := []
@@ -549,7 +593,19 @@ func busy() -> bool:
 	return cine.active or choice_bg.visible
 
 func serialize() -> Dictionary:
-	return {"done": st.done, "active": st.active, "step": st.step, "prologue": st.prologue, "choice": st.choice}
+	var data := st.duplicate(true)
+	if not started:
+		data.progress = checkpoint
+		return data
+	if R == null or step_def() == null: return data
+	# Сохраняем только данные шага, без узлов, ссылок на NPC и временных врагов.
+	match step_def().t:
+		"hits": data.progress = {"hits": G.stats.dummyHits - R.base}
+		"items": data.progress = {"items": R.got.duplicate()}
+		"rings": data.progress = {"index": R.i, "seconds": R.t}
+		"follow": data.progress = {"index": R.i}
+		"kill", "boss": data.progress = {"defeated": R.defeated.duplicate()}
+	return data
 
 func _save() -> void:
 	main.save()

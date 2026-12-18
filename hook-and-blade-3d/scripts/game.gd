@@ -14,12 +14,15 @@ var river_segs: Array = []      # [ax, ay, bx, by]
 
 var solo_time: float = -1.0
 var clock_t := DAY * 8.0 / 24.0
-var stats := {"dummyHits": 0, "shards": 0, "kills": 0, "chests": 0}
+const DEFAULT_STATS := {"dummyHits": 0, "shards": 0, "kills": 0, "chests": 0}
 const Gear = preload("res://scripts/gear.gd")
-var hero := {"hp_bonus": 0, "rope": 0, "motor": 0, "xp": 0, "level": 1, "pts": 0, "weapons": {"blades": 0}, "weapon": "blades", "skills": {}, "upm": {}, "ammo": {}, "v2": true}
+const DEFAULT_HERO := {"hp_bonus": 0, "rope": 0, "motor": 0, "xp": 0, "level": 1, "pts": 0, "weapons": {"blades": 0}, "weapon": "blades", "skills": {}, "upm": {}, "ammo": {}, "v2": true}
+var stats := DEFAULT_STATS.duplicate(true)
+var hero := DEFAULT_HERO.duplicate(true)
 var flags := {}                 # открытые сундуки, увиденные места
 var save_mission: Dictionary = {}
-var settings := {"sens": 1.0, "quality": 1, "resolution": 0, "distance": 0}
+var settings := {"sens": 1.0, "quality": 1, "resolution": 0, "distance": 0,
+	"volume": 70, "motion": true, "fps": false}
 var autotest := false
 var surf: TextureLayered   # массив текстур поверхностей — общий для всех материалов
 var baking := false
@@ -178,30 +181,87 @@ func gain_xp(n: int) -> void:
 # ---------- сохранение ----------
 const SAVE := "user://save3d.json"
 
+const Store = preload("res://scripts/save_store.gd")
+var save_notice := ""
+var save_error := false
+
 func save_game(mission_state: Dictionary) -> void:
-	if autotest: return
 	save_mission = mission_state
-	var d := {"clock": solo_time if solo_time >= 0.0 else clock_t, "stats": stats, "hero": hero, "flags": flags, "m": mission_state, "settings": settings}
-	var f := FileAccess.open(SAVE, FileAccess.WRITE)
-	if f: f.store_string(JSON.stringify(d))
+	if autotest or baking: return
+	var d := {"clock": solo_time if solo_time >= 0.0 else clock_t, "stats": stats,
+		"hero": hero, "flags": flags, "m": mission_state, "settings": settings}
+	var error := Store.write(SAVE, d)
+	if error != OK and not save_error:
+		toast.emit("Не удалось сохранить игру. Проверь свободное место.", 4.5)
+	if error == OK and save_error: toast.emit("Игра снова сохраняется", 2.0)
+	save_error = error != OK
 
 func _load() -> void:
-	if not FileAccess.file_exists(SAVE): return
-	var v: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
-	if typeof(v) != TYPE_DICTIONARY: return
-	clock_t = float(v.get("clock", clock_t))
-	for k in v.get("stats", {}): stats[k] = v.stats[k]
-	for k in v.get("hero", {}): hero[k] = v.hero[k]
-	Gear.migrate(hero)
-	flags = v.get("flags", {})
-	save_mission = v.get("m", {})
-	for k in v.get("settings", {}): settings[k] = v.settings[k]
+	var v := Store.read_file(SAVE)
+	if v.is_empty():
+		v = Store.recover(SAVE)
+		if not v.is_empty(): save_notice = "Прогресс восстановлен из резервной копии"
+		elif FileAccess.file_exists(SAVE): save_notice = "Не удалось прочитать сохранение"
+	if not v.is_empty(): restore(v)
 
-func reset_save() -> void:
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
-	# G живёт между перезагрузками сцены — сбрасываем всё, что пишется в сохранение
+func restore(v: Dictionary) -> void:
+	clock_t = maxf(0.0, Store.number(v.get("clock"), DAY * 8.0 / 24.0))
+	stats = DEFAULT_STATS.duplicate(true)
+	for k in stats:
+		stats[k] = maxi(0, int(Store.number(v.get("stats", {}).get(k))))
+	# Сначала переносим данные старого формата. Иначе значение v2 по умолчанию
+	# скроет отсутствие v2 в исходном файле, а бонус за уровень удвоится.
+	hero = v.hero.duplicate(true)
+	for k in ["xp", "pts", "rope", "hp_bonus", "motor"]:
+		hero[k] = maxi(0, int(Store.number(hero.get(k))))
+	hero.level = maxi(1, int(Store.number(hero.get("level"), 1)))
+	Gear.migrate(hero)
+	for k in ["skills", "upm"]:
+		for item in (Gear.SKILLS if k == "skills" else Gear.UPM):
+			if hero[k].has(item.id):
+				hero[k][item.id] = clampi(int(Store.number(hero[k][item.id])), 0, item.max)
+	for id in hero.weapons.keys():
+		var w := Gear.weapon(id)
+		if w.id != id:
+			hero.weapons.erase(id)
+			continue
+		hero.weapons[id] = clampi(int(Store.number(hero.weapons[id])), 0, 3)
+		if w.type == "ranged":
+			hero.ammo[id] = clampi(int(Store.number(hero.ammo[id])), 0, int(w.mag))
+	if not hero.weapon is String or not hero.weapons.has(hero.weapon): hero.weapon = "blades"
+	if not hero.get("stowed") is bool: hero.stowed = false
+	preload("res://scripts/inventory.gd").migrate(hero)
+	var pos: Variant = hero.get("pos")
+	if not Store.valid_point(pos) or pos[0] < 0 or pos[0] > W.W or pos[1] < 0 or pos[1] > W.H:
+		hero.erase("pos")
+	else:
+		hero.pos = [pos[0], pos[1], clampf(Store.number(pos[2] if pos.size() > 2 else 0), 0.0, 3000.0)]
+	if not hero.get("vitals") is Dictionary: hero.erase("vitals")
+	flags = v.get("flags", {})
+	if flags.has("soupDay"): flags.soupDay = int(Store.number(flags.soupDay, -1))
+	if not Store.valid_point(flags.get("pin")): flags.erase("pin")
+	save_mission = v.get("m", {})
+	var options: Dictionary = v.get("settings", {})
+	settings.sens = clampf(Store.number(options.get("sens"), 1), 0.4, 2.6)
+	settings.quality = clampi(int(Store.number(options.get("quality"), settings.quality)), 0, 2)
+	settings.resolution = int(Store.number(options.get("resolution")))
+	if settings.resolution != 0: settings.resolution = clampi(settings.resolution, 30, 100)
+	settings.distance = int(Store.number(options.get("distance")))
+	settings.distance = 0 if settings.distance == 0 else clampi(settings.distance, 90, 330)
+	settings.volume = clampi(int(Store.number(options.get("volume"), 70)), 0, 100)
+	for k in ["motion", "fps"]:
+		if options.get(k) is bool: settings[k] = options[k]
+
+func reset_save() -> bool:
+	if not autotest and Store.clear(SAVE) != OK:
+		toast.emit("Не удалось очистить сохранение", 3.0)
+		return false
 	clock_t = DAY * 8.0 / 24.0
-	stats = {"dummyHits": 0, "shards": 0, "kills": 0, "chests": 0}
-	hero = {"hp_bonus": 0, "rope": 0, "motor": 0, "xp": 0, "level": 1, "pts": 0, "weapons": {"blades": 0}, "weapon": "blades", "skills": {}, "upm": {}, "ammo": {}, "v2": true}
+	solo_time = -1.0
+	stats = DEFAULT_STATS.duplicate(true)
+	hero = DEFAULT_HERO.duplicate(true)
 	flags = {}
-	save_mission = {}
+	save_notice = ""
+	save_error = false
+	save_game({})
+	return true
