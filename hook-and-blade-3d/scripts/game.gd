@@ -54,10 +54,35 @@ func load_world_data() -> void:
 	var px := raw.decompress(int(meta.size), FileAccess.COMPRESSION_DEFLATE)
 	var ground_img: Image = Image.create_from_data(int(meta.w), int(meta.h), false, Image.FORMAT_RGBA8, px)
 	ground_tex = ImageTexture.create_from_image(ground_img)
-	# массив текстур поверхностей — общий для всех материалов
-	surf = load("res://textures/surfaces.jpg")
-	if not autotest: _load()
+	if not autotest and not baking: _load()
 	settings.quality = clampi(int(settings.quality), 0, 2)
+
+func prepare_surfaces() -> void:
+	# Низкий профиль и запекание не используют массив. Решение о загрузке
+	# принимается после проверки startup.txt, иначе повторный запуск тоже падает.
+	if int(settings.quality) == 0 or baking or DisplayServer.get_name() == "headless":
+		surf = null
+		return
+	if surf != null: return
+	const ATLAS := "res://textures/surfaces.jpg"
+	if OS.has_feature("windows") and RenderingServer.get_rendering_device() == null:
+		# В Godot 4.3 драйвер OpenGL для Windows падает при загрузке S3TC-массива.
+		# При запуске из исходников собираем слои из исходного атласа в памяти.
+		var image := Image.new()
+		if image.load_jpg_from_buffer(FileAccess.get_file_as_bytes(ATLAS)) == OK:
+			var layers: Array[Image] = []
+			var height := image.get_height() / 16
+			for i in 16:
+				var part := image.get_region(Rect2i(0, i * height, image.get_width(), height))
+				part.generate_mipmaps()
+				layers.append(part)
+			var array := Texture2DArray.new()
+			if array.create_from_images(layers) == OK:
+				surf = array
+				return
+		settings.quality = 0
+		return
+	surf = load(ATLAS)
 
 func view_range() -> int:
 	var meters: int = int(settings.distance)

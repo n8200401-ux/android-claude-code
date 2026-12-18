@@ -116,13 +116,15 @@ func _ready() -> void:
 			if not interrupted.is_empty():
 				lb.text = "Прошлая загрузка прервалась\n«%s»\nЗапускаю на низкой графике" % interrupted
 				await get_tree().create_timer(2.5).timeout
-		await _stage(lb, "Карта и текстуры")
+		await _stage(lb, "Карта")
 		G.load_world_data()
 		if not interrupted.is_empty():
 			G.settings.quality = 0
 			G.settings.resolution = 0
 			G.settings.distance = 0
-		await _stage(lb, "Окружение")
+		await _stage(lb, "Текстуры")
+	G.prepare_surfaces()
+	if G.mobile_start: await _stage(lb, "Окружение")
 	await get_tree().process_frame
 	await get_tree().process_frame
 	var t0 := Time.get_ticks_msec()

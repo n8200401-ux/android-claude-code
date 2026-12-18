@@ -107,9 +107,9 @@ func _mat(c: Color) -> ShaderMaterial:
 		_outline.set_shader_parameter("width", 0.09)
 	var m := ShaderMaterial.new()
 	if int(G.settings.quality) == 0:
-		m.shader = preload("res://shaders/toon_low.gdshader")
+		m.shader = load("res://shaders/toon_low.gdshader")
 	else:
-		m.shader = preload("res://shaders/toon.gdshader")
+		m.shader = load("res://shaders/toon.gdshader")
 		m.set_shader_parameter("surf", G.surf)
 		m.next_pass = _outline
 	m.set_shader_parameter("tint", c)
@@ -309,8 +309,7 @@ func _build() -> void:
 	# ядро — на загривке, чуть ниже затылка, со спины
 	if _core_mat == null:
 		_core_mat = ShaderMaterial.new()
-		_core_mat.shader = load("res://shaders/toon.gdshader")
-		_core_mat.set_shader_parameter("surf", G.surf)
+		_core_mat.shader = load("res://shaders/toon_low.gdshader")
 		_core_mat.set_shader_parameter("tint", Color.html("#4ff0d1"))
 		_core_mat.set_shader_parameter("glow", Color(0.2, 0.9, 0.8))
 		_core_mat.set_shader_parameter("glow_day", 0.7)
@@ -368,8 +367,7 @@ static var _black_mat: ShaderMaterial
 func _black() -> ShaderMaterial:
 	if _black_mat == null:
 		_black_mat = ShaderMaterial.new()
-		_black_mat.shader = load("res://shaders/toon.gdshader")
-		_black_mat.set_shader_parameter("surf", G.surf)
+		_black_mat.shader = load("res://shaders/toon_low.gdshader")
 		_black_mat.set_shader_parameter("tint", Color.html("#1a1420"))
 	return _black_mat
 

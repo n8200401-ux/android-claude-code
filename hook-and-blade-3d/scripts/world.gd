@@ -81,7 +81,7 @@ func _ready() -> void:
 			baked = v
 			dry_kit = MeshKit.new(quality)
 			dry_kit.dry = true
-	var toon: Shader = preload("res://shaders/toon_low.gdshader") if quality == 0 else preload("res://shaders/toon.gdshader")
+	var toon: Shader = load("res://shaders/toon_low.gdshader" if quality == 0 else "res://shaders/toon.gdshader")
 	mat_toon = ShaderMaterial.new()
 	mat_toon.shader = toon
 	if quality > 0: mat_toon.set_shader_parameter("surf", G.surf)
@@ -119,10 +119,10 @@ func _ground() -> void:
 	var w: float = G.W.W * S
 	var h: float = G.W.H * S
 	var gm := ShaderMaterial.new()
-	gm.shader = preload("res://shaders/ground_low.gdshader") if quality == 0 else preload("res://shaders/ground.gdshader")
-	gm.set_shader_parameter("surf", G.surf)
+	gm.shader = load("res://shaders/ground_low.gdshader" if quality == 0 else "res://shaders/ground.gdshader")
 	gm.set_shader_parameter("cmap", G.ground_tex)
 	if quality > 0:
+		gm.set_shader_parameter("surf", G.surf)
 		gm.set_shader_parameter("kmap", G.ground_tex)
 		gm.set_shader_parameter("detail_range", 95.0 if quality == 1 else 230.0)
 	gm.set_shader_parameter("world_size", Vector2(w, h))
