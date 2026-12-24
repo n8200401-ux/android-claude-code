@@ -164,7 +164,7 @@ class Mesh(vertices: FloatArray, private val sizes: IntArray, indices: ShortArra
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ids[1])
             glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size * 2, shorts(indices), GL_DYNAMIC_DRAW)
             count = indices.size
-        } else count = vertices.size / stride
+        } else if (!indexed) count = vertices.size / stride
         glBindVertexArray(0)
     }
 

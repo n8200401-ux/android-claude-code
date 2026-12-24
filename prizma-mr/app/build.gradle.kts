@@ -49,6 +49,23 @@ android {
         noCompress += "task"
     }
 
+    // Снимки кистей общие с проверками ядра.
+    sourceSets["test"].resources.srcDir("../core/src/test/resources")
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.maxHeapSize = "3g"
+            // Папка для кадров, которые рисует стенд: -Pshots=/путь
+            it.systemProperty("shots", findProperty("shots")?.toString() ?: layout.buildDirectory.dir("shots").get().asFile.path)
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+            it.systemProperty("robolectric.graphicsMode", "NATIVE")
+            // Рисовать без экрана и видеокарты.
+            it.environment("EGL_PLATFORM", "surfaceless")
+            it.testLogging { showStandardStreams = true }
+        }
+    }
+
     lint {
         abortOnError = true
         warningsAsErrors = false
@@ -67,6 +84,15 @@ dependencies {
     implementation(project(":core"))
     implementation(libs.arcore)
     implementation(libs.mediapipe.vision)
+
+    // Стенд: приложение целиком рисует кадры на обычном компьютере, без телефона и эмулятора.
+    testImplementation(kotlin("test-junit"))
+    testImplementation(libs.robolectric)
+    testImplementation(libs.lwjgl)
+    testImplementation(libs.lwjgl.gles)
+    testImplementation(libs.lwjgl.egl)
+    testRuntimeOnly(variantOf(libs.lwjgl) { classifier("natives-linux") })
+    testRuntimeOnly(variantOf(libs.lwjgl.gles) { classifier("natives-linux") })
 }
 
 /** Модель распознавания рук Google (Apache 2.0), 7,8 МБ. Скачивается один раз и сверяется с контрольной суммой. */

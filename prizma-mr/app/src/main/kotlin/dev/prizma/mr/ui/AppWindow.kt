@@ -20,7 +20,7 @@ abstract class AppWindow(
     val dist: Float = 1.3f,
 ) {
     val panel = Panel(desk.nextId(), Pose.IDENTITY, width, pxW, pxH)
-    var surface: PanelSurface? = null; private set
+    var surface: PanelScreen? = null; private set
     val stage get() = desk.stage
     val prefs get() = desk.stage.prefs
     lateinit var ui: Ui; private set
@@ -39,7 +39,7 @@ abstract class AppWindow(
     protected abstract fun build(ui: Ui): View
 
     open fun open(context: Context) {
-        surface = PanelSurface(context, panel, dpi) { c -> ui = Ui(c, this); build(ui) }
+        surface = desk.screens(context, panel, dpi) { c -> ui = Ui(c, this); build(ui) }
     }
 
     open fun closed() {}

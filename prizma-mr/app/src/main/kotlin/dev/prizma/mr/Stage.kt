@@ -37,7 +37,7 @@ import dev.prizma.mr.gl.Target
 import dev.prizma.mr.scene.Scene
 import dev.prizma.mr.scene.Tick
 import dev.prizma.mr.track.CameraFrame
-import dev.prizma.mr.track.HandEngine
+import dev.prizma.mr.track.HandSource
 import dev.prizma.mr.track.ImuSource
 import dev.prizma.mr.track.Tracker
 import dev.prizma.mr.ui.AppWindow
@@ -58,7 +58,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
 
     @Volatile var tracker: Tracker? = null
     @Volatile var imu: ImuSource? = null
-    @Volatile var hands: HandEngine? = null
+    @Volatile var hands: HandSource? = null
 
     /** Последнее положение головы: главный поток ставит по нему новые окна. */
     @Volatile var head = Pose(Quat.IDENTITY, Vec3.ZERO); private set
@@ -165,7 +165,9 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
 
     override fun onDrawFrame(gl: GL10?) {
         try {
+            val t0 = System.nanoTime()
             frame()
+            if (BuildConfig.DEBUG && ++frames % 20 == 0) Log.i("Prizma", "кадр $frames: ${(System.nanoTime() - t0) / 1_000_000} мс, ${"%.1f".format(fps)} к/с")
         } catch (e: Exception) {
             // Один плохой кадр не повод закрывать приложение посреди игры.
             Log.e("Prizma", "кадр", e)
@@ -174,13 +176,15 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
     }
 
     private var failures = 0
+    private var frames = 0
 
     private fun frame() {
         while (true) (tasks.poll() ?: break).invoke()
         val now = SystemClock.elapsedRealtimeNanos()
-        val dt = if (last == 0L) 0.016f else ((now - last) * 1e-9f).coerceIn(0.001f, 0.1f)
+        val real = if (last == 0L) 0.016f else ((now - last) * 1e-9f).coerceAtLeast(0.001f)
+        val dt = real.coerceAtMost(0.1f)
         last = now
-        fps = if (fps == 0f) 1 / dt else lerp(fps, 1 / dt, 0.05f)
+        fps = if (fps == 0f) 1 / real else lerp(fps, 1 / real, 0.05f)
         painter.time += dt
 
         val t = tracker
@@ -369,7 +373,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         val key = "$stereo/$width/$height/${prefs.revision}"
         if (key == builtFor) return
         builtFor = key
-        val q = prefs.quality.coerceIn(0.5f, 1.4f)
+        val q = prefs.quality.coerceIn(0.4f, 1.4f)
         val size = if (stereo) {
             val m = LensModel(prefs.viewer, Screen(width, height, ppmX, ppmY), prefs.vertical)
             lens = m
@@ -389,7 +393,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
             if (e == 1 && !stereo) { old?.delete(); eyes[1] = null; continue }
             if (old != null && old.width == size.first && old.height == size.second) continue
             old?.delete()
-            eyes[e] = Target(size.first, size.second, depth = true, samples = if (prefs.quality >= 0.8f) 4 else 2)
+            eyes[e] = Target(size.first, size.second, depth = true, samples = if (q >= 0.8f) 4 else if (q >= 0.6f) 2 else 0)
         }
         Gl.check("буферы")
     }

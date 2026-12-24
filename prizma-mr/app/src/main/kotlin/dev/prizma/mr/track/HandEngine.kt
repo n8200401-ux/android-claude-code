@@ -19,8 +19,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class HandResult(val hands: List<HandObservation>, val frame: CameraFrame)
 
+/** Откуда берутся руки. */
+interface HandSource {
+    val idle: Boolean
+    val failed: Boolean
+    val status: String
+    val costMs: Float
+    fun submit(image: YuvFrame, frame: CameraFrame)
+    fun poll(): HandResult?
+    fun close()
+}
+
 /** Распознавание кистей в отдельном потоке. Всегда берётся самый свежий кадр, очередь не копится. */
-class HandEngine(context: Context) {
+class HandEngine(context: Context) : HandSource {
     private val app = context.applicationContext
     private val thread = HandlerThread("hands").also { it.start() }
     private val handler = Handler(thread.looper)
@@ -30,11 +41,11 @@ class HandEngine(context: Context) {
     private var argb = IntArray(0)
     private var stamp = 0L
     @Volatile private var ready: HandResult? = null
-    @Volatile var costMs = 0f; private set
-    @Volatile var status = "Загружаю распознавание рук"; private set
-    @Volatile var failed = false; private set
+    @Volatile override var costMs = 0f; private set
+    @Volatile override var status = "Загружаю распознавание рук"; private set
+    @Volatile override var failed = false; private set
 
-    val idle get() = !busy.get()
+    override val idle get() = !busy.get()
 
     init {
         // Модель на видеокарте привязана к потоку, в котором создана.
@@ -61,7 +72,7 @@ class HandEngine(context: Context) {
     }
 
     /** Кадр уже скопирован, его буфер не тронут до окончания обработки. */
-    fun submit(image: YuvFrame, frame: CameraFrame) {
+    override fun submit(image: YuvFrame, frame: CameraFrame) {
         if (model == null || !busy.compareAndSet(false, true)) return
         handler.post {
             try {
@@ -76,7 +87,7 @@ class HandEngine(context: Context) {
         }
     }
 
-    fun poll(): HandResult? = ready.also { if (it != null) ready = null }
+    override fun poll(): HandResult? = ready.also { if (it != null) ready = null }
 
     private fun process(y: YuvFrame, frame: CameraFrame): HandResult {
         val t0 = SystemClock.elapsedRealtimeNanos()
@@ -104,7 +115,7 @@ class HandEngine(context: Context) {
         return HandResult(out, frame)
     }
 
-    fun close() {
+    override fun close() {
         handler.post { try { model?.close() } catch (_: Throwable) {}; model = null }
         thread.quitSafely()
     }

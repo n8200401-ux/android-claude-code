@@ -185,7 +185,7 @@ class Player(private val desk: Desk, private val item: Item) {
     private val stage = desk.stage
     private val w: Int
     private val h: Int
-    private val source: FrameSource
+    private val source: SurfaceSource
     private var media: MediaPlayer? = null
     var format = Format.guess(item); private set
     private var screen: Screen? = null
@@ -201,7 +201,7 @@ class Player(private val desk: Desk, private val item: Item) {
         val k = minOf(1f, 4096f / maxOf(sw, sh))
         w = (sw * k).toInt().coerceAtLeast(16)
         h = (sh * k).toInt().coerceAtLeast(16)
-        source = FrameSource(w, h)
+        source = SurfaceSource(w, h)
     }
 
     fun open(pose: Pose) {

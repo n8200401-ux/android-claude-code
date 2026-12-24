@@ -14,6 +14,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 class Desk(val activity: MrActivity, val stage: Stage) {
     val windows = CopyOnWriteArrayList<AppWindow>()
     private var ids = 1
+
+    /** Чем показывать содержимое окон. Проверки подставляют сюда своё. */
+    var screens: (Context, dev.prizma.core.Panel, Int, (Context) -> android.view.View) -> PanelScreen = ::PanelSurface
     fun nextId() = ids++
     val keyboard = KeyboardHost(this)
 

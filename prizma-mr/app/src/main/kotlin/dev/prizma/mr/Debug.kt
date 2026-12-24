@@ -47,6 +47,9 @@ object Debug {
             "move" -> Move.parse(a)?.let { desk.chess?.play(it) }
             "scene" -> stage.prefs.scene = a
             "stereo" -> desk.activity.setStereo(a == "1")
+            "quality" -> stage.prefs.quality = a.toFloat()
+            "hands" -> stage.prefs.hands = a == "1"
+            "tutorial" -> stage.prefs.tutorialDone = true
             "photo" -> desk.activity.photo()
             "recenter" -> desk.recenter()
             "toast" -> stage.toast(a)

@@ -38,8 +38,8 @@ import dev.prizma.mr.ui.Ui
 /** Экран смешанной реальности: в очках два глаза, без очков весь экран это окно в комнату. */
 class MrActivity : Activity() {
     lateinit var prefs: Prefs; private set
-    private lateinit var stage: Stage
-    private lateinit var desk: Desk
+    internal lateinit var stage: Stage; private set
+    internal lateinit var desk: Desk; private set
     private lateinit var view: GLSurfaceView
     private lateinit var overlay: LinearLayout
     private var tracker: Tracker? = null

@@ -18,7 +18,7 @@ import dev.prizma.scene.Shape
 /** Один глаз (или весь экран без очков) в текущем кадре. */
 class Eye(val index: Int, val pose: Pose, val fov: EyeFov) {
     val view: FloatArray = pose.inverse().toMatrix()
-    val projection = Mat4.frustum(fov.left * NEAR, fov.right * NEAR, fov.bottom * NEAR, fov.top * NEAR, NEAR, FAR)
+    val projection = Mat4.frustum(fov.left, fov.right, fov.bottom, fov.top, NEAR, FAR)
     val viewProj = Mat4.multiply(projection, view)
 
     companion object {
