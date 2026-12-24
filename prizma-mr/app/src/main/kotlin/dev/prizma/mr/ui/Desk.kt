@@ -1,0 +1,130 @@
+package dev.prizma.mr.ui
+
+import android.content.Context
+import android.media.AudioManager
+import dev.prizma.core.Layout
+import dev.prizma.core.Pose
+import dev.prizma.core.UiEvent
+import dev.prizma.mr.MrActivity
+import dev.prizma.mr.Stage
+import dev.prizma.mr.scene.Scene
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** Рабочее место: какие окна открыты, где они висят и кому достаются нажатия. Главный поток. */
+class Desk(val activity: MrActivity, val stage: Stage) {
+    val windows = CopyOnWriteArrayList<AppWindow>()
+    private var ids = 1
+    fun nextId() = ids++
+    val keyboard = KeyboardHost(this)
+
+    // Партия живёт дольше окна с табло: его можно закрыть и открыть снова.
+    val lobby by lazy { dev.prizma.mr.scene.ChessLobby(stage) }
+    var chess: dev.prizma.mr.scene.ChessSession? = null
+    var together = false
+    var home: AppWindow? = null; private set
+    private var ready = false
+    private val waiting = ArrayList<() -> Unit>()
+
+    /** Голова найдена, окна можно вешать. */
+    fun started() {
+        ready = true
+        waiting.forEach { it() }
+        waiting.clear()
+        if (windows.isEmpty()) toggleHome()
+    }
+
+    fun whenReady(block: () -> Unit) { if (ready) block() else waiting += block }
+
+    fun <T : AppWindow> open(w: T, pose: Pose? = null, dock: AppWindow.Dock? = null): T {
+        w.open(activity)
+        w.docked = dock
+        when {
+            dock != null -> { w.panel.movable = false; w.panel.resizable = false; w.panel.place(dock.offset(dock.to.panel, w.panel)) }
+            pose != null -> w.panel.place(pose)
+            else -> {
+                val others = windows.filter { it.docked == null }.map { it.panel }
+                w.panel.place(Layout.place(stage.head, others, w.panel.width, w.dist))
+            }
+        }
+        windows += w
+        return w
+    }
+
+    fun close(w: AppWindow) {
+        if (!windows.remove(w)) return
+        for (child in windows.filter { it.docked?.to === w }) close(child)
+        if (home === w) home = null
+        keyboard.gone(w)
+        val source = w.surface?.source
+        w.closed()
+        w.surface?.close()
+        stage.forget(w, source)
+    }
+
+    fun closeAll() = windows.toList().forEach(::close)
+
+    inline fun <reified T : AppWindow> find(): T? = windows.firstOrNull { it is T } as T?
+
+    /** Одно окно каждого вида: уже открытое переносится к человеку. */
+    inline fun <reified T : AppWindow> single(make: () -> T): T {
+        find<T>()?.let { bring(it); return it }
+        return open(make())
+    }
+
+    fun bring(w: AppWindow) = w.panel.place(Layout.place(stage.head, windows.filter { it.docked == null && it !== w }.map { it.panel }, w.panel.width, w.dist))
+
+    fun toggleHome() {
+        val h = home
+        if (h != null) { close(h); return }
+        val w = HomeWindow(this)
+        // Меню всегда встаёт прямо перед глазами, чуть ближе остальных окон.
+        home = open(w, Layout.inFront(stage.head, 0f, 1.05f, 0.05f))
+    }
+
+    fun recenter() {
+        stage.recenter()
+        stage.toast("Всё перенесено к тебе", 1.6f)
+    }
+
+    fun handle(events: List<UiEvent>) {
+        for (e in events) {
+            val w = windows.firstOrNull { it.panel.id == e.panel } ?: continue
+            val s = w.surface
+            when (e) {
+                is UiEvent.Hover -> s?.hover(e.x, e.y)
+                is UiEvent.HoverExit -> s?.hoverExit()
+                is UiEvent.Down -> { s?.hoverExit(); s?.down(e.x, e.y) }
+                is UiEvent.Move -> s?.move(e.x, e.y)
+                is UiEvent.Up -> if (s != null) s.up(e.x, e.y) else w.tapped()
+                is UiEvent.Cancel -> s?.cancel()
+                is UiEvent.Close -> close(w)
+                is UiEvent.Grabbed, is UiEvent.Released -> {}
+            }
+        }
+    }
+
+    fun second() = windows.forEach { it.second() }
+    fun pause() = windows.forEach { it.onPause() }
+    fun resume() = windows.forEach { it.onResume() }
+
+    /** Поставить сцену, если её ещё нет. */
+    fun <T : Scene> startScene(c: Class<T>, make: () -> T) = stage.gl { if (stage.scene(c) == null) stage.scenes += make() }
+
+    fun <T : Scene> stopScene(c: Class<T>) = stage.gl { stage.scene(c)?.let { stage.scenes.remove(it); it.stop() } }
+
+    /** Действие над сценой в потоке рендера. */
+    fun <T : Scene> withScene(c: Class<T>, block: (T) -> Unit) = stage.gl { stage.scene(c)?.let(block) }
+
+    fun clear() {
+        closeAll()
+        chess = null
+        lobby.close()
+        stage.gl { stage.scenes.toList().forEach { it.stop() }; stage.scenes.clear() }
+    }
+
+    fun volume(up: Boolean) {
+        val a = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        a.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, 0)
+        stage.toast("Громкость ${a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} %", 1.2f)
+    }
+}

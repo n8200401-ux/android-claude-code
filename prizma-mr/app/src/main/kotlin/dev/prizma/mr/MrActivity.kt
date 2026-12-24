@@ -1,0 +1,282 @@
+package dev.prizma.mr
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.opengl.GLSurfaceView
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.DisplayMetrics
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import com.google.ar.core.ArCoreApk
+import dev.prizma.mr.scene.ChessScene
+import dev.prizma.mr.track.ArTracker
+import dev.prizma.mr.track.CameraTracker
+import dev.prizma.mr.track.HandEngine
+import dev.prizma.mr.track.ImuSource
+import dev.prizma.mr.track.Tracker
+import dev.prizma.mr.ui.ClockWindow
+import dev.prizma.mr.ui.Desk
+import dev.prizma.mr.ui.HelpWindow
+import dev.prizma.mr.ui.Ui
+
+/** Экран смешанной реальности: в очках два глаза, без очков весь экран это окно в комнату. */
+class MrActivity : Activity() {
+    lateinit var prefs: Prefs; private set
+    private lateinit var stage: Stage
+    private lateinit var desk: Desk
+    private lateinit var view: GLSurfaceView
+    private lateinit var overlay: LinearLayout
+    private var tracker: Tracker? = null
+    private var imu: ImuSource? = null
+    private var mediaAsked: (() -> Unit)? = null
+    private var downSince = 0L
+    private var downHandled = false
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+        if (intent.hasExtra(STEREO)) prefs.stereo = intent.getBooleanExtra(STEREO, false)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        stage = Stage(this, prefs)
+        desk = Desk(this, stage)
+        stage.desk = desk
+
+        view = GLSurfaceView(this)
+        view.setEGLContextClientVersion(3)
+        view.setEGLConfigChooser(8, 8, 8, 8, 0, 0)
+        view.preserveEGLContextOnPause = true
+        view.setRenderer(stage)
+        view.setOnTouchListener { _, e -> touch(e); true }
+        val root = FrameLayout(this)
+        root.addView(view)
+        overlay = buildOverlay()
+        root.addView(overlay, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = Ui(this@MrActivity).dp(18) })
+        setContentView(root)
+        applyMode()
+        fastDisplay()
+        if (!prefs.tutorialDone) desk.whenReady { desk.open(HelpWindow(desk)) }
+        debugOpen()
+        second()
+    }
+
+    /** Кнопки поверх картинки есть только без очков: в очках палец до экрана не достанет. */
+    private fun buildOverlay(): LinearLayout = with(Ui(this)) {
+        row(
+            round(R.drawable.ic_home, 56, active = true) { desk.toggleHome() },
+            round(R.drawable.ic_center, 56) { desk.recenter() },
+            round(R.drawable.ic_image, 56) { photo() }, gap = 14,
+        )
+    }
+
+    fun setStereo(on: Boolean) {
+        prefs.stereo = on
+        applyMode()
+        if (on) stage.toast("Вставляй телефон в очки.\nГромкость вниз: меню", 5f)
+    }
+
+    private fun applyMode() {
+        overlay.visibility = if (prefs.stereo) View.GONE else View.VISIBLE
+        requestedOrientation = if (prefs.stereo) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        window.attributes = window.attributes.apply { screenBrightness = if (prefs.stereo) 1f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+        immersive()
+    }
+
+    private fun immersive() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let {
+                it.hide(WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) immersive() }
+
+    /** 90 или 120 Гц, если экран умеет: каждый лишний кадр уменьшает дрожь при повороте головы. */
+    @Suppress("DEPRECATION")
+    private fun fastDisplay() {
+        val d = windowManager.defaultDisplay
+        val now = d.mode
+        val best = d.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.maxByOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+    }
+
+    @Suppress("DEPRECATION")
+    fun reportGeometry() {
+        val m = DisplayMetrics()
+        windowManager.defaultDisplay.getRealMetrics(m)
+        // Некоторые телефоны сообщают выдуманную плотность. Тогда берём обычную: ошибка в пару процентов лучше, чем в разы.
+        fun sane(v: Float) = if (v in m.densityDpi * 0.6f..m.densityDpi * 1.6f) v / 25.4f else m.densityDpi / 25.4f
+        stage.setGeometry(view.width, view.height, windowManager.defaultDisplay.rotation, sane(m.xdpi), sane(m.ydpi))
+    }
+
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); view.post(::reportGeometry) }
+
+    override fun onResume() {
+        super.onResume()
+        if (checkSelfPermission(Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) { finish(); return }
+        if (tracker == null) createTracker()
+        try {
+            tracker?.resume()
+        } catch (e: Exception) {
+            Log.w("Prizma", "камера ARCore", e)
+            stage.toast("Камера занята другим приложением")
+        }
+        imu?.start()
+        if (stage.hands == null) stage.hands = HandEngine(this)
+        view.onResume()
+        desk.resume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        view.onPause()
+        tracker?.pause()
+        imu?.stop()
+        desk.pause()
+    }
+
+    private fun createTracker() {
+        val ar = prefs.arcore && try { ArCoreApk.getInstance().checkAvailability(this) == ArCoreApk.Availability.SUPPORTED_INSTALLED } catch (_: Exception) { false }
+        val t = (if (ar) try { ArTracker(this) } catch (e: Exception) { Log.w("Prizma", "ARCore не запустился", e); null } else null) ?: try {
+            CameraTracker(this) { imu!! }
+        } catch (e: Exception) {
+            Log.e("Prizma", "камера", e)
+            finish()
+            return
+        }
+        imu = ImuSource(this, t.sensorOrientation)
+        stage.imu = imu
+        tracker = t
+        stage.tracker = t
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        stage.main.removeCallbacksAndMessages(null)
+        desk.chess?.close()
+        desk.chess = null
+        desk.lobby.close()
+        for (w in desk.windows.toList()) desk.close(w)
+        tracker?.close()
+        stage.hands?.close()
+        stage.sounds.close()
+    }
+
+    private fun second() {
+        desk.second()
+        ClockWindow.check(desk)
+        stage.main.postDelayed(::second, 1000)
+    }
+
+    private fun touch(e: MotionEvent) {
+        if (prefs.stereo) {
+            // Рычаг картонных очков касается экрана.
+            stage.button = e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_CANCEL
+            return
+        }
+        val up = when (e.actionMasked) { MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> e.actionIndex; else -> -1 }
+        stage.setTouches(if (e.actionMasked == MotionEvent.ACTION_CANCEL) emptyList() else (0 until e.pointerCount).filter { it != up }.map { Stage.Touch(e.getPointerId(it), e.getX(it), e.getY(it)) })
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        val down = e.action == KeyEvent.ACTION_DOWN
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> if (prefs.stereo) { stage.button = down; return true }
+            KeyEvent.KEYCODE_VOLUME_DOWN -> if (prefs.stereo) {
+                if (down && e.repeatCount == 0) { downSince = e.eventTime; downHandled = false }
+                if (down && !downHandled && e.eventTime - downSince > 700) { downHandled = true; desk.recenter() }
+                if (!down && !downHandled) desk.toggleHome()
+                return true
+            }
+            KeyEvent.KEYCODE_BACK -> { if (!down) { if (desk.keyboard.visible) desk.keyboard.hide() else desk.toggleHome() }; return true }
+        }
+        if (desk.keyboard.hardware(e)) return true
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { stage.button = down; return true }
+            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_START -> { if (!down) desk.toggleHome(); return true }
+            KeyEvent.KEYCODE_BUTTON_Y -> { if (!down) desk.recenter(); return true }
+        }
+        return super.dispatchKeyEvent(e)
+    }
+
+    fun askMedia(done: () -> Unit) {
+        mediaAsked = done
+        requestPermissions(MediaAccess.permissions(), 7)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(code, p, r)
+        if (code == 7) { mediaAsked?.invoke(); mediaAsked = null }
+    }
+
+    /** Снимок комнаты вместе с окнами и сценами в галерею. */
+    fun photo() {
+        stage.main.postDelayed({
+            stage.snap = { b ->
+                val ok = save(b)
+                stage.sounds.play(Sounds.Id.TICK)
+                stage.toast(if (ok) "Снимок в галерее" else "Не получилось сохранить снимок", 2f)
+            }
+        }, 500)
+    }
+
+    private fun save(b: Bitmap): Boolean = try {
+        val v = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "Prizma_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Prizma")
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)!!
+        contentResolver.openOutputStream(uri)!!.use { b.compress(Bitmap.CompressFormat.JPEG, 93, it) }
+        true
+    } catch (e: Exception) {
+        Log.w("Prizma", "снимок", e)
+        false
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasExtra(STEREO)) setStereo(intent.getBooleanExtra(STEREO, false))
+        debugOpen()
+    }
+
+    /** Только в отладочной сборке: проверки открывают нужное окно сами, без щипков. */
+    private fun debugOpen() {
+        if (!BuildConfig.DEBUG) return
+        intent.getStringExtra("do")?.let { cmd -> desk.whenReady { Debug.run(desk, cmd) } }
+    }
+
+    companion object { const val STEREO = "stereo" }
+}
+
+object MediaAccess {
+    fun permissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES)
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+}

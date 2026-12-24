@@ -1,0 +1,328 @@
+package dev.prizma.mr.gl
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.opengl.GLES11Ext
+import android.opengl.GLES30.*
+import dev.prizma.core.EyeFov
+import dev.prizma.core.Mat4
+import dev.prizma.core.Pose
+import dev.prizma.core.Quat
+import dev.prizma.core.Vec3
+import dev.prizma.mr.track.CameraFrame
+import dev.prizma.scene.MeshBuilder
+import dev.prizma.scene.Shape
+
+/** Один глаз (или весь экран без очков) в текущем кадре. */
+class Eye(val index: Int, val pose: Pose, val fov: EyeFov) {
+    val view: FloatArray = pose.inverse().toMatrix()
+    val projection = Mat4.frustum(fov.left * NEAR, fov.right * NEAR, fov.bottom * NEAR, fov.top * NEAR, NEAR, FAR)
+    val viewProj = Mat4.multiply(projection, view)
+
+    companion object {
+        const val NEAR = 0.04f
+        const val FAR = 60f
+    }
+}
+
+fun Pose.model(sx: Float = 1f, sy: Float = sx, sz: Float = sx): FloatArray {
+    val m = toMatrix()
+    for (i in 0..2) { m[i] *= sx; m[4 + i] *= sy; m[8 + i] *= sz }
+    return m
+}
+
+fun Shape.upload() = Mesh(vertices, intArrayOf(3, 3), indices)
+
+class Label(val texture: Int, val aspect: Float)
+
+/** Стиль поверхности предмета. */
+object Style {
+    const val PLAIN = 0
+    const val WOOD = 1
+    const val PLANET = 2
+    const val SUN = 3
+    const val GLASS = 4
+    const val BASKETBALL = 5
+    const val RING = 6
+}
+
+/** Рисует всё виртуальное. Живёт в потоке рендера. */
+class Painter {
+    private val pass = Program("камера", Shaders.PASS_VS, Shaders.PASS_FS)
+    private val handsOnly = Program("руки", Shaders.PASS_VS, Shaders.HANDS_ONLY_FS)
+    private val panel = Program("окно", Shaders.WORLD_VS, Shaders.PANEL_FS)
+    private val label = Program("подпись", Shaders.WORLD_VS, Shaders.LABEL_FS)
+    private val shape = Program("фигура", Shaders.WORLD_VS, Shaders.SHAPE_FS)
+    private val lit = Program("предмет", Shaders.LIT_VS, Shaders.LIT_FS)
+    private val board = Program("доска", Shaders.WORLD_VS, Shaders.BOARD_FS)
+    private val stars = Program("звёзды", Shaders.SKY_VS, Shaders.STARS_FS)
+    private val panorama = Program("панорама", Shaders.SKY_VS, Shaders.PANORAMA_FS)
+    private val copy = Program("копия", Shaders.COPY_VS, Shaders.COPY_EXT_FS)
+    private val lens = Program("линза", Shaders.LENS_VS, Shaders.LENS_FS)
+
+    private val quad = Mesh(floatArrayOf(-.5f, -.5f, 0f, 0f, 1f, .5f, -.5f, 0f, 1f, 1f, .5f, .5f, 0f, 1f, 0f, -.5f, .5f, 0f, 0f, 0f), intArrayOf(3, 2), shortArrayOf(0, 1, 2, 0, 2, 3))
+    private val full = Mesh(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f), intArrayOf(2), null, GL_TRIANGLE_STRIP)
+    val sphere = MeshBuilder().ball(Vec3.ZERO, 1f, 40, 24).build().upload()
+    val box = MeshBuilder().box(Vec3(-.5f, -.5f, -.5f), Vec3(.5f, .5f, .5f)).build().upload()
+    val disc = MeshBuilder().apply { quad(Vec3(-2.4f, 0f, 2.4f), Vec3(2.4f, 0f, 2.4f), Vec3(2.4f, 0f, -2.4f), Vec3(-2.4f, 0f, -2.4f)) }.build().upload()
+
+    val light = Vec3(0.38f, 0.88f, 0.28f).normalized()
+    var ambient = 1f
+    var time = 0f
+    private lateinit var eye: Eye
+
+    private val k4 = FloatArray(4)
+    private var camFromWorld = FloatArray(16)
+    private var worldFromCam = FloatArray(16)
+    private var camInverse = Pose.IDENTITY
+    private var frame: CameraFrame? = null
+    var mask = 0
+    val handZ = FloatArray(2)
+
+    /** В нарисованной сцене руку показывает отдельный проход поверх всего. */
+    var handsCut = true
+
+    fun camera(f: CameraFrame) {
+        frame = f
+        camInverse = f.pose.inverse()
+        camFromWorld = camInverse.toMatrix()
+        worldFromCam = f.pose.toMatrix()
+        k4[0] = f.k.fx / f.k.width; k4[1] = f.k.fy / f.k.height; k4[2] = f.k.cx / f.k.width; k4[3] = f.k.cy / f.k.height
+    }
+
+    fun begin(e: Eye) { eye = e }
+
+    private fun common(p: Program, bias: Float = 0f) {
+        p.use().matrix("uViewProj", eye.viewProj)
+        p.matrix("uCamFromWorld", camFromWorld)
+        p.set("uEyeCam", camInverse.transform(eye.pose.pos))
+        p.set("uK", k4[0], k4[1], k4[2], k4[3])
+        if (handsCut) p.set("uHandZ", handZ[0], handZ[1]) else p.set("uHandZ", 0f, 0f)
+        p.set("uHandBias", bias)
+        p.texture("uMask", 1, mask)
+    }
+
+    private fun cameraUniforms(p: Program, texture: Int) {
+        val f = frame!!
+        p.use().matrix("uViewProj", eye.viewProj)
+        p.matrix("uCam", worldFromCam)
+        p.set("uK", k4[0], k4[1], k4[2], k4[3])
+        p.set("uTexU", f.texU[0], f.texU[1], f.texU[2])
+        p.set("uTexV", f.texV[0], f.texV[1], f.texV[2])
+        p.texture("uTex", 0, texture, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+        p.texture("uMask", 1, mask)
+    }
+
+    fun room(mesh: Mesh, texture: Int, dim: Float, fade: Float) {
+        glDisable(GL_DEPTH_TEST)
+        glDisable(GL_BLEND)
+        cameraUniforms(pass, texture)
+        pass.set("uDim", dim)
+        pass.set("uEdge", fade)
+        pass.set("uMaskOn", if (handZ[0] > 0 || handZ[1] > 0) 1f else 0f)
+        mesh.draw()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    fun handsOnTop(mesh: Mesh, texture: Int) {
+        if (handZ[0] <= 0 && handZ[1] <= 0) return
+        glDisable(GL_DEPTH_TEST)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        cameraUniforms(handsOnly, texture)
+        mesh.draw()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    private fun sky(p: Program) {
+        val f = eye.fov
+        p.use().set("uFov", f.left, f.right, f.bottom, f.top)
+        p.matrix("uRot", Pose(eye.pose.rot, Vec3.ZERO).toMatrix())
+        glDisable(GL_DEPTH_TEST)
+        glDisable(GL_BLEND)
+    }
+
+    fun space() {
+        sky(stars)
+        stars.set("uTime", time)
+        full.draw()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    /** [view] это часть картинки для этого глаза, [span] охват по горизонтали в радианах. */
+    fun panorama(texture: Int, view: FloatArray, span: Float, yaw: Float) {
+        sky(panorama)
+        panorama.set("uView", view[0], view[1], view[2], view[3])
+        panorama.set("uSpan", span)
+        panorama.set("uYaw", yaw)
+        panorama.texture("uTex", 0, texture)
+        full.draw()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    /** Полупрозрачное рисуется с умноженным на прозрачность цветом. */
+    fun blend(on: Boolean, writeDepth: Boolean = !on) {
+        if (on) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA) } else glDisable(GL_BLEND)
+        glDepthMask(writeDepth)
+    }
+
+    fun panel(pose: Pose, w: Float, h: Float, texture: Int, radius: Float, alpha: Float, view: FloatArray, glow: Float) {
+        common(panel, 0.05f)
+        panel.matrix("uModel", pose.model(w, h, 1f))
+        panel.set("uSize", w, h)
+        panel.set("uRadius", radius)
+        panel.set("uAlpha", alpha)
+        panel.set("uView", view[0], view[1], view[2], view[3])
+        panel.set("uGlow", glow)
+        panel.texture("uTex", 0, texture)
+        quad.draw()
+    }
+
+    fun shape(kind: Int, pose: Pose, w: Float, h: Float, argb: Int, value: Float = 0f, alpha: Float = (argb ushr 24) / 255f) {
+        common(shape, 0.05f)
+        shape.matrix("uModel", pose.model(w, h, 1f))
+        shape.set("uKind", kind)
+        shape.set("uSize", w, h)
+        shape.color("uColor", argb, alpha)
+        shape.set("uValue", value)
+        quad.draw()
+    }
+
+    /** Полоса луча, повёрнутая ребром от глаза. */
+    fun beam(from: Vec3, to: Vec3, width: Float, argb: Int, alpha: Float) {
+        val dir = to - from
+        val len = dir.length
+        if (len < 0.02f) return
+        val y = dir * (1 / len)
+        val toEye = eye.pose.pos - lerpMid(from, to)
+        val x = (y cross toEye).normalized()
+        val rot = Quat.fromBasis(x, y, x cross y)
+        shape(BEAM, Pose(rot, lerpMid(from, to)), width, len, argb, 0f, alpha)
+    }
+
+    private fun lerpMid(a: Vec3, b: Vec3) = (a + b) * 0.5f
+
+    fun label(l: Label, pose: Pose, height: Float, alpha: Float = 1f) {
+        common(label, 0.05f)
+        label.matrix("uModel", pose.model(height * l.aspect, height, 1f))
+        label.set("uAlpha", alpha)
+        label.texture("uTex", 0, l.texture)
+        quad.draw()
+    }
+
+    fun lit(mesh: Mesh, model: FloatArray, color: Int, color2: Int = color, style: Int = Style.PLAIN, gloss: Float = 0.35f, param: Float = 0f, emit: Float = 0f, alpha: Float = 1f, lightDir: Vec3 = light, bias: Float = -0.03f) {
+        common(lit, bias)
+        lit.matrix("uModel", model)
+        lit.set("uLight", lightDir)
+        lit.set("uEye", eye.pose.pos)
+        lit.color("uColor", color, alpha)
+        lit.color("uColor2", color2, 1f)
+        lit.set("uGloss", gloss)
+        lit.set("uAmbient", ambient)
+        lit.set("uShadow", 0f)
+        lit.set("uStyle", style)
+        lit.set("uParam", param)
+        lit.set("uEmit", emit)
+        mesh.draw()
+    }
+
+    /** Тень предмета на плоскости. Между [shadowsBegin] и [shadowsEnd] каждая точка темнеет только один раз. */
+    fun shadow(mesh: Mesh, model: FloatArray, normal: Vec3, d: Float, alpha: Float) {
+        common(lit, 0f)
+        lit.matrix("uModel", model)
+        lit.set("uLight", light)
+        lit.set("uShadowPlane", normal.x, normal.y, normal.z, d)
+        lit.set("uShadow", 1f)
+        lit.color("uColor", 0, alpha)
+        mesh.draw()
+    }
+
+    fun shadowsBegin() {
+        blend(on = true)
+        glEnable(GL_STENCIL_TEST)
+        glStencilFunc(GL_EQUAL, 0, 255)
+        glStencilOp(GL_KEEP, GL_KEEP, GL_INCR)
+        glEnable(GL_POLYGON_OFFSET_FILL)
+        glPolygonOffset(-1f, -2f)
+    }
+
+    fun shadowsEnd() {
+        glDisable(GL_STENCIL_TEST)
+        glDisable(GL_POLYGON_OFFSET_FILL)
+        blend(on = false)
+    }
+
+    class Squares(var targets: Long = 0, var last: Long = 0, var selected: Long = 0, var check: Long = 0, var hover: Long = 0, var taken: Long = 0)
+
+    fun board(pose: Pose, size: Float, texture: Int, s: Squares, frameGlow: Float) {
+        common(board, 0f)
+        board.matrix("uModel", (pose * Pose(FLAT, Vec3.ZERO)).model(size, size, 1f))
+        board.texture("uTex", 0, texture)
+        fun bits(n: String, v: Long) = board.uvec2(n, v.toInt(), (v ushr 32).toInt())
+        bits("uTargets", s.targets); bits("uLast", s.last); bits("uSelected", s.selected); bits("uCheck", s.check); bits("uHover", s.hover); bits("uTaken", s.taken)
+        board.set("uFrame", frameGlow)
+        board.set("uTime", time)
+        board.set("uAmbient", ambient)
+        quad.draw()
+    }
+
+    /** Картинка окна или видео переносится в обычную текстуру с уменьшенными копиями: вдали не рябит. */
+    fun copyExternal(texture: Int, matrix: FloatArray, to: Target) {
+        to.bind()
+        glDisable(GL_DEPTH_TEST)
+        glDisable(GL_BLEND)
+        copy.use().matrix("uTexMatrix", matrix)
+        copy.texture("uTex", 0, texture, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+        full.draw()
+        to.refreshMips()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    fun lens(texture: Int, mesh: Mesh) {
+        lens.use().texture("uTex", 0, texture)
+        mesh.draw()
+    }
+
+    // Подписи. Каждая строка рисуется один раз и хранится, пока ею пользуются.
+    private val labels = object : LinkedHashMap<String, Label>(64, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Label>): Boolean {
+            if (size <= 80) return false
+            Gl.deleteTexture(e.value.texture)
+            return true
+        }
+    }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+
+    fun text(s: String, argb: Int = -1, pill: Int = 0, size: Float = 54f): Label = labels.getOrPut("$argb/$pill/$size/$s") {
+        paint.textSize = size
+        val lines = s.split('\n')
+        val pad = if (pill != 0) size * 0.55f else size * 0.15f
+        val w = lines.maxOf { paint.measureText(it) } + pad * 2
+        val lh = size * 1.25f
+        val h = lh * lines.size + pad * 0.8f
+        val b = Bitmap.createBitmap(w.toInt().coerceIn(2, 2048), h.toInt().coerceIn(2, 1024), Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        if (pill != 0) {
+            paint.color = pill
+            c.drawRoundRect(0f, 0f, b.width.toFloat(), b.height.toFloat(), size * 0.6f, size * 0.6f, paint)
+        } else paint.setShadowLayer(size * 0.12f, 0f, 0f, 0xC0000000.toInt())
+        paint.color = argb
+        for ((i, l) in lines.withIndex()) c.drawText(l, (b.width - paint.measureText(l)) / 2, pad * 0.4f + lh * i + size * 0.98f, paint)
+        paint.clearShadowLayer()
+        Label(Gl.bitmapTexture(b), b.width.toFloat() / b.height).also { b.recycle() }
+    }
+
+    companion object {
+        const val BAR = 0
+        const val CURSOR = 1
+        const val CORNER = 2
+        const val CLOSE = 3
+        const val SOFT = 4
+        const val BEAM = 5
+        val FULL = floatArrayOf(0f, 0f, 1f, 1f)
+        /** Кладёт прямоугольник лицом вверх. */
+        val FLAT = Quat.axisAngle(Vec3.RIGHT, (-Math.PI / 2).toFloat())
+    }
+}

@@ -1,0 +1,58 @@
+package dev.prizma.mr
+
+import android.util.Log
+import dev.prizma.chess.Move
+import dev.prizma.mr.scene.BallScene
+import dev.prizma.mr.scene.ChessScene
+import dev.prizma.mr.scene.ChessSession
+import dev.prizma.mr.ui.*
+
+/** Команды для проверок на эмуляторе: adb shell am start ... --es do "home;wait 500;chess". */
+object Debug {
+    fun run(desk: Desk, script: String) {
+        val stage = desk.stage
+        var at = 0L
+        for (c in script.split(';').map { it.trim() }) {
+            if (c.startsWith("wait ")) { at += c.substring(5).toLong(); continue }
+            stage.main.postDelayed({ try { one(desk, stage, c) } catch (e: Exception) { Log.e("Prizma", "команда $c", e) } }, at)
+        }
+    }
+
+    private fun one(desk: Desk, stage: Stage, c: String) {
+        val a = c.substringAfter(' ', "")
+        when (c.substringBefore(' ')) {
+            "clear" -> desk.clear()
+            "home" -> if (desk.home == null) desk.toggleHome()
+            "browser" -> desk.open(BrowserWindow(desk, a))
+            "gallery" -> desk.single { GalleryWindow(desk) }
+            "settings" -> desk.open(SettingsWindow(desk, a.toIntOrNull() ?: 0))
+            "clock" -> desk.single { ClockWindow(desk) }
+            "note" -> desk.open(NoteWindow(desk))
+            "help" -> desk.open(HelpWindow(desk))
+            "balls" -> desk.open(BallsWindow(desk))
+            "hoop" -> desk.withScene(BallScene::class.java) { it.hoop(true) }
+            "balloons" -> desk.open(BalloonsWindow(desk))
+            "sketch" -> desk.open(SketchWindow(desk))
+            "ruler" -> desk.open(RulerWindow(desk))
+            "planets" -> desk.open(PlanetsWindow(desk))
+            "chesswin" -> desk.open(ChessWindow(desk))
+            "chess" -> {
+                val s = ChessSession(stage, ChessSession.Mode.SAME, 1)
+                for (m in a.split(' ')) Move.parse(m)?.let(s::play)
+                desk.chess = s
+                stage.gl { stage.scenes += ChessScene(stage, s) }
+            }
+            "bot" -> { val s = ChessSession(stage, ChessSession.Mode.BOT, 1, a.toIntOrNull() ?: 0); desk.chess = s; stage.gl { stage.scenes += ChessScene(stage, s) } }
+            "host" -> { val s = desk.lobby.host(true); desk.chess = s; Log.i("Prizma", "КОД ${s.code}"); stage.gl { stage.scenes += ChessScene(stage, s) } }
+            "move" -> Move.parse(a)?.let { desk.chess?.play(it) }
+            "scene" -> stage.prefs.scene = a
+            "stereo" -> desk.activity.setStereo(a == "1")
+            "photo" -> desk.activity.photo()
+            "recenter" -> desk.recenter()
+            "toast" -> stage.toast(a)
+            "key" -> desk.keyboard.hardware(android.view.KeyEvent(0, a.toInt()))
+            "fps" -> Log.i("Prizma", "FPS ${stage.fps} ${stage.tracker?.name} ${stage.hands?.status} ${stage.hands?.costMs}")
+            else -> Log.w("Prizma", "нет команды $c")
+        }
+    }
+}

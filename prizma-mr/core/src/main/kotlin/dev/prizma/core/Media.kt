@@ -39,10 +39,10 @@ object Synth {
     /** Деревянная фигура ставится на доску. */
     fun knock(heavy: Boolean = false) = render(0.16f) { t, r ->
         val f = if (heavy) 420f else 620f
-        (sin(TAU * f * t) * exp(-t * 55) + 0.5f * sin(TAU * f * 2.71f * t) * exp(-t * 90) + 0.5f * r * exp(-t * 320)) * 0.7f
+        (sin(TAU * f * t) * exp(-t * 55) + 0.5f * sin(TAU * f * 2.71f * t) * exp(-t * 90) + 0.4f * r * exp(-t * 320)) * 0.55f
     }
 
-    fun pop() = render(0.12f) { t, r -> sin(TAU * (900f - 3800f * t) * t) * exp(-t * 38) * 0.6f + r * exp(-t * 170) * 0.7f }
+    fun pop() = render(0.12f) { t, r -> sin(TAU * (900f - 3800f * t) * t) * exp(-t * 38) * 0.5f + r * exp(-t * 170) * 0.4f }
     fun tick() = render(0.03f) { t, _ -> sin(TAU * 1900f * t) * exp(-t * 190) * 0.28f }
     fun bounce() = render(0.13f) { t, r -> sin(TAU * (190f - 500f * t) * t) * exp(-t * 32) * 0.8f + r * exp(-t * 240) * 0.2f }
     fun chime() = render(0.7f) { t, _ ->

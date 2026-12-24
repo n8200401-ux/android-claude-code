@@ -1,0 +1,479 @@
+package dev.prizma.mr.gl
+
+/** Все шейдеры приложения. */
+object Shaders {
+    private const val HEAD = "#version 300 es\n"
+    private const val EXT = "#version 300 es\n#extension GL_OES_EGL_image_external_essl3 : require\n"
+    private const val P = "precision highp float;\nprecision highp int;\nprecision mediump sampler2D;\n"
+
+    /**
+     * Рука поверх виртуального. Каждая рука видна глазу на своей глубине. Через точку предмета и глаз проводим
+     * луч до этой глубины, смотрим, какой пиксель камеры там показан, и если это кисть и она ближе предмета,
+     * предмет становится прозрачным: видна настоящая рука.
+     */
+    private const val HAND = """
+uniform mat4 uCamFromWorld;
+uniform vec3 uEyeCam;
+uniform vec4 uK;
+uniform vec2 uHandZ;
+uniform float uHandBias;
+uniform sampler2D uMask;
+float oneHand(vec3 c, float z, bool first) {
+    vec3 d = c - uEyeCam;
+    if (z <= 0.0 || d.z > -0.01) return 0.0;
+    vec3 h = uEyeCam + d * ((-z - uEyeCam.z) / d.z);
+    vec2 uv = vec2(uK.x * h.x / z + uK.z, -uK.y * h.y / z + uK.w);
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
+    vec2 m = texture(uMask, uv).rg;
+    return (first ? m.r : m.g) * smoothstep(-0.05, 0.03, -c.z - z + uHandBias);
+}
+float hand(vec3 world) {
+    if (uHandZ.x <= 0.0 && uHandZ.y <= 0.0) return 0.0;
+    vec3 c = (uCamFromWorld * vec4(world, 1.0)).xyz;
+    return max(oneHand(c, uHandZ.x, true), oneHand(c, uHandZ.y, false));
+}
+"""
+
+    const val WORLD_VS = HEAD + """
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec2 aUv;
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+out vec3 vWorld;
+out vec2 vUv;
+void main() {
+    vec4 w = uModel * vec4(aPos, 1.0);
+    vWorld = w.xyz;
+    vUv = aUv;
+    gl_Position = uViewProj * w;
+}
+"""
+
+    /** Видео с камеры на рельефе комнаты: тангенсы углов и 1/расстояние. За краем кадра картинка плавно темнеет. */
+    const val PASS_VS = HEAD + """
+layout(location=0) in vec3 aPos;
+uniform mat4 uViewProj;
+uniform mat4 uCam;
+out vec2 vTan;
+void main() {
+    vTan = aPos.xy;
+    float d = 1.0 / aPos.z;
+    gl_Position = uViewProj * (uCam * vec4(aPos.xy * d, -d, 1.0));
+    // Настоящая комната всегда позади виртуального: глубина не пишется, но и обрезаться ей нельзя.
+    gl_Position.z = 0.0;
+}
+"""
+    const val PASS_FS = EXT + P + """
+uniform samplerExternalOES uTex;
+uniform sampler2D uMask;
+uniform float uMaskOn;
+uniform vec4 uK;
+uniform vec3 uTexU;
+uniform vec3 uTexV;
+uniform float uDim;
+uniform float uEdge;
+in vec2 vTan;
+out vec4 o;
+void main() {
+    vec2 img = vec2(uK.x * vTan.x + uK.z, -uK.y * vTan.y + uK.w);
+    vec2 uv = vec2(dot(uTexU, vec3(img, 1.0)), dot(uTexV, vec3(img, 1.0)));
+    vec2 c = clamp(uv, 0.002, 0.998);
+    vec3 rgb = texture(uTex, c).rgb;
+    vec2 off = abs(uv - c);
+    float out_ = length(off * vec2(1.6, 1.0));
+    float dim = uDim;
+    if (uMaskOn > 0.5 && dim < 0.99) { vec2 m = texture(uMask, clamp(img, 0.0, 1.0)).rg; dim = mix(dim, 1.0, max(m.r, m.g)); }
+    rgb *= dim * mix(1.0, exp(-out_ * 16.0), uEdge);
+    o = vec4(rgb, 1.0);
+}
+"""
+    /** Кисть поверх виртуальной сцены, где видео с камеры выключено. */
+    const val HANDS_ONLY_FS = EXT + P + """
+uniform samplerExternalOES uTex;
+uniform sampler2D uMask;
+uniform vec4 uK;
+uniform vec3 uTexU;
+uniform vec3 uTexV;
+in vec2 vTan;
+out vec4 o;
+void main() {
+    vec2 img = vec2(uK.x * vTan.x + uK.z, -uK.y * vTan.y + uK.w);
+    if (img.x < 0.0 || img.y < 0.0 || img.x > 1.0 || img.y > 1.0) discard;
+    vec2 m = texture(uMask, img).rg;
+    float a = max(m.r, m.g);
+    if (a < 0.01) discard;
+    vec2 uv = vec2(dot(uTexU, vec3(img, 1.0)), dot(uTexV, vec3(img, 1.0)));
+    o = vec4(texture(uTex, uv).rgb, a);
+}
+"""
+
+    /** Окно: скруглённые углы, рука поверх, сглаженный край. uView это прямоугольник картинки для этого глаза. */
+    const val PANEL_FS = HEAD + P + HAND + """
+uniform sampler2D uTex;
+uniform vec2 uSize;
+uniform float uRadius;
+uniform float uAlpha;
+uniform vec4 uView;
+uniform float uGlow;
+in vec3 vWorld;
+in vec2 vUv;
+out vec4 o;
+void main() {
+    vec2 p = (vUv - 0.5) * uSize;
+    vec2 q = abs(p) - uSize * 0.5 + uRadius;
+    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRadius;
+    float aa = fwidth(d) + 1e-6;
+    float a = 1.0 - smoothstep(-aa, 0.0, d);
+    if (a < 0.004) discard;
+    vec4 c = texture(uTex, uView.xy + vUv * uView.zw);
+    float rim = smoothstep(-0.006 - aa, -0.001, d) * uGlow;
+    vec3 rgb = mix(c.rgb, vec3(1.0, 0.71, 0.33), rim);
+    a *= uAlpha * (1.0 - hand(vWorld));
+    o = vec4(rgb * a, a);
+}
+"""
+    /** Подпись: текстура с прозрачностью. */
+    const val LABEL_FS = HEAD + P + HAND + """
+uniform sampler2D uTex;
+uniform float uAlpha;
+in vec3 vWorld;
+in vec2 vUv;
+out vec4 o;
+void main() {
+    o = texture(uTex, vUv) * uAlpha * (1.0 - hand(vWorld));
+}
+"""
+
+    /** Фигуры интерфейса одной формулой: полоса, кольцо, уголок, крестик, мягкая тень, луч. */
+    const val SHAPE_FS = HEAD + P + HAND + """
+uniform int uKind;
+uniform vec2 uSize;
+uniform vec4 uColor;
+uniform float uValue;
+in vec3 vWorld;
+in vec2 vUv;
+out vec4 o;
+float seg(vec2 p, vec2 a, vec2 b) { vec2 e = b - a; return length(p - a - e * clamp(dot(p - a, e) / dot(e, e), 0.0, 1.0)); }
+void main() {
+    vec2 p = (vUv - 0.5) * uSize;
+    float a;
+    vec3 rgb = uColor.rgb;
+    float aa = fwidth(p.x) + fwidth(p.y);
+    if (uKind == 0) {
+        vec2 q = abs(p) - uSize * 0.5 + uSize.y * 0.5;
+        float d = length(max(q, 0.0)) - uSize.y * 0.5;
+        a = 1.0 - smoothstep(-aa, 0.0, d);
+    } else if (uKind == 1) {
+        float r = length(p) / (uSize.x * 0.5);
+        float w = aa / uSize.x * 2.0;
+        float ring = smoothstep(0.62 - w, 0.62, r) * (1.0 - smoothstep(0.80 - w, 0.80, r));
+        float dot_ = 1.0 - smoothstep(0.30 - w, 0.30 + w, r);
+        float halo = (1.0 - smoothstep(0.5, 1.0, r)) * 0.35;
+        a = max(max(ring, dot_), halo);
+        rgb = mix(vec3(0.0), rgb, max(ring, dot_));
+        if (uValue > 0.0) {
+            float ang = atan(p.x, p.y) / 6.28318 + 0.5;
+            float arc = smoothstep(0.80, 0.82, r) * (1.0 - smoothstep(0.97, 1.0, r)) * step(ang, uValue);
+            rgb = mix(rgb, vec3(1.0, 0.71, 0.33), arc);
+            a = max(a, arc);
+        }
+    } else if (uKind == 2) {
+        vec2 c = vUv * uSize;
+        float R = uSize.x * 0.62;
+        float d = abs(length(c - vec2(R + uSize.x * 0.1)) - R) - uSize.x * 0.055;
+        float gate = step(c.x, R + uSize.x * 0.1) * step(c.y, R + uSize.x * 0.1);
+        a = (1.0 - smoothstep(-aa, aa, d)) * gate;
+    } else if (uKind == 3) {
+        float r = uSize.x * 0.5;
+        float disc = 1.0 - smoothstep(r - aa * 1.5, r, length(p));
+        float k = r * 0.34;
+        float d = min(seg(p, vec2(-k), vec2(k)), seg(p, vec2(-k, k), vec2(k, -k)));
+        float x = 1.0 - smoothstep(r * 0.09, r * 0.09 + aa, d);
+        rgb = mix(uColor.rgb, vec3(1.0), x);
+        a = disc;
+    } else if (uKind == 4) {
+        vec2 q = abs(p) - uSize * 0.5 + uValue;
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+        a = 1.0 - smoothstep(0.0, uValue, d);
+        a *= a;
+    } else {
+        float across = 1.0 - abs(vUv.x - 0.5) * 2.0;
+        a = smoothstep(0.0, 0.7, across) * smoothstep(0.0, 0.25, vUv.y) * (1.0 - 0.55 * vUv.y);
+    }
+    a *= uColor.a * (1.0 - hand(vWorld));
+    if (a < 0.003) discard;
+    o = vec4(rgb * a, a);
+}
+"""
+
+    /** Освещённые предметы. uShadow кладёт их тень на плоскость. */
+    const val LIT_VS = HEAD + """
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+uniform vec3 uLight;
+uniform vec4 uShadowPlane;
+uniform float uShadow;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vLocal;
+void main() {
+    vec4 w = uModel * vec4(aPos, 1.0);
+    if (uShadow > 0.5) {
+        float h = dot(uShadowPlane.xyz, w.xyz) - uShadowPlane.w;
+        w.xyz -= uLight * (h / max(dot(uShadowPlane.xyz, uLight), 0.2));
+    }
+    vWorld = w.xyz;
+    vLocal = aPos;
+    vNormal = mat3(uModel) * aNormal;
+    gl_Position = uViewProj * w;
+}
+"""
+    const val LIT_FS = HEAD + P + HAND + """
+uniform vec3 uLight;
+uniform vec3 uEye;
+uniform vec4 uColor;
+uniform vec4 uColor2;
+uniform float uGloss;
+uniform float uAmbient;
+uniform float uShadow;
+uniform int uStyle;
+uniform float uParam;
+uniform float uEmit;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vLocal;
+out vec4 o;
+float hash(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise(vec3 x) {
+    vec3 i = floor(x), f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
+               mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) { return noise(p) * 0.55 + noise(p * 2.1) * 0.28 + noise(p * 4.3) * 0.17; }
+void main() {
+    float cut = 1.0 - hand(vWorld);
+    if (uShadow > 0.5) { o = vec4(0.0, 0.0, 0.0, uColor.a * cut); return; }
+    vec3 n = normalize(vNormal);
+    vec3 v = normalize(uEye - vWorld);
+    vec3 base = uColor.rgb;
+    float alpha = uColor.a;
+    vec3 emit = vec3(0.0);
+    if (uStyle == 1) {
+        vec3 q = vLocal * vec3(5.0, 1.2, 5.0);
+        float ring = fract((length(q.xz + 0.35) + fbm(q * 2.0) * 0.5) * 3.0);
+        base = mix(uColor.rgb, uColor2.rgb, smoothstep(0.1, 0.9, ring) * 0.55 + fbm(vLocal * vec3(60.0, 4.0, 60.0)) * 0.3);
+    } else if (uStyle == 2) {
+        float bands = uParam > 0.0 ? sin((vLocal.y + fbm(vLocal * 4.0) * 0.12) * uParam * 3.2) * 0.5 + 0.5 : smoothstep(0.46, 0.56, fbm(vLocal * 3.2 + 7.0));
+        base = mix(uColor.rgb, uColor2.rgb, bands * 0.85);
+        base *= 0.85 + 0.3 * fbm(vLocal * 9.0);
+        if (uParam < -0.5) {
+            base = mix(base, vec3(0.93), smoothstep(0.80, 0.90, abs(vLocal.y) + fbm(vLocal * 6.0) * 0.12));
+            base = mix(base, vec3(1.0), smoothstep(0.55, 0.72, fbm(vLocal * vec3(3.0, 6.0, 3.0) + 21.0)) * 0.75);
+        }
+    } else if (uStyle == 3) {
+        float f = fbm(vLocal * 5.0 + uParam * 0.25) * 0.7 + fbm(vLocal * 11.0 - uParam * 0.4) * 0.3;
+        emit = mix(vec3(1.0, 0.42, 0.08), vec3(1.0, 0.93, 0.62), f);
+        emit *= 0.85 + 0.5 * pow(max(dot(n, v), 0.0), 0.6);
+    } else if (uStyle == 4) {
+        float rim = pow(1.0 - max(dot(n, v), 0.0), 2.2);
+        base = mix(base, vec3(1.0), rim * 0.35);
+        alpha = mix(alpha, 1.0, rim);
+    } else if (uStyle == 5) {
+        vec3 a = abs(vLocal);
+        float seam = min(min(a.x, a.z), abs(length(vLocal.xy - vec2(1.05, 0.0)) - 0.78));
+        seam = min(seam, abs(length(vLocal.xy + vec2(1.05, 0.0)) - 0.78));
+        base = mix(uColor2.rgb, base, smoothstep(0.022, 0.05, seam)) * (0.92 + 0.16 * noise(vLocal * 60.0));
+    } else if (uStyle == 6) {
+        float r = length(vLocal.xz);
+        alpha *= smoothstep(1.25, 1.32, r) * (1.0 - smoothstep(2.15, 2.25, r)) * (0.55 + 0.45 * noise(vec3(r * 34.0, 0.0, 0.0)));
+        n = v;
+    }
+    float wrap = clamp(dot(n, uLight) * 0.72 + 0.28, 0.0, 1.0);
+    float sky = 0.5 + 0.5 * n.y;
+    vec3 h = normalize(uLight + v);
+    float spec = pow(max(dot(n, h), 0.0), mix(12.0, 90.0, uGloss)) * uGloss;
+    float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0) * uGloss * 0.4;
+    vec3 rgb = base * (mix(vec3(0.30, 0.28, 0.27), vec3(0.52, 0.55, 0.62), sky) * uAmbient + wrap * vec3(0.80, 0.76, 0.70) * uAmbient) + (spec * 0.8 + fres) * uAmbient;
+    rgb = mix(rgb, base, uEmit) + emit;
+    alpha *= cut;
+    o = vec4(rgb * alpha, alpha);
+}
+"""
+
+    /** Доска: рисунок из текстуры, подсветка клеток битовыми масками. */
+    const val BOARD_FS = HEAD + P + HAND + """
+uniform sampler2D uTex;
+uniform uvec2 uTargets;
+uniform uvec2 uLast;
+uniform uvec2 uSelected;
+uniform uvec2 uCheck;
+uniform uvec2 uHover;
+uniform uvec2 uTaken;
+uniform float uFrame;
+uniform float uTime;
+uniform float uAmbient;
+in vec3 vWorld;
+in vec2 vUv;
+out vec4 o;
+bool has(uvec2 m, int s) { return ((s < 32 ? m.x >> uint(s) : m.y >> uint(s - 32)) & 1u) == 1u; }
+void main() {
+    vec3 c = texture(uTex, vUv).rgb;
+    vec2 g = vUv * 9.0 - 0.5;
+    if (g.x > 0.0 && g.y > 0.0 && g.x < 8.0 && g.y < 8.0) {
+        ivec2 q = ivec2(g);
+        int s = (7 - q.y) * 8 + q.x;
+        vec2 f = fract(g) - 0.5;
+        float r = length(f);
+        float aa = fwidth(g.x) * 1.5;
+        if (has(uLast, s)) c = mix(c, vec3(0.95, 0.78, 0.30), 0.38);
+        if (has(uCheck, s)) c = mix(c, vec3(0.95, 0.15, 0.10), (1.0 - smoothstep(0.1, 0.72, r)) * 0.9);
+        if (has(uSelected, s)) c = mix(c, vec3(0.32, 0.88, 0.72), 0.5);
+        float pulse = 0.85 + 0.15 * sin(uTime * 4.0);
+        if (has(uTargets, s)) {
+            float k = has(uTaken, s) ? smoothstep(0.38 - aa, 0.38, r) * (1.0 - smoothstep(0.46, 0.46 + aa, r)) : 1.0 - smoothstep(0.15, 0.15 + aa, r);
+            c = mix(c, vec3(0.20, 0.78, 0.60), k * pulse);
+        }
+        if (has(uHover, s)) {
+            float e = max(abs(f.x), abs(f.y));
+            c = mix(c, vec3(1.0, 0.95, 0.8), smoothstep(0.42 - aa, 0.42, e) * 0.9);
+        }
+    } else c = mix(c, vec3(1.0, 0.71, 0.33), uFrame * 0.45);
+    float a = 1.0 - hand(vWorld);
+    o = vec4(c * uAmbient * a, a);
+}
+"""
+
+    /** Небо: звёзды и туманность либо панорама 360. */
+    const val SKY_VS = HEAD + """
+layout(location=0) in vec2 aPos;
+uniform vec4 uFov;
+uniform mat4 uRot;
+out vec3 vDir;
+void main() {
+    vec2 t = mix(uFov.xz, uFov.yw, aPos * 0.5 + 0.5);
+    vDir = mat3(uRot) * vec3(t, -1.0);
+    gl_Position = vec4(aPos, 0.9999, 1.0);
+}
+"""
+    const val STARS_FS = HEAD + P + """
+uniform float uTime;
+in vec3 vDir;
+out vec4 o;
+float h(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+float n(vec3 x) { vec3 i = floor(x), f = fract(x); f = f*f*(3.0-2.0*f);
+    return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z); }
+void main() {
+    vec3 d = normalize(vDir);
+    vec3 c = mix(vec3(0.010, 0.012, 0.035), vec3(0.02, 0.03, 0.075), smoothstep(-0.6, 0.8, d.y));
+    float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.8, 0.2))) * 3.2, 2.0));
+    float cloud = n(d * 4.0) * 0.6 + n(d * 9.0) * 0.4;
+    c += band * cloud * vec3(0.10, 0.07, 0.17) + band * pow(cloud, 3.0) * vec3(0.22, 0.12, 0.10);
+    for (int k = 0; k < 2; k++) {
+        float s = k == 0 ? 90.0 : 170.0;
+        vec3 p = d * s, i = floor(p);
+        float r = h(i + float(k) * 71.0);
+        if (r > 0.988 - band * 0.012) {
+            float size = 0.10 + 0.22 * fract(r * 971.0);
+            float q = length(fract(p) - 0.5);
+            float tw = 0.75 + 0.25 * sin(uTime * (1.0 + 3.0 * fract(r * 313.0)) + r * 900.0);
+            c += (1.0 - smoothstep(0.0, size, q)) * tw * mix(vec3(0.75, 0.85, 1.0), vec3(1.0, 0.85, 0.7), fract(r * 77.0));
+        }
+    }
+    o = vec4(c, 1.0);
+}
+"""
+    const val PANORAMA_FS = HEAD + P + """
+uniform sampler2D uTex;
+uniform vec4 uView;
+uniform float uSpan;
+uniform float uYaw;
+in vec3 vDir;
+out vec4 o;
+void main() {
+    vec3 d = normalize(vDir);
+    float lon = atan(d.x, -d.z) + uYaw;
+    lon = mod(lon + 3.14159265, 6.2831853) - 3.14159265;
+    vec2 uv = vec2(lon / uSpan + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / 3.14159265);
+    if (uv.x < 0.0 || uv.x > 1.0) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    o = vec4(textureLod(uTex, uView.xy + uv * uView.zw, 0.0).rgb, 1.0);
+}
+"""
+
+    /** Маска кистей: набор капсул в координатах кадра. Красный канал для одной руки, зелёный для другой. */
+    const val MASK_VS = HEAD + """
+layout(location=0) in vec2 aPos;
+layout(location=1) in vec2 aA;
+layout(location=2) in vec2 aB;
+layout(location=3) in vec2 aRadius;
+uniform vec2 uScale;
+out vec2 vPos;
+flat out vec2 vA;
+flat out vec2 vB;
+flat out vec2 vR;
+void main() {
+    vPos = aPos; vA = aA; vB = aB; vR = aRadius;
+    gl_Position = vec4(aPos.x * uScale.x * 2.0 - 1.0, aPos.y * uScale.y * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+    const val MASK_FS = HEAD + P + """
+uniform vec2 uWhich;
+in vec2 vPos;
+flat in vec2 vA;
+flat in vec2 vB;
+flat in vec2 vR;
+out vec4 o;
+void main() {
+    vec2 e = vB - vA;
+    float t = clamp(dot(vPos - vA, e) / max(dot(e, e), 1e-4), 0.0, 1.0);
+    float r = mix(vR.x, vR.y, t);
+    float d = length(vPos - vA - e * t);
+    float a = 1.0 - smoothstep(r * 0.86, r * 1.12, d);
+    if (a <= 0.0) discard;
+    o = vec4(a * uWhich, 0.0, 1.0);
+}
+"""
+
+    const val COPY_VS = HEAD + """
+layout(location=0) in vec2 aPos;
+uniform mat4 uTexMatrix;
+out vec2 vUv;
+void main() {
+    vUv = (uTexMatrix * vec4(aPos * 0.5 + 0.5, 0.0, 1.0)).xy;
+    gl_Position = vec4(aPos.x, -aPos.y, 0.0, 1.0);
+}
+"""
+    const val COPY_EXT_FS = EXT + P + """
+uniform samplerExternalOES uTex;
+in vec2 vUv;
+out vec4 o;
+void main() { o = vec4(texture(uTex, vUv).rgb, 1.0); }
+"""
+
+    const val LENS_VS = HEAD + """
+layout(location=0) in vec2 aPos;
+layout(location=1) in vec2 aR;
+layout(location=2) in vec2 aG;
+layout(location=3) in vec2 aB;
+layout(location=4) in float aShade;
+out vec2 vR;
+out vec2 vG;
+out vec2 vB;
+out float vShade;
+void main() { vR = aR; vG = aG; vB = aB; vShade = aShade; gl_Position = vec4(aPos, 0.0, 1.0); }
+"""
+    const val LENS_FS = HEAD + P + """
+uniform sampler2D uTex;
+in vec2 vR;
+in vec2 vG;
+in vec2 vB;
+in float vShade;
+out vec4 o;
+void main() {
+    o = vec4(texture(uTex, vR).r, texture(uTex, vG).g, texture(uTex, vB).b, 1.0) * clamp(vShade, 0.0, 1.0);
+    o.a = 1.0;
+}
+"""
+}

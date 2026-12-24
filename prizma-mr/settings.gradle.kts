@@ -20,4 +20,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "prizma-mr"
-include(":core")
+include(":core", ":app")

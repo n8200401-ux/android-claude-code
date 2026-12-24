@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#0E1220</item>
+        <item name="android:colorAccent">#FFB454</item>
+        <item name="android:windowBackground">#0E1220</item>
+        <item name="android:statusBarColor">#0E1220</item>
+        <item name="android:navigationBarColor">#0E1220</item>
+    </style>
+    <style name="App.Mr">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+    <style name="App.Window" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FFB454</item>
+        <item name="android:windowBackground">#161B2E</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
+</resources>
