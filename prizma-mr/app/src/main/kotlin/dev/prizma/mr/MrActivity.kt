@@ -195,6 +195,7 @@ class MrActivity : Activity() {
         desk.chess?.close()
         desk.chess = null
         desk.lobby.close()
+        desk.pc?.close()
         for (w in desk.windows.toList()) desk.close(w)
         tracker?.close()
         stage.hands?.close()

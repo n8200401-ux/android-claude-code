@@ -129,6 +129,13 @@ class KeyboardHost(private val desk: Desk) {
         if (w === window) { window = null; owner = null; (target as? Field)?.stopped(); target = null } else if (w === owner) hide()
     }
 
+    /** Клавиатура компьютера. Возвращает false, если печатать некуда. */
+    fun remote(name: String, value: String): Boolean {
+        val t = target ?: return false
+        if (name == "text") t.insert(value) else when (value) { "Backspace" -> t.backspace(); "Enter" -> t.enter(); "ArrowLeft" -> t.left(); "ArrowRight" -> t.right() }
+        return true
+    }
+
     /** Настоящая клавиатура по Bluetooth печатает туда же. */
     fun hardware(e: android.view.KeyEvent): Boolean {
         val t = target ?: return false

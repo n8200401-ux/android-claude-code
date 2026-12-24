@@ -52,6 +52,7 @@ object Style {
     const val BASKETBALL = 5
     const val RING = 6
     const val FISH = 7
+    const val BLOCK = 8
 }
 
 /** Рисует всё виртуальное. Живёт в потоке рендера. */

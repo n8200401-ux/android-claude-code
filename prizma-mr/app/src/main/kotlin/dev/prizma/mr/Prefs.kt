@@ -77,6 +77,10 @@ class Prefs(context: Context) {
     /** Напоминать про отдых после двадцати минут в очках. */
     var breaks by B("breaks", true)
 
+    /** Постройки из кубиков, по одной на строку. */
+    var blocks by S("blocks", "")
+    var blockSlot by I("blockSlot", 0)
+
     /** Рекорд в игре «Вторжение». */
     var invasion by I("invasion", 0)
     var playerName by S("name", "")

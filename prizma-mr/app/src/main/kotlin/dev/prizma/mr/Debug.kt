@@ -47,6 +47,8 @@ object Debug {
             "rhythm" -> { desk.open(RhythmWindow(desk)); a.toIntOrNull()?.let { l -> desk.withScene(dev.prizma.mr.scene.RhythmScene::class.java) { it.start(dev.prizma.audio.Song.ALL[0], l) } } }
             "weather" -> { desk.open(WeatherWindow(desk)); a.split(' ').takeIf { it.size > 1 }?.let { (k, m) -> desk.withScene(dev.prizma.mr.scene.WeatherScene::class.java) { it.set(dev.prizma.weather.Sky.entries[k.toInt()], 0.8f, false); it.mode = m.toInt() } } }
             "invasion" -> { desk.open(InvasionWindow(desk)); if (a == "1") desk.withScene(dev.prizma.mr.scene.InvasionScene::class.java) { it.start() } }
+            "pc" -> desk.computer()
+            "blocks" -> desk.open(BlocksWindow(desk)).also { w -> a.takeIf { it.isNotEmpty() }?.split(",")?.let { q -> w.act { s -> s.size = dev.prizma.mr.scene.BlocksScene.Size.entries[q[0].toInt()]; q.getOrNull(1)?.let(s::sample) } } }
             "breath" -> desk.open(BreathWindow(desk))
             "reader" -> desk.open(ReaderWindow(desk)).let { w -> if (a.isNotEmpty()) w.show(dev.prizma.book.Book.read("Проба.txt", (0 until a.toInt()).joinToString("\n") { if (it % 40 == 0) "Глава ${it / 40 + 1}" else "Это абзац номер $it. " + "Утро было ясным, и лес просыпался медленно, словно не хотел отпускать ночь. ".repeat(it % 4 + 1) }.toByteArray()), "проба") }
             "nature" -> desk.single { NatureWindow(desk) }

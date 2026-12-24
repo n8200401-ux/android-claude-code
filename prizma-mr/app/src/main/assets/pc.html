@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Призма: компьютер</title>
+<style>
+:root{--ink:#14182a;--card:#1f2540;--hot:#2a3155;--text:#eef0f8;--muted:#9aa3c0;--amber:#ffb454;--red:#ff6b6b;--green:#58e0a8}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--ink);color:var(--text);font:17px/1.5 system-ui,"Segoe UI",Roboto,sans-serif;display:flex;justify-content:center;padding:40px 20px}
+main{width:100%;max-width:720px}
+h1{font-size:28px;margin:0 0 4px}p{margin:0 0 14px;color:var(--muted)}
+section{background:var(--card);border-radius:20px;padding:24px;margin-top:16px}
+h2{font-size:19px;margin:0 0 6px;color:var(--text)}
+button,select,input{font:inherit;color:var(--text);background:var(--hot);border:2px solid transparent;border-radius:14px;padding:11px 18px}
+button{cursor:pointer}button:hover{border-color:var(--amber)}
+button:focus-visible,select:focus-visible,input:focus-visible,#keys:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+button.main{background:var(--amber);color:var(--ink);font-weight:600}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+input{flex:1;min-width:0}
+#code{flex:none;width:150px;font-size:32px;letter-spacing:8px;text-align:center}
+#keys{display:block;width:100%;resize:none;font:inherit;background:var(--hot);border:2px dashed #46507e;border-radius:14px;padding:16px;color:var(--muted);cursor:text}
+#keys:focus{border:2px solid var(--amber);color:var(--text)}
+.drop{border:2px dashed #46507e;border-radius:14px;padding:18px;text-align:center;color:var(--muted)}
+.drop.on{border-color:var(--amber);color:var(--text)}
+#state{font-weight:600}.bad{color:var(--red)}.good{color:var(--green)}
+progress{width:100%;height:10px;accent-color:var(--amber)}
+[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Призма</h1>
+<p id="state" role="status">Введи код, который показан в окне «Компьютер»</p>
+<section id="login"><form class="row" id="form"><input id="code" aria-label="Код из очков" inputmode="numeric" maxlength="4" autocomplete="off" autofocus><button class="main">Подключить</button></form></section>
+<div id="work" hidden>
+<section><h2>Экран</h2><p>Появится в очках большим монитором. Управляй своими мышью и клавиатурой, как обычно.</p>
+<div class="row"><button class="main" id="share">Показать экран</button><button id="stop" hidden>Остановить</button>
+<select id="size" aria-label="Чёткость"><option value="1280">Быстрее: 1280</option><option value="1920" selected>Обычно: 1920</option><option value="2560">Чётче: 2560</option></select></div>
+<p id="info" style="margin:12px 0 0"></p></section>
+<section><h2>Печатать в очки</h2><p>Нажми на поле в очках, потом сюда, и печатай.</p><textarea id="keys" rows="1" aria-label="Печатать в очки" placeholder="Нажми и печатай: буквы сразу появятся в очках" autocomplete="off" spellcheck="false"></textarea></section>
+<section><h2>Открыть ссылку в очках</h2><form class="row" id="link"><input id="url" placeholder="Вставь адрес" aria-label="Ссылка"><button>Открыть</button></form></section>
+<section><h2>Передать файл</h2><p>Книга, видео или фото сразу откроются. Файл идёт напрямую, минуя интернет. Видео и фото хранятся в приложении три дня.</p>
+<label class="drop" id="drop" style="display:block">Перетащи файл сюда или нажми<input type="file" id="file" hidden></label><progress id="bar" max="1" value="0" hidden></progress></section>
+</div></main>
+<script>
+const $=i=>document.getElementById(i);let code='',ws=null,worker=null,stream=null,ping=0,tries=0;
+const base='wss://'+location.host+'/ws';
+function say(t,c=''){$('state').textContent=t;$('state').className=c}
+function connect(){
+  ws=new WebSocket(base+'?code='+encodeURIComponent(code));
+  ws.onmessage=e=>{if(e.data==='hello'){tries=0;$('login').hidden=true;$('work').hidden=false;say('На связи с очками','good')}};
+  ws.onclose=e=>{clearInterval(ping);if(e.code===4001){$('login').hidden=false;$('work').hidden=true;say('Код не подошёл. Посмотри его в очках ещё раз','bad');$('code').value='';$('code').focus();return}
+    halt();if(++tries>30){say('Связь потеряна. Обнови страницу','bad');return}say('Связь пропала, пробую снова…','bad');setTimeout(connect,1500)};
+  clearInterval(ping);ping=setInterval(()=>{if(ws.readyState===1)ws.send('ping')},5000)}
+$('form').onsubmit=e=>{e.preventDefault();code=$('code').value.trim();if(code){say('Подключаюсь…');connect()}};
+$('code').oninput=()=>{if(/^\d{4}$/.test($('code').value.trim()))$('form').requestSubmit()};
+
+// Картинка сжимается в отдельном потоке: вкладку прячут за другими окнами, а потоки браузер не усыпляет.
+const job=`let ws,enc=null,mode='',W=0,H=0,limit=1920,flight=0,held=null,last=null,need=true,busy=false,quiet=0,stamp=0,ids=0,canvas=null,ctx=null,sent=0,done=false,reader=null,frames=0;
+const say=(k,v)=>postMessage([k,v]);
+async function pick(w,h){for(const [m,c] of [['h264','avc1.42E033'],['h264','avc1.4D0033'],['vp8','vp8']]){if(typeof VideoEncoder==='undefined')break;if(banned.has(m))continue;
+ const cfg={codec:c,width:w,height:h,bitrate:Math.round(w*h*6),framerate:30,latencyMode:'realtime'};if(m==='h264')cfg.avc={format:'annexb'};
+ try{const s=await VideoEncoder.isConfigSupported(cfg);if(s.supported)return[m,cfg]}catch(e){}}return['jpeg',null]}
+const banned=new Set();
+async function setup(w,h){const long=Math.max(w,h),cap=limit;let k=Math.min(1,cap/long);let nw=Math.round(w*k/2)*2,nh=Math.round(h*k/2)*2;let [m,cfg]=await pick(nw,nh);
+ if(m==='jpeg'&&cap>1600){k=Math.min(1,1600/long);nw=Math.round(w*k/2)*2;nh=Math.round(h*k/2)*2}
+ if(enc){try{enc.close()}catch(e){}enc=null}
+ mode=m;W=nw;H=nh;src=[w,h];canvas=new OffscreenCanvas(W,H);ctx=canvas.getContext('2d',{alpha:false});ctx.imageSmoothingQuality='high';need=true;
+ if(cfg){enc=new VideoEncoder({output:chunk,error:e=>{banned.add(mode);mode='';}});enc.configure(cfg)}
+ ws.send('size '+W+'x'+H+' '+mode);say('mode',mode+' '+W+'×'+H)}
+let src=[0,0];
+function chunk(c){const d=new Uint8Array(c.byteLength+1);d[0]=(mode==='h264'?1:3)+(c.type==='key'?0:1);c.copyTo(d.subarray(1));post(d)}
+function post(d){if(ws.readyState===1){ws.send(d);sent+=d.length;frames++}else flight--}
+async function pump(){if(busy||!held||flight>=2||done||ws.readyState!==1)return;const now=performance.now();if(now-stamp<29){setTimeout(pump,30-(now-stamp));return}
+ busy=true;stamp=now;const f=held;held=null;
+ try{const w=f.displayWidth||f.width,h=f.displayHeight||f.height;if(!mode||w!==src[0]||h!==src[1])await setup(w,h);
+  ctx.drawImage(f,0,0,W,H);flight++;
+  if(enc){const v=new VideoFrame(canvas,{timestamp:Math.round(now*1000)});enc.encode(v,{keyFrame:need});need=false;v.close()}
+  else{const b=await canvas.convertToBlob({type:'image/jpeg',quality:.72});const a=new Uint8Array(await b.arrayBuffer());const d=new Uint8Array(a.length+1);d.set(a,1);post(d)}
+ }catch(e){flight=Math.max(0,flight-1);banned.add(mode);mode='';say('err',String(e))}
+ if(last)last.close();last=f;quiet=0;busy=false;pump()}
+// Экран замер: последний кадр уходит ещё пару раз, чтобы дошёл до чётких букв и не застрял в декодере.
+setInterval(()=>{if(!held&&last&&!busy&&flight===0&&quiet<3&&performance.now()-stamp>110){quiet++;const q=quiet;held=last;last=null;pump().then(()=>{quiet=q})}},60);
+setInterval(()=>{if(ws&&ws.readyState===1)ws.send('ping');say('rate',[sent,frames]);sent=0;frames=0},2000);
+function take(f){if(held)held.close();held=f;pump()}
+function finish(){if(done)return;done=true;try{ws.close()}catch(e){}if(reader)reader.cancel().catch(()=>{});say('end')}
+onmessage=async e=>{const d=e.data;if(d.frame){take(d.frame);return}if(d.stop){finish();return}
+ if(!d.url)return;limit=d.limit;ws=new WebSocket(d.url);ws.binaryType='arraybuffer';
+ ws.onmessage=m=>{if(m.data==='ok'){flight=Math.max(0,flight-1);pump()}else if(m.data==='key'){need=true;quiet=0}else if(m.data==='stop')finish();else if(m.data==='soft'){banned.add(mode);mode='';flight=0;if(!held&&last){held=last;last=null}pump()}};
+ ws.onclose=finish;ws.onopen=async()=>{if(!d.readable)return;reader=d.readable.getReader();for(;;){const {value,done:fin}=await reader.read();if(fin)break;if(done){value.close();break}take(value)}finish()}};
+setInterval(()=>{if(!done)say('beat')},33);`;
+async function share(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){$('info').textContent='Этот браузер не умеет показывать экран. Подойдут Chrome, Edge или Firefox на компьютере.';return}
+  const limit=+$('size').value;
+  try{stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:30,max:30}},audio:false})}catch(e){console.log('экран',e.name,e.message);$('info').textContent='Экран не выбран';return}
+  const track=stream.getVideoTracks()[0];if('contentHint'in track)track.contentHint='detail';
+  worker=new Worker(URL.createObjectURL(new Blob([job],{type:'text/javascript'})));
+  $('share').hidden=true;$('stop').hidden=false;$('size').disabled=true;$('info').textContent='Готовлю картинку…';
+  track.onended=halt;
+  const url=base+'?kind=video&code='+encodeURIComponent(code);
+  let mode='',video=null;
+  worker.onmessage=async e=>{const [k,v]=e.data;
+    if(k==='mode')mode=v;
+    if(k==='end')halt();
+    if(k==='rate')$('info').textContent=mode?`Показываю: ${mode}, ${(v[0]*8/2/1e6).toFixed(1)} Мбит/с, ${Math.round(v[1]/2)} к/с. Это окно можно свернуть.`:$('info').textContent;
+    if(k==='beat'&&video&&video.readyState>=2&&video.videoWidth){try{const f=new VideoFrame(video,{timestamp:Math.round(performance.now()*1000)});worker.postMessage({frame:f},[f])}catch(_){const b=await createImageBitmap(video);worker.postMessage({frame:b},[b])}}};
+  if(typeof MediaStreamTrackProcessor!=='undefined'){const r=new MediaStreamTrackProcessor({track}).readable;worker.postMessage({url,limit,readable:r},[r])}
+  else{video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=stream;await video.play();worker.postMessage({url,limit})}
+}
+function halt(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;if(worker){const w=worker;worker=null;w.postMessage({stop:1});setTimeout(()=>w.terminate(),300)}
+  $('share').hidden=false;$('stop').hidden=true;$('size').disabled=false;$('info').textContent=''}
+$('share').onclick=share;$('stop').onclick=halt;
+
+const keys=$('keys');
+const type=t=>{if(t)ws.send('text '+t.slice(0,4000))};
+keys.onkeydown=e=>{if(!e.isComposing&&['Backspace','Enter','ArrowLeft','ArrowRight'].includes(e.key)){ws.send('key '+e.key);e.preventDefault()}};
+keys.onbeforeinput=e=>{if(e.isComposing||e.inputType==='insertCompositionText')return;e.preventDefault();if(e.inputType.startsWith('insert'))type(e.data||(e.dataTransfer&&e.dataTransfer.getData('text'))||'')};
+keys.oncompositionend=e=>{type(e.data);setTimeout(()=>keys.value='')};
+$('link').onsubmit=e=>{e.preventDefault();const u=$('url').value.trim();if(u){ws.send('url '+u);$('url').value=''}};
+
+function send(f){if(!f)return;const x=new XMLHttpRequest(),b=$('bar'),d=$('drop').firstChild;b.hidden=false;b.value=0;d.textContent='Передаю «'+f.name+'»…';
+  x.upload.onprogress=e=>b.value=e.loaded/Math.max(1,e.total);
+  const end=t=>{b.hidden=true;d.textContent=t;setTimeout(()=>d.textContent='Перетащи файл сюда или нажми',5000)};
+  x.onload=()=>end(x.status===200?'Готово: «'+f.name+'»':x.status===507?'В телефоне не хватает места':'Не получилось передать');x.onerror=()=>end('Связь прервалась');
+  x.open('POST','/file?code='+encodeURIComponent(code)+'&name='+encodeURIComponent(f.name));x.send(f)}
+$('file').onchange=()=>{send($('file').files[0]);$('file').value=''};
+for(const n of['dragover','dragenter'])addEventListener(n,e=>{e.preventDefault();$('drop').classList.add('on')});
+addEventListener('dragleave',()=>$('drop').classList.remove('on'));
+addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('on');if(!$('work').hidden)send(e.dataTransfer.files[0])});
+</script></body></html>

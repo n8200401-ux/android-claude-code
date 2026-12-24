@@ -205,6 +205,70 @@ class ToolPlay : BenchCase() {
         }
     }
 
+    /** Компьютер подключается по-настоящему, через защищённое соединение: печатает, открывает книгу, показывает экран. */
+    @Test fun computer() {
+        bench().run {
+            cmd("clear;pc", 6)
+            val link = desk.pc!!
+            link.address = { "192.168.1.5" }; desk.second(); step(4); shot("pc_guide"); whole()
+            fun live(what: String, ok: () -> Boolean) { val t = System.nanoTime(); while (!ok()) { assertTrue(System.nanoTime() - t < 10e9, "не дождались: $what"); step(1); Thread.sleep(10) } }
+            val pc = PcClient(link.server.securePort, link.server.code)
+            live("связь") { link.online == 1 }
+            step(3); shot("pc_online"); whole()
+            pc.send("text рано"); step(4)
+            cmd("note", 6)
+            val note = desk.windows.last { it is NoteWindow }
+            tap(note.panel.pose.pos); step(4)
+            assertTrue(desk.keyboard.visible, "клавиатура открылась")
+            pc.send("text Привет!"); pc.send("key Backspace")
+            live("текст") { (note.surface as BenchScreen).texts().any { it.startsWith("Привет") && "!" !in it } }
+            shot("pc_typed")
+            assertTrue("200" in pc.file("Сказка.txt", ("Жил-был кот. ".repeat(300)).toByteArray()))
+            live("книга") { window<dev.prizma.mr.ui.ReaderWindow>()?.let { w -> (w.surface as BenchScreen).texts().any { "%" in it } } == true }
+            shot("pc_book")
+            cmd("clear", 3); live("окно закрыто, связь жива") { desk.pc === link }
+            val film = PcClient(link.server.securePort, link.server.code, "video")
+            film.send("size 1920x1080 h264")
+            live("монитор") { desk.windows.any { it.title == "Экран компьютера" } }
+            step(5); shot("pc_monitor")
+            assertTrue(seen(desk.windows.first { it.title == "Экран компьютера" }))
+            film.close()
+            live("показ окончен") { desk.windows.none { it.title == "Экран компьютера" } && desk.windows.any { it.title == "Компьютер" } }
+            pc.close(); live("отключился") { link.online == 0 }
+            desk.windows.first { it.title == "Компьютер" }.close(); live("дверь закрыта") { desk.pc == null }
+        }
+    }
+
+    /** Строят пальцем: ряд, второй этаж, отмена. Постройка переживает закрытие. */
+    @Test fun building() {
+        bench().run {
+            look(32f)
+            cmd("clear;blocks 0", 20); whole()
+            fun scene() = stage.scene(dev.prizma.mr.scene.BlocksScene::class.java)!!
+            val s = scene()
+            fun top(x: Float, y: Float, z: Float) = onScreen(s.world(Vec3(x, y, z)))
+            fun drag(a: Pair<Float, Float>, b: Pair<Float, Float>) { for (k in 0..6) { stage.setTouches(listOf(dev.prizma.mr.Stage.Touch(1, a.first + (b.first - a.first) * k / 6, a.second + (b.second - a.second) * k / 6))); step(1) }; stage.setTouches(emptyList()); step(2) }
+            drag(top(-4.5f, 0f, 0.5f), top(5.5f, 0f, 0.5f))
+            shot("blocks_first"); assertTrue(s.blocks.count in 9..13, "ряд: ${s.blocks.count}")
+            val row = s.blocks.count
+            val (x, y) = top(0.5f, 1f, 0.5f)
+            touch(x, y); step(3)
+            assertEquals(row + 1, s.blocks.count); assertEquals(3, s.blocks[dev.prizma.scene.Cell(12, 1, 12)])
+            shot("blocks_row")
+            tap(window<dev.prizma.mr.ui.BlocksWindow>()!!, "−"); touch(x, y); step(3)
+            assertEquals(row, s.blocks.count)
+            window<dev.prizma.mr.ui.BlocksWindow>()!!.close(); step(3)
+            cmd("blocks", 20); assertEquals(row, scene().blocks.count, "постройка сохранилась")
+            tap(window<dev.prizma.mr.ui.BlocksWindow>()!!, "Пример"); step(3); shot("blocks_house")
+            tap(window<dev.prizma.mr.ui.BlocksWindow>()!!, "Взорвать"); step(12); shot("blocks_boom")
+            assertEquals(0, scene().blocks.count)
+        }
+        bench().run { look(24f); cmd("clear;blocks 1,Замок", 20); shot("blocks_castle"); cmd("clear;blocks 1,Кот", 20); shot("blocks_cat") }
+        bench(stereo = true).run { cmd("clear;blocks 2,Домик", 20); shot("blocks_life"); look(20f); cmd("clear;blocks 0,Ракета", 20); shot("blocks_rocket") }
+        bench(w = 720, h = 1440, rotation = 0).run { look(10f); cmd("clear;blocks 0,Ёлка", 20); shot("p_blocks"); whole(); cmd("clear;home", 20); shot("p_home"); whole() }
+        bench().run { cmd("clear;home", 20); shot("home28"); whole() }
+    }
+
     @Test fun breathing() { bench().run { cmd("clear;breath", 30); shot("breath_in"); whole(); step(220); shot("breath_full") } }
 
     @Test fun portraitTools() {
@@ -226,7 +290,7 @@ class ToolPlay : BenchCase() {
 /** Каждая плитка меню что-то открывает, а закрытие ничего не оставляет за собой. */
 class MenuPlay : BenchCase() {
     private val names = listOf(
-        "Браузер", "YouTube", "Кино и фото", "Книги", "Вторжение", "Дыхание", "Погода", "Часы", "Заметки", "Настройки", "Шахматы", "Ритм", "Хоккей", "Мячи",
+        "Браузер", "YouTube", "Кино и фото", "Компьютер", "Кубики", "Книги", "Вторжение", "Дыхание", "Погода", "Часы", "Заметки", "Шахматы", "Ритм", "Хоккей", "Мячи",
         "Шарики", "Рисование", "Аквариум", "Портал", "Звёзды", "Планеты", "Звуки", "Лупа", "Субтитры", "Рулетка",
     )
 
@@ -277,11 +341,6 @@ class MenuPlay : BenchCase() {
             look(-10f); step(3); cmd("recenter", 25)
             assertTrue(kotlin.math.abs(rise()) < 6, "сел, и окно вернулось: ${rise()}")
         }
-    }
-
-    private fun Bench.seen(w: dev.prizma.mr.ui.AppWindow): Boolean {
-        val p = w.panel
-        return listOf(-1, 1).all { x -> listOf(-1, 1).all { y -> val (u, v) = onScreen(p.pose.transform(Vec3(x * p.width / 2, y * p.height / 2, 0f))); u in -8f..this.w + 8f && v in -8f..h + 8f } }
     }
 
     @Test fun phone() = all(false)
@@ -419,4 +478,27 @@ class HandPlay : BenchCase() {
             assertTrue(desk.windows.isEmpty() && stage.scenes.isEmpty())
         }
     }
+}
+
+/** Окно целиком на экране. */
+internal fun Bench.seen(w: dev.prizma.mr.ui.AppWindow): Boolean {
+    val p = w.panel
+    return listOf(-1, 1).all { x -> listOf(-1, 1).all { y -> val (u, v) = onScreen(p.pose.transform(Vec3(x * p.width / 2, y * p.height / 2, 0f))); u in -8f..this.w + 8f && v in -8f..h + 8f } }
+}
+
+/** Браузер на компьютере: настоящее защищённое соединение с телефоном. */
+internal class PcClient(private val port: Int, private val code: String, kind: String = "") {
+    private val s = tls()
+    private fun tls(): java.net.Socket {
+        val all = object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(c: Array<java.security.cert.X509Certificate>, a: String) {}
+            override fun checkServerTrusted(c: Array<java.security.cert.X509Certificate>, a: String) {}
+            override fun getAcceptedIssuers() = emptyArray<java.security.cert.X509Certificate>()
+        }
+        return javax.net.ssl.SSLContext.getInstance("TLS").apply { init(null, arrayOf(all), null) }.socketFactory.createSocket("127.0.0.1", port).apply { soTimeout = 5000 }
+    }
+    init { s.getOutputStream().run { write("GET /ws?code=$code&kind=$kind HTTP/1.1\r\nHost: x\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n".toByteArray()); flush() }; s.getInputStream().read() }
+    fun send(t: String) { val d = t.toByteArray(); s.getOutputStream().run { write(byteArrayOf(0x81.toByte(), (0x80 or d.size).toByte(), 0, 0, 0, 0) + d); flush() } }
+    fun file(name: String, d: ByteArray): String = tls().use { it.getOutputStream().run { write("POST /file?code=$code&name=${java.net.URLEncoder.encode(name, "UTF-8")} HTTP/1.1\r\nHost: x\r\nContent-Length: ${d.size}\r\n\r\n".toByteArray()); write(d); flush() }; val b = ByteArray(200); String(b, 0, it.getInputStream().read(b)) }
+    fun close() = s.close()
 }

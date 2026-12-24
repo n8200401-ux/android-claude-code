@@ -23,11 +23,19 @@ abstract class ToolWindow<T : Scene>(desk: Desk, title: String, pxW: Int, pxH: I
         // Пульт ниже взгляда: место перед глазами нужно самой сцене.
         stage.ui {
             if (this !in desk.windows) return@ui
+            val side = desk.side
+            // Высокий узкий пульт встаёт сбоку во весь экран, ему подниматься некуда.
+            val tall = side && panel.height > panel.width
+            val up = above && !prefs.stereo && !tall
             // На экране телефона пульт обязан поместиться целиком вместе с полоской под ним.
-            val d = maxOf(0.95f, panel.width * 0.55f / stage.viewX, if (prefs.stereo) 0f else (panel.height / 2 + 0.09f) / stage.viewY)
-            val low = (stage.viewY * d - panel.height / 2 - 0.075f).coerceIn(if (prefs.stereo) 0.05f else 0f, 0.40f) * if (above && !prefs.stereo && stage.viewY > stage.viewX) -1 else 1
+            var d = maxOf(0.95f, panel.width * 0.55f / stage.viewX, if (prefs.stereo) 0f else (panel.height / 2 + 0.09f) / stage.viewY)
+            // Стол занимает середину экрана: пульт сжимается в верхний угол.
+            if (up && side) d *= 1.5f
+            // В очках сцена на столе прямо перед глазами, а пульт висит слева.
+            if (above && prefs.stereo) { panel.place(dev.prizma.core.Layout.inFront(stage.head, 33f, 1.15f, 0.10f, tilt = stage.tilt)); return@ui }
+            val low = (stage.viewY * d - panel.height / 2 - if (up) (if (side) 0.12f else 0.03f) else 0.075f).coerceIn(if (prefs.stereo) 0.05f else 0f, if (up) 1f else if (tall) 0f else 0.40f) * if (up) -1 else 1
             // На экране телефона боком места снизу мало: пульт уходит влево, середина остаётся сцене.
-            val aside = if (!prefs.stereo && stage.viewX > stage.viewY) Math.toDegrees((kotlin.math.atan(stage.viewX) - kotlin.math.atan(panel.width * 0.52f / d)).toDouble()).toFloat() else 0f
+            val aside = if (side) Math.toDegrees((kotlin.math.atan(stage.viewX) - kotlin.math.atan(panel.width * 0.52f / d)).toDouble()).toFloat() else 0f
             panel.place(dev.prizma.core.Layout.inFront(stage.head, aside, d, low, tilt = stage.tilt))
         }
     }
@@ -35,8 +43,26 @@ abstract class ToolWindow<T : Scene>(desk: Desk, title: String, pxW: Int, pxH: I
     /** Сцена стоит на столе: если держать телефон прямо, пульт встаёт над ней, а не поверх. */
     protected open val above get() = false
 
-    protected fun act(block: (T) -> Unit) = desk.withScene(scene, block)
+    internal fun act(block: (T) -> Unit) = desk.withScene(scene, block)
     override fun closed() { desk.stopScene(scene) }
+}
+
+/** Цветные кружки, по [line] в ряду. */
+private fun Ui.swatches(colors: IntArray, first: Int, size: Int = 50, gap: Int = 10, line: Int = 99, pick: (Int) -> Unit): View {
+    var at = first
+    val all = col(gap = gap)
+    fun paint() {
+        all.removeAllViews()
+        for (part in colors.indices.chunked(line)) all.addView(row(*part.map { i ->
+            FrameLayout(context).apply {
+                background = box(if (i == at) Skin.TEXT else 0, 99)
+                addView(View(context).apply { background = box(colors[i], 99) }, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) })
+                layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+            }.tap { at = i; pick(i); all.post { paint() } }
+        }.toTypedArray(), gap = gap))
+    }
+    paint()
+    return all
 }
 
 class BallsWindow(desk: Desk) : ToolWindow<BallScene>(desk, "Мячи", 1000, 392, 0.62f, BallScene::class.java, { BallScene(desk.stage).also { it.add(1) } }) {
@@ -79,18 +105,10 @@ class BalloonsWindow(desk: Desk) : ToolWindow<BalloonScene>(desk, "Лопни ш
 
 class SketchWindow(desk: Desk) : ToolWindow<SketchScene>(desk, "Рисование", 1060, 430, 0.64f, SketchScene::class.java, { SketchScene(desk.stage) }) {
     private val colors = intArrayOf(0xFFFFFFFF.toInt(), Skin.RED, Skin.AMBER, 0xFFFFE066.toInt(), Skin.GREEN, Skin.BLUE, Skin.VIOLET, 0xFFFF8AD8.toInt())
-    private var at = 4
+    private val at = 4
 
     override fun build(ui: Ui): View = with(ui) {
-        val dots = row(gap = 10)
-        fun paint() {
-            dots.removeAllViews()
-            for ((i, c) in colors.withIndex()) dots.addView(FrameLayout(context).apply {
-                background = box(if (i == at) Skin.TEXT else 0, 99)
-                addView(View(context).apply { background = box(c, 99) }, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH).apply { setMargins(dp(5), dp(5), dp(5), dp(5)) })
-            }.tap { at = i; act { it.color = c }; post { paint() } }, LinearLayout.LayoutParams(dp(50), dp(50)))
-        }
-        paint()
+        val dots = swatches(colors, at) { act { s -> s.color = colors[it] } }
         page(
             dots,
             row(chips(listOf("Тонко", "Средне", "Толсто"), 1) { i -> act { it.radius = floatArrayOf(0.0025f, 0.005f, 0.012f)[i] } }, space(), button("", R.drawable.ic_undo) { act { it.undo() } }, button("", R.drawable.ic_trash) { act { it.clear() } }),
@@ -98,7 +116,6 @@ class SketchWindow(desk: Desk) : ToolWindow<SketchScene>(desk, "Рисовани
         )
     }
 
-    private fun post(b: () -> Unit) = stage.ui(b)
 }
 
 class RulerWindow(desk: Desk) : ToolWindow<RulerScene>(desk, "Рулетка", 900, 352, 0.52f, RulerScene::class.java, { RulerScene(desk.stage) }) {
@@ -276,5 +293,26 @@ class BreathWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.BreathScene>(des
             row(chips(all.map { it.title }, 0) { i -> act { it.mode = all[i] } }),
             row(chips(listOf("1 мин", "3 мин", "5 мин", "Долго"), 1) { i -> act { it.minutes = intArrayOf(1, 3, 5, 0)[i] } }, text("Дыши вместе с цветком", 14, Skin.MUTED).weight(), gap = 16), gap = 14,
         )
+    }
+}
+
+class BlocksWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindow<dev.prizma.mr.scene.BlocksScene>(desk, "Кубики", if (narrow) 640 else 1240, if (narrow) 1040 else 560, if (narrow) 0.40f else 0.66f, dev.prizma.mr.scene.BlocksScene::class.java, { dev.prizma.mr.scene.BlocksScene(desk.stage) }) {
+    private var example = 0
+    override val above get() = true
+
+    override fun build(ui: Ui): View = with(ui) {
+        val sizes = dev.prizma.mr.scene.BlocksScene.Size.entries
+        val names = dev.prizma.scene.Blocks.SAMPLES
+        val colors = IntArray(dev.prizma.scene.Blocks.COLORS.size - 1) { dev.prizma.scene.Blocks.COLORS[it + 1] or (255 shl 24) }
+        val palette = swatches(colors, 2, 40, if (narrow) 4 else 8, if (narrow) 6 else 99) { i -> act { it.color = i + 1 } }
+        val tools = chips(if (narrow) listOf("+", "−", "Цвет") else listOf("Ставить", "Убирать", "Красить"), 0) { i -> act { it.tool = dev.prizma.scene.Blocks.Tool.entries[i] } }
+        val where = chips(sizes.map { it.title }, 0) { i -> act { it.size = sizes[i] } }
+        val shelf = chips(List(dev.prizma.mr.scene.BlocksScene.SLOTS) { "${it + 1}" }, prefs.blockSlot.coerceIn(0, 3)) { i -> act { it.open(i) } }
+        val undo = button("", R.drawable.ic_undo) { act { it.undo() } }
+        val boom = button("Взорвать", color = Skin.RED) { act { it.boom() } }
+        val sample = button("Пример") { val n = names[example++ % names.size]; act { it.sample(n) } }
+        val hint = text("Не отпуская, веди: получится ряд. Постройки сохраняются на полке.", 14, Skin.MUTED)
+        if (narrow) page(palette, row(tools, space(), undo), where, shelf, row(sample, boom, gap = 8), hint, gap = 14)
+        else page(palette, row(tools, space(), undo), row(where, space(), sample, boom), row(text("Полка", 15, Skin.MUTED), shelf, hint.weight(), gap = 12), gap = 12)
     }
 }

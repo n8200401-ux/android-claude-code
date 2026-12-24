@@ -25,6 +25,12 @@ class Desk(val activity: MrActivity, val stage: Stage) {
     val lobby by lazy { dev.prizma.mr.scene.ChessLobby(stage) }
     var chess: dev.prizma.mr.scene.ChessSession? = null
     var together = false
+
+    /** Телефон держат в руке боком: места по высоте мало, зато много по бокам. */
+    val side get() = !stage.prefs.stereo && stage.viewX > stage.viewY
+
+    /** Компьютер, пока с ним есть связь. */
+    var pc: PcLink? = null
     var home: AppWindow? = null; private set
     private var ready = false
     private val waiting = ArrayList<() -> Unit>()
@@ -147,6 +153,8 @@ class Desk(val activity: MrActivity, val stage: Stage) {
 
     /** Действие над сценой в потоке рендера. */
     fun <T : Scene> withScene(c: Class<T>, block: (T) -> Unit) = stage.gl { stage.scene(c)?.let(block) }
+
+    fun computer() = try { (pc ?: PcLink(this).also { pc = it }).show() } catch (e: java.io.IOException) { android.util.Log.w("Prizma", "компьютер", e); stage.toast("Не получилось открыть связь с компьютером") }
 
     fun clear() {
         closeAll()

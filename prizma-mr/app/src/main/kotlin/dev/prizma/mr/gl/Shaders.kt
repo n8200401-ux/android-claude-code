@@ -473,6 +473,8 @@ void main() {
     const val LIT_VS = HEAD + """
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
+// Есть только у кубиков: цвет и затенение углов.
+layout(location=2) in vec4 aTint;
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform vec3 uLight;
@@ -481,6 +483,8 @@ uniform float uShadow;
 out vec3 vWorld;
 out vec3 vNormal;
 out vec3 vLocal;
+out vec3 vFacet;
+out vec4 vTint;
 void main() {
     vec4 w = uModel * vec4(aPos, 1.0);
     if (uShadow > 0.5) {
@@ -489,6 +493,8 @@ void main() {
     }
     vWorld = w.xyz;
     vLocal = aPos;
+    vFacet = aNormal;
+    vTint = aTint;
     vNormal = mat3(uModel) * aNormal;
     gl_Position = uViewProj * w;
 }
@@ -507,6 +513,8 @@ uniform float uEmit;
 in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vLocal;
+in vec3 vFacet;
+in vec4 vTint;
 out vec4 o;
 float hash(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise(vec3 x) {
@@ -569,13 +577,23 @@ void main() {
         base *= 0.97 + 0.05 * sin(vLocal.z * 17.0) * sin(vLocal.y * 15.0);
         base = mix(base, base * 0.75, smoothstep(0.02, 0.0, abs(vLocal.z + 0.48 - 0.2 * vLocal.y * vLocal.y)));
     }
+    float glow = uEmit;
+    if (uStyle == 8) {
+        // Кубики: свой цвет у каждого и скруглённые на вид рёбра.
+        vec3 f = abs(fract(vLocal) - 0.5) * (1.0 - abs(vFacet));
+        float edge = max(f.x, max(f.y, f.z));
+        float line = smoothstep(0.44 - fwidth(edge), 0.5, edge) * clamp(1.6 - fwidth(edge) * 6.0, 0.0, 1.0);
+        base = vTint.rgb * min(vTint.a, 1.0) * (1.0 - 0.28 * line);
+        if (vTint.a > 1.5) glow = 0.9;
+        alpha *= mix(1.0, 1.9, line * step(uColor.a, 0.99));
+    }
     float wrap = clamp(dot(n, uLight) * 0.72 + 0.28, 0.0, 1.0);
     float sky = 0.5 + 0.5 * n.y;
     vec3 h = normalize(uLight + v);
     float spec = pow(max(dot(n, h), 0.0), mix(12.0, 90.0, uGloss)) * uGloss;
     float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0) * uGloss * 0.4;
     vec3 rgb = base * (mix(vec3(0.30, 0.28, 0.27), vec3(0.52, 0.55, 0.62), sky) * uAmbient + wrap * vec3(0.80, 0.76, 0.70) * uAmbient) + (spec * 0.8 + fres) * uAmbient;
-    rgb = mix(rgb, base, uEmit) + emit;
+    rgb = mix(rgb, base, glow) + emit;
     alpha *= cut;
     o = vec4(rgb * alpha, alpha);
 }
