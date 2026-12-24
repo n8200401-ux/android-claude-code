@@ -410,3 +410,47 @@ class PetWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindo
         stage.ui { for (i in 0..2) bars[i].first.scaleX = v[i].coerceIn(0.03f, 1f) }
     }
 }
+
+class FittingWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindow<dev.prizma.mr.scene.FittingScene>(desk, "Примерка", if (narrow) 800 else 1240, if (narrow) 1090 else 850, if (narrow) 0.46f else 0.72f, dev.prizma.mr.scene.FittingScene::class.java, { dev.prizma.mr.scene.FittingScene(desk.stage) }) {
+    override val above get() = true
+    private lateinit var head: android.widget.TextView
+    private lateinit var note: android.widget.TextView
+    private lateinit var values: List<android.widget.TextView>
+    private var seen = -1
+
+    override fun build(ui: Ui): View = with(ui) {
+        val pieces = dev.prizma.scene.Piece.entries
+        head = text("", 19, bold = true, lines = 1)
+        note = text("", 14, Skin.MUTED, lines = 1)
+        values = List(3) { text("", 15, bold = true, lines = 1).apply { gravity = android.view.Gravity.CENTER } }
+        fun size(name: String, i: Int) = row(
+            round(R.drawable.ic_minus, if (narrow) 36 else 44) { step(i, -5) }, col(text(name, 12, Skin.MUTED).apply { gravity = android.view.Gravity.CENTER }, values[i], gap = 0).weight(), round(R.drawable.ic_plus, if (narrow) 36 else 44) { step(i, 5) }, gap = if (narrow) 1 else 6,
+        ).weight()
+        val shop = pieces.chunked(if (narrow) 3 else 5).map { l ->
+            row(*(l.map { p -> text(p.title, if (narrow) 14 else 15, lines = 1).apply { gravity = android.view.Gravity.CENTER; minHeight = dp(if (narrow) 40 else 46); background = states(Skin.CARD, Skin.CARD_HOT, 14); pad(4, 6) }.tap { act { it.add(p) } }.weight() } + List((if (narrow) 3 else 5) - l.size) { space() }).toTypedArray(), gap = 7)
+        }
+        val paint = swatches(IntArray(dev.prizma.scene.Furniture.COLORS.size) { dev.prizma.scene.Furniture.COLORS[it] or (255 shl 24) }, -1, if (narrow) 38 else 42, if (narrow) 6 else 8, 8) { k -> act { s -> s.change { _, i -> i.color = dev.prizma.scene.Furniture.COLORS[k]; i.version++ } } }
+        val turn = row(button("", R.drawable.ic_undo) { act { s -> s.change { f, i -> f.turn(i, Math.toRadians(15.0).toFloat()) } } }, button("90°") { act { s -> s.change { f, i -> f.turn(i, Math.toRadians(90.0).toFloat()) } } }, gap = 8)
+        val drop = button("Убрать", color = Skin.RED) { act { s -> s.change { f, i -> f.remove(i) } } }
+        val clear = button("", R.drawable.ic_trash) { act { it.clear() } }
+        val marks = chips(listOf("Размеры", "Чисто"), 0) { k -> act { it.sizes = k == 0 } }
+        val sizes = row(size(if (narrow) "Шир" else "Ширина", 0), size(if (narrow) "Выс" else "Высота", 1), size(if (narrow) "Глуб" else "Глубина", 2), gap = if (narrow) 6 else 16)
+        if (narrow) page(row(head), *shop.toTypedArray(), sizes, paint, row(turn, space(), drop, clear, gap = 8), note, gap = 9)
+        else page(row(head, space(), marks), *shop.toTypedArray(), sizes, row(paint, space(), turn, gap = 10), row(note.weight(), drop, clear, gap = 10), gap = 12)
+    }
+
+    private fun step(axis: Int, by: Int) = act { s -> s.change { f, i -> f.resize(i, if (axis == 0) by else 0, if (axis == 1) by else 0, if (axis == 2) by else 0) }; show(s) }
+    override fun second() = act { show(it) }
+
+    private fun show(s: dev.prizma.mr.scene.FittingScene) {
+        val i = s.fit.chosen
+        val v = i?.let { listOf(it.w, it.h, it.d) }?.map { "${(it * 100).toInt() + if (it * 100 % 1 > 0.5f) 1 else 0}" }
+        val name = i?.piece?.title ?: "Выбери вещь"
+        val say = when { i == null -> "Нажми на вещь: она встанет перед тобой в настоящий размер."
+            s.fit.clashes(i) -> "Не помещается: стоит в другой вещи."
+            i.piece == dev.prizma.scene.Piece.TV -> "Диагональ ${i.inches} дюймов. Веди по стене."
+            else -> "Веди по полу. Второй палец или рука поворачивает." }
+        val red = i != null && s.fit.clashes(i)
+        stage.ui { head.text = name; note.text = say; note.setTextColor(if (red) Skin.RED else Skin.MUTED); for (k in 0..2) values[k].text = v?.get(k) ?: "–" }
+    }
+}

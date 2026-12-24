@@ -370,6 +370,27 @@ class ToolPlay : BenchCase() {
         bench(w = 720, h = 1440, rotation = 0).run { look(-25f); cmd("clear;car", 60); shot("p_guide") }
     }
 
+    /** Мебель в настоящий размер: добавить, вести по полу, повернуть, упереть в стену, не влезть. */
+    @Test fun fitting() {
+        val cls = dev.prizma.mr.scene.FittingScene::class.java
+        bench().run {
+            look(16f); cmd("clear;fit", 70); shot("fit_start"); whole()
+            val s = stage.scene(cls)!!; val f = s.fit; val w = window<dev.prizma.mr.ui.FittingWindow>()!!
+            val sofa = f.items.single(); val was = sofa.pos
+            val (a, b) = onScreen(sofa.pos + Vec3.UP * 0.35f + sofa.front * (sofa.d / 2)); val (c, d) = onScreen(sofa.pos + Vec3.UP * 0.35f + sofa.front * (sofa.d / 2 + 0.4f) + Vec3(0.3f, 0f, 0f))
+            for (i in 0..20) { stage.setTouches(listOf(dev.prizma.mr.Stage.Touch(3, a + (c - a) * i / 20, b + (d - b) * i / 20))); step(1) }
+            shot("fit_drag"); stage.setTouches(emptyList()); step(3)
+            assertTrue((sofa.pos - was).length > 0.25f, "диван поехал: $was ${sofa.pos}")
+            tap(w, "Шкаф"); step(20); assertEquals(2, f.items.size); assertTrue(!f.clashes(f.chosen!!), "встал рядом"); shot("fit_two")
+            f.slide(f.chosen!!, sofa.pos); step(70); shot("fit_clash"); assertTrue(f.clashes(sofa))
+            tap(w, "Убрать"); step(5); assertEquals(1, f.items.size)
+            w.close(); step(5); cmd("fit", 20); assertEquals(1, stage.scene(cls)!!.fit.items.size, "расстановка сохранилась")
+        }
+        for ((k, set) in listOf("bed,plant", "wardrobe,dresser", "shelf,armchair,lamp", "table,chair,rug", "fridge,box", "tv").withIndex()) bench().run { look(16f); cmd("clear;fit $set", 70); shot("fit_set$k") }
+        bench(stereo = true).run { look(18f); cmd("clear;fit sofa,lamp", 60); shot("fit_stereo") }
+        bench(w = 720, h = 1440, rotation = 0).run { look(16f); cmd("clear;fit sofa", 70); shot("p_fit"); whole() }
+    }
+
     private fun Bench.watch(above: Float = 0f, side: Float = 0f) {
         val c = stage.scene(dev.prizma.mr.scene.PetScene::class.java)!!.cat
         val d = c.pos + Vec3.UP * 0.12f - room.head.pos

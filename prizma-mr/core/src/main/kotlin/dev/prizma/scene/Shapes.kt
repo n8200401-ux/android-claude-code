@@ -45,6 +45,25 @@ class MeshBuilder {
         quad(p(0), p(4), p(6), p(2)); quad(p(1), p(3), p(7), p(5))
     }
 
+    /** Ящик со скруглёнными рёбрами радиуса [r]: подушка, столешница, дверца. */
+    fun soft(lo: Vec3, hi: Vec3, r: Float, seg: Int = 3) = apply {
+        val c = (lo + hi) * 0.5f; val h = (hi - lo) * 0.5f
+        val q = minOf(r, h.x * 0.98f, minOf(h.y, h.z) * 0.98f)
+        val rows = 2 * (seg + 1); val cols = 4 * (seg + 1)
+        fun p(i: Int, j: Int): Vec3 {
+            val up = i > seg
+            val lat = PI.toFloat() / 2 * if (up) (i - seg - 1) / seg.toFloat() else i / seg.toFloat() - 1
+            val k = (j % cols) / (seg + 1); val lon = PI.toFloat() / 2 * (k + (j % cols) % (seg + 1) / seg.toFloat())
+            val mid = PI.toFloat() / 2 * (k + 0.5f)
+            fun s(v: Float) = if (v > 0) 1f else -1f
+            return c + Vec3(s(sin(mid)) * (h.x - q) + q * cos(lat) * sin(lon), (if (up) 1f else -1f) * (h.y - q) + q * sin(lat), s(cos(mid)) * (h.z - q) + q * cos(lat) * cos(lon))
+        }
+        for (i in 0 until rows - 1) for (j in 0 until cols) quad(p(i, j), p(i, j + 1), p(i + 1, j + 1), p(i + 1, j))
+        val e = seg + 1
+        quad(p(rows - 1, 0), p(rows - 1, e), p(rows - 1, 2 * e), p(rows - 1, 3 * e))
+        quad(p(0, 3 * e), p(0, 2 * e), p(0, e), p(0, 0))
+    }
+
     /** Кусок кольца от угла [a0] до [a1]. */
     fun arc(rIn: Float, rOut: Float, y0: Float, y1: Float, a0: Float, a1: Float, steps: Int = 4) = apply {
         fun p(r: Float, y: Float, a: Float) = Vec3(r * sin(a), y, r * cos(a))

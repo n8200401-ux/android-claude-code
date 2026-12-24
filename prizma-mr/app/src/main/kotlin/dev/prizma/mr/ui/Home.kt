@@ -109,6 +109,7 @@ class HomeWindow(desk: Desk, private val wide: Boolean = desk.side) : AppWindow(
                 a("Погода", R.drawable.ic_rain, Skin.BLUE) { d -> d.single { WeatherWindow(d) } },
                 a("Часы", R.drawable.ic_clock, Skin.GREEN) { d -> d.single { ClockWindow(d) } },
                 a("Заметки", R.drawable.ic_keyboard, Skin.AMBER) { d -> d.open(NoteWindow(d)) },
+                a("Примерка", R.drawable.ic_sofa, Skin.VIOLET) { d -> d.single { FittingWindow(d) } },
                 a("Лупа", R.drawable.ic_zoom, Skin.BLUE) { d -> LoupeWindow.show(d) },
                 a("Субтитры", R.drawable.ic_captions, Skin.RED) { d -> d.single { CaptionsWindow(d) } },
                 a("Рулетка", R.drawable.ic_ruler, Skin.GREEN) { d -> d.single { RulerWindow(d) } },
