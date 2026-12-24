@@ -54,6 +54,7 @@ object Debug {
             "car" -> desk.open(CarWindow(desk)).also { w -> w.act { s -> s.big = a == "1" } }
             "check" -> desk.open(CheckWindow(desk))
             "crash" -> stage.main.post { throw IllegalStateException("проверка сбоя") }
+            "pet" -> desk.open(PetWindow(desk)).also { w -> w.act { s -> a.toIntOrNull()?.let { s.dress(dev.prizma.scene.Coat.entries[it % 5]); s.kitten = it >= 5 } } }
             "breath" -> desk.open(BreathWindow(desk))
             "reader" -> desk.open(ReaderWindow(desk)).let { w -> if (a.isNotEmpty()) w.show(dev.prizma.book.Book.read("Проба.txt", (0 until a.toInt()).joinToString("\n") { if (it % 40 == 0) "Глава ${it / 40 + 1}" else "Это абзац номер $it. " + "Утро было ясным, и лес просыпался медленно, словно не хотел отпускать ночь. ".repeat(it % 4 + 1) }.toByteArray()), "проба") }
             "nature" -> desk.single { NatureWindow(desk) }

@@ -60,6 +60,40 @@ object Synth {
     /** Взрыв: гул и шипение, которое глохнет. */
     fun boom(): ShortArray { var low = 0f; return render(0.5f) { t, r -> low += (r - low) * (0.03f + 0.35f * exp(-t * 14)); low * exp(-t * 7) * 1.5f + sin(TAU * (70f - 50f * t) * t) * exp(-t * 9) * 0.55f } }
 
+    /** «Мяу»: голос скользит вверх и вниз, а рот открывается и закрывается (форманты). */
+    fun meow(): ShortArray {
+        var phase = 0f
+        return render(0.62f) { t, r ->
+            val k = t / 0.62f
+            val f0 = if (k < 0.3f) 480f + 260f * sin(k / 0.3f * TAU / 4) else 740f - 330f * (k - 0.3f) / 0.7f
+            phase += f0 / RATE
+            val open = sin((k * 1.15f).coerceAtMost(1f) * TAU / 2)
+            val f1 = 480f + 620f * open; val f2 = 2300f - 900f * k
+            var s = 0f
+            for (n in 1..14) {
+                val f = f0 * n
+                val a = exp(-((f - f1) / 330f) * ((f - f1) / 330f)) + 0.55f * exp(-((f - f2) / 420f) * ((f - f2) / 420f)) + 0.10f / n
+                s += a * sin(TAU * phase * n)
+            }
+            val env = minOf(1f, t * 14) * minOf(1f, (0.62f - t) * 7)
+            (s * 0.34f + r * 0.012f) * env
+        }
+    }
+
+    /** Мурлыканье: 26 толчков в секунду, на вдохе чуть выше, чем на выдохе. */
+    fun purr(): ShortArray {
+        var low = 0f; var lower = 0f; var phase = 0f
+        return render(1.2f) { t, r ->
+            val breath = if (t < 0.55f) 1.12f else 0.94f
+            phase += 26f * breath / RATE
+            val p = phase % 1f
+            low += (r - low) * 0.045f; lower += (low - lower) * 0.09f
+            val beat = exp(-p * 7f)
+            val env = minOf(1f, t * 9) * minOf(1f, (1.2f - t) * 9)
+            (lower * 5.2f * beat + sin(TAU * 78f * breath * t) * beat * 0.16f) * env * (if (t in 0.5f..0.6f) 0.45f else 1f)
+        }
+    }
+
     private const val TAU = 2 * PI.toFloat()
 
     private fun render(seconds: Float, f: (Float, Float) -> Float): ShortArray {

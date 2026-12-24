@@ -243,6 +243,16 @@ class TintedMesh {
         check(v.size / 10 < 65536)
     }
 
+    /** Цвет каждой вершины решает [paint] по её месту: так рисуются полоски и пятна. */
+    fun add(s: Shape, light: Float = 1f, paint: (Vec3) -> Int) = apply {
+        val at = v.size + 6
+        add(s, 0, light)
+        for (i in 0 until s.vertices.size / 6) {
+            val c = paint(Vec3(s.vertices[i * 6], s.vertices[i * 6 + 1], s.vertices[i * 6 + 2]))
+            for (q in 0..2) v[at + i * 10 + q] = (c shr (16 - 8 * q) and 255) / 255f
+        }
+    }
+
     val vertices get() = v.toFloatArray()
     val indices get() = idx.toShortArray()
 }

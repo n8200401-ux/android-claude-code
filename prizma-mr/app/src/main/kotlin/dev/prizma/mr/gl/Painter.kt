@@ -54,6 +54,7 @@ object Style {
     const val FISH = 7
     const val BLOCK = 8
     const val TINT = 9
+    const val FUR = 10
 }
 
 /** Рисует всё виртуальное. Живёт в потоке рендера. */

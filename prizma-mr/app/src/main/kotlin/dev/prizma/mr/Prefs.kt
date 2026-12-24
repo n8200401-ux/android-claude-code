@@ -90,6 +90,9 @@ class Prefs(context: Context) {
     /** Сбои до этого времени человек уже видел. */
     var crashSeen by S("crashSeen", "0")
 
+    /** Питомец: окрас, рост, сытость, радость, бодрость, когда виделись, имя. */
+    var pet by S("pet", "")
+
     /** Сколько звёзд собрала машинка за заезд. */
     var carBest by I("carBest", 0)
 
@@ -101,6 +104,9 @@ class Prefs(context: Context) {
     var tutorialDone by B("tutorial", false)
 
     var browserHome by S("home", "https://duckduckgo.com")
+    /** Меню: открытая вкладка и последние запуски. */
+    var menuTab by I("menuTab", 0)
+    var recent by S("recent", "Браузер|Шахматы|Питомец|Портал|Кино и фото")
     var bookmarks by S("bookmarks", "")
     var notes by S("notes", "[]")
     var textScale by I("textScale", 100)

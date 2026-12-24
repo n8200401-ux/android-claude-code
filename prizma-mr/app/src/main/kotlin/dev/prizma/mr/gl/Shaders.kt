@@ -528,7 +528,9 @@ void main() {
     vLocal = aPos;
     vFacet = aNormal;
     vTint = aTint;
-    vNormal = mat3(uModel) * aNormal;
+    // Вытянутый предмет: нормаль растягивается наоборот, иначе свет ложится неверно.
+    mat3 m = mat3(uModel);
+    vNormal = normalize(m * (aNormal / max(vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])), 1e-9)));
     gl_Position = uViewProj * w;
 }
 """
@@ -615,6 +617,17 @@ void main() {
         // Цвет задан в самой сетке: ёлка, игрушки, машинка.
         base = vTint.rgb * min(vTint.a, 1.0);
         if (vTint.a > 1.5) glow = 0.9;
+    }
+    if (uStyle == 10) {
+        // Шерсть: тонкие пряди вдоль тела и мягкий светлый край.
+        vec3 q = uParam > 0.5 ? vLocal * vec3(7.0, 6.0, 7.0) : vLocal * vec3(340.0, 340.0, 95.0);
+        float s = noise(q) * 0.65 + noise(q * 2.3 + 5.0) * 0.35;
+        // Издали отдельные волоски мельче точки экрана и только рябят.
+        float near = 1.0 - smoothstep(0.35, 1.1, max(length(dFdx(q)), length(dFdy(q))));
+        s = mix(0.5, s, near);
+        base = vTint.rgb * (0.70 + 0.42 * s);
+        n = normalize(n + (vec3(noise(q + 7.0), noise(q + 19.0), noise(q + 31.0)) - 0.5) * 0.6 * near);
+        base += (vTint.rgb * 0.5 + 0.1) * pow(1.0 - max(dot(normalize(vNormal), v), 0.0), 3.0) * 0.4;
     }
     if (uStyle == 8) {
         // Кубики: свой цвет у каждого и скруглённые на вид рёбра.

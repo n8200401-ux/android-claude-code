@@ -116,13 +116,13 @@ class Ui(val context: Context, private val window: AppWindow? = null) {
     }.tap(block)
 
     /** Плитка запуска: цветной значок и подпись. */
-    fun tile(label: String, icon: Int, color: Int, block: () -> Unit) = col(
+    fun tile(label: String, icon: Int, color: Int, big: Boolean = false, block: () -> Unit) = col(
         FrameLayout(context).apply {
             background = box((color and 0xFFFFFF) or 0x33000000, 18)
-            addView(icon(icon, 30, color), FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER))
-            layoutParams = LinearLayout.LayoutParams(dp(60), dp(60))
+            (if (big) 38 else 30).let { n -> addView(icon(icon, n, color), FrameLayout.LayoutParams(dp(n), dp(n), Gravity.CENTER)) }
+            layoutParams = LinearLayout.LayoutParams(dp(if (big) 76 else 60), dp(if (big) 76 else 60))
         },
-        text(label, 14, Skin.TEXT, lines = 1).apply { gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(WRAP, WRAP) }, gap = 8,
+        text(label, if (big) 16 else 14, Skin.TEXT, lines = 1).apply { gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(WRAP, WRAP) }, gap = 8,
     ) {
         gravity = Gravity.CENTER
         background = states(0, Skin.CARD, 20)

@@ -27,7 +27,7 @@ class TouchPlay : BenchCase() {
     fun `касанием открывается окно из меню`() {
         bench().run {
             cmd("clear;home")
-            tap(window<HomeWindow>()!!, "Шахматы")
+            tap(tile("Шахматы"))
             assertNotNull(window<ChessWindow>())
             assertNull(window<HomeWindow>(), "меню закрылось само")
             tap(window<ChessWindow>()!!, "Вдвоём на одном телефоне")
@@ -266,7 +266,7 @@ class ToolPlay : BenchCase() {
         bench().run { look(24f); cmd("clear;blocks 1,Замок", 20); shot("blocks_castle"); cmd("clear;blocks 1,Кот", 20); shot("blocks_cat") }
         bench(stereo = true).run { cmd("clear;blocks 2,Домик", 20); shot("blocks_life"); look(20f); cmd("clear;blocks 0,Ракета", 20); shot("blocks_rocket") }
         bench(w = 720, h = 1440, rotation = 0).run { look(10f); cmd("clear;blocks 0,Ёлка", 20); shot("p_blocks"); whole(); cmd("clear;home", 20); shot("p_home"); whole() }
-        bench().run { cmd("clear;home", 20); shot("home28"); whole() }
+        bench().run { for (t in HomeWindow.TABS.indices) { stage.prefs.menuTab = t; cmd("clear;home", 20); shot("home_tab$t"); whole() } }
     }
 
     /** Ёлка, подарок, ракета в пустоту и полночь по заказу. */
@@ -280,7 +280,7 @@ class ToolPlay : BenchCase() {
             tap(w, "Полночь"); step(60 * 5); shot("holiday_count"); step(60 * 8); shot("holiday_midnight"); step(25); shot("holiday_more")
             tap(w, "Лёд"); tap(w, "Метель"); step(60); shot("holiday_ice")
             // Меню видно и нажимается поверх ёлки.
-            cmd("home", 15); shot("holiday_menu"); tap(button(window<HomeWindow>()!!, "Мячи")); step(12)
+            cmd("home", 15); shot("holiday_menu"); tap(tile("Мячи")); step(12)
             assertTrue(desk.windows.any { it.title == "Мячи" }, "меню поверх ёлки: ${desk.windows.map { it.title }}")
         }
         bench(stereo = true).run { cmd("clear;holiday", 60); shot("holiday_stereo"); look(24f); cmd("clear;holiday 0,2,1", 60); shot("holiday_table") }
@@ -370,6 +370,42 @@ class ToolPlay : BenchCase() {
         bench(w = 720, h = 1440, rotation = 0).run { look(-25f); cmd("clear;car", 60); shot("p_guide") }
     }
 
+    private fun Bench.watch(above: Float = 0f, side: Float = 0f) {
+        val c = stage.scene(dev.prizma.mr.scene.PetScene::class.java)!!.cat
+        val d = c.pos + Vec3.UP * 0.12f - room.head.pos
+        look(Math.toDegrees(kotlin.math.atan2(-d.y, kotlin.math.hypot(d.x, d.z)).toDouble()).toFloat() + above, Math.toDegrees(kotlin.math.atan2(d.x, -d.z).toDouble()).toFloat() + side); step(1)
+    }
+
+    /** Кот: лазер на полу, ласка, миска, мячик, окрасы. */
+    @Test fun pet() {
+        val cls = dev.prizma.mr.scene.PetScene::class.java
+        bench().run {
+            look(20f); cmd("clear;pet", 30); whole(); watch(); shot("pet_start")
+            val s = stage.scene(cls)!!; val c = s.cat
+            fun hold(at: Vec3, n: Int) { val (a, b) = onScreen(at); stage.setTouches(listOf(dev.prizma.mr.Stage.Touch(3, a, b))); step(n) }
+            hold(s.outer(c.body.pos), 90); assertEquals(dev.prizma.scene.Cat.Act.PET, c.act, "гладят"); shot("pet_purr")
+            stage.setTouches(emptyList()); step(10)
+            val spot = c.pos + Vec3(0.3f, 0f, 0.1f); hold(spot, 40); shot("pet_laser"); hold(spot, 80)
+            assertTrue(kotlin.math.hypot(c.pos.x - spot.x, c.pos.z - spot.z) < 0.35f, "поймал точку: ${c.pos} и $spot"); shot("pet_pounce")
+            stage.setTouches(emptyList()); step(5)
+            val w = window<dev.prizma.mr.ui.PetWindow>()!!
+            c.food = 0.4f; tap(w, "Покормить"); step(170); watch(); shot("pet_eat"); assertTrue(c.bowl == null || dev.prizma.core.distance(c.head.pos, c.bowl!!) < 0.16f, "мордочка в миске: ${dev.prizma.core.distance(c.head.pos, c.bowl!!)}"); assertTrue(c.food > 0.42f, "ест: ${c.food} ${c.act}")
+            c.food = 1f; step(120); look(20f); step(2); tap(w, "Мячик"); step(130); watch(); shot("pet_ball"); assertEquals(dev.prizma.scene.Cat.Act.FETCH, c.act)
+            var n = 0; while (!c.carrying && n++ < 40) step(10); assertTrue(c.carrying, "взял мячик"); step(12); watch(); shot("pet_carry")
+            n = 0; while (c.carrying && n++ < 80) step(10); step(30); watch(); shot("pet_gave"); assertTrue(!c.carrying, "принёс")
+            s.sleep(); step(180); watch(); shot("pet_sleep"); assertEquals(dev.prizma.scene.Cat.Act.SLEEP, c.act)
+        }
+        bench().run {
+            look(20f)
+            for (k in 1..5) { cmd("clear;pet $k", 20); step(40); watch(side = -4f); shot("pet_coat$k") }
+            val c = stage.scene(cls)!!.cat; c.food = 0.1f
+            val seen = HashSet<dev.prizma.scene.Cat.Act>()
+            repeat(700) { step(3); if (seen.add(c.act)) { step(12); watch(); shot("pet_life_${c.act.name.lowercase()}") } }
+        }
+        bench(stereo = true).run { look(26f); cmd("clear;pet", 60); shot("pet_stereo") }
+        bench(w = 720, h = 1440, rotation = 0).run { look(20f); cmd("clear;pet", 60); shot("p_pet"); whole() }
+    }
+
     @Test fun breathing() { bench().run { cmd("clear;breath", 30); shot("breath_in"); whole(); step(220); shot("breath_full") } }
 
     @Test fun portraitTools() {
@@ -390,15 +426,12 @@ class ToolPlay : BenchCase() {
 
 /** Каждая плитка меню что-то открывает, а закрытие ничего не оставляет за собой. */
 class MenuPlay : BenchCase() {
-    private val names = listOf(
-        "Браузер", "YouTube", "Кино и фото", "Компьютер", "Кубики", "Праздник", "Пианино", "Машинка", "Книги", "Вторжение", "Дыхание", "Погода", "Часы", "Заметки", "Шахматы", "Ритм", "Хоккей", "Мячи",
-        "Шарики", "Рисование", "Аквариум", "Портал", "Звёзды", "Планеты", "Звуки", "Лупа", "Субтитры", "Рулетка",
-    )
+    private val names = HomeWindow.APPS.values.flatten().map { it.name }
 
     private fun all(stereo: Boolean) = bench(stereo = stereo).run {
         for (n in names) {
             cmd("clear;home")
-            val at = button(window<HomeWindow>()!!, n)
+            val at = tile(n)
             // В очках без рук: посмотреть на плитку и нажать кнопку громкости.
             if (stereo) { room.head = Pose(Quat.facing(room.head.pos - at), room.head.pos); step(6); stage.button = true; step(4); stage.button = false; step(3); look(0f) } else tap(at)
             step(12)
@@ -540,7 +573,7 @@ class HandPlay : BenchCase() {
     fun `взгляд и кнопка нажимают без рук`() {
         bench(stereo = true).run {
             cmd("clear;home")
-            val at = button(window<HomeWindow>()!!, "Браузер")
+            val at = tile("Браузер")
             val d = (at - room.head.pos).normalized()
             look(-Math.toDegrees(kotlin.math.asin(d.y).toDouble()).toFloat(), Math.toDegrees(kotlin.math.atan2(d.x, -d.z).toDouble()).toFloat())
             step(4); shot("play_gaze")
@@ -579,6 +612,18 @@ class HandPlay : BenchCase() {
             assertTrue(desk.windows.isEmpty() && stage.scenes.isEmpty())
         }
     }
+}
+
+/** Плитка меню: открывает нужную вкладку, как это сделал бы человек, и говорит, куда нажать. */
+internal fun Bench.tile(name: String): Vec3 {
+    val w = window<HomeWindow>()!!
+    val tab = HomeWindow.APPS.entries.first { e -> e.value.any { it.name == name } }.key
+    if (stage.prefs.menuTab != HomeWindow.TABS.indexOf(tab)) {
+        if (stage.prefs.stereo) { val was = room.head; val at = button(w, tab); room.head = Pose(Quat.facing(room.head.pos - at), room.head.pos); step(6); stage.button = true; step(4); stage.button = false; step(3); room.head = was }
+        else tap(button(w, tab))
+        step(5)
+    }
+    return button(w, name)
 }
 
 /** Окно целиком на экране. */

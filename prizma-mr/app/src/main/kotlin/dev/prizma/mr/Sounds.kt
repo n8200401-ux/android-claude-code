@@ -9,7 +9,7 @@ import dev.prizma.core.Synth
 
 /** Короткие звуки. Играют в своём потоке, чтобы рендер никогда не ждал звуковую карту. */
 class Sounds(private val prefs: Prefs) {
-    enum class Id { TICK, KNOCK, TAKE, POP, BOUNCE, CHIME, ALERT, ZAP, BOOM }
+    enum class Id { TICK, KNOCK, TAKE, POP, BOUNCE, CHIME, ALERT, ZAP, BOOM, MEOW, PURR }
 
     private val thread = HandlerThread("sounds").also { it.start() }
     private val handler = Handler(thread.looper)
@@ -29,6 +29,8 @@ class Sounds(private val prefs: Prefs) {
                     Id.ALERT -> Synth.alert()
                     Id.ZAP -> Synth.zap()
                     Id.BOOM -> Synth.boom()
+                    Id.MEOW -> Synth.meow()
+                    Id.PURR -> Synth.purr()
                 }
                 tracks[id] = Array(if (id == Id.POP || id == Id.BOUNCE || id == Id.ZAP || id == Id.BOOM) 3 else 2) {
                     AudioTrack.Builder()

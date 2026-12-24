@@ -373,3 +373,40 @@ class CarWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindo
         else page(row(go, free, space(), where), row(paint, space(), text("Рекорд: ${prefs.carBest}", 16, Skin.MUTED)), hint, gap = 14)
     }
 }
+
+class PetWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindow<dev.prizma.mr.scene.PetScene>(desk, "Питомец", if (narrow) 800 else 1240, if (narrow) 1000 else 610, if (narrow) 0.46f else 0.70f, dev.prizma.mr.scene.PetScene::class.java, { dev.prizma.mr.scene.PetScene(desk.stage) }) {
+    override val above get() = true
+    private lateinit var bars: List<Pair<View, View>>
+    private lateinit var mood: android.widget.TextView
+
+    override fun build(ui: Ui): View = with(ui) {
+        val saved = prefs.pet.split('|')
+        val coats = dev.prizma.scene.Coat.entries
+        val made = listOf(Skin.AMBER, Skin.RED, Skin.BLUE).map { c ->
+            val fill = View(context).apply { background = box(c, 6); pivotX = 0f }
+            val back = android.widget.FrameLayout(context).apply { background = box(Skin.CARD, 6); clipToOutline = true; addView(fill, android.widget.FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH)) }
+            fill to back
+        }
+        bars = made.map { (f, b) -> f to b }
+        val meters = row(*listOf("Сытость", "Радость", "Бодрость").mapIndexed { i, s -> col(text(s, 13, Skin.MUTED), made[i].second.apply { layoutParams = LinearLayout.LayoutParams(Ui.MATCH, dp(10)) }, gap = 6).weight() }.toTypedArray(), gap = 14)
+        val feed = button("Покормить", primary = true) { act { it.feed() } }
+        val toss = button("Мячик", R.drawable.ic_ball) { act { it.toss() } }
+        val call = button("Ко мне") { act { it.call() } }
+        val sleep = button("Спать") { act { it.sleep() } }
+        val coat = chips(coats.map { it.title }.let { if (narrow) it.take(3) else it }, coats.indexOfFirst { it.name == saved[0] }.let { if (saved.size < 7) 0 else it }) { i -> act { it.dress(coats[i]) } }
+        val more = if (narrow) chips(coats.drop(3).map { it.title }, coats.indexOfFirst { it.name == saved[0] } - 3) { i -> act { it.dress(coats[i + 3]) } } else null
+        val age = chips(listOf("Кот", "Котёнок"), if (saved.getOrNull(1) == "1") 1 else 0) { i -> act { it.kitten = i == 1 } }
+        val named = Field(this, this@PetWindow, "Имя", saved.getOrNull(6).orEmpty(), 14) { }.apply { changed = { n -> act { it.name = n.trim() }; mood.text = called(n.trim()) }; layoutParams = LinearLayout.LayoutParams(dp(190), dp(48)) }
+        mood = text(called(saved.getOrNull(6).orEmpty()), 20, bold = true, lines = 1)
+        val hint = text("Погладь рукой или лучом. Посвети на пол, и кот погонится за точкой.", 14, Skin.MUTED)
+        if (narrow) page(row(mood.weight(), named, gap = 8), meters, row(feed, toss, gap = 8), row(call, sleep, gap = 8), coat, more!!, age, hint, gap = 13)
+        else page(row(mood.weight(), named, age), meters, row(feed, toss, call, sleep), coat, hint, gap = 14)
+    }
+
+    private fun called(n: String) = n.ifEmpty { "Твой кот" }
+
+    override fun second() = act { s ->
+        val v = floatArrayOf(s.cat.food, s.cat.joy, s.cat.energy)
+        stage.ui { for (i in 0..2) bars[i].first.scaleX = v[i].coerceIn(0.03f, 1f) }
+    }
+}
