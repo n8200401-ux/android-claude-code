@@ -269,6 +269,72 @@ class ToolPlay : BenchCase() {
         bench().run { cmd("clear;home", 20); shot("home28"); whole() }
     }
 
+    /** Ёлка, подарок, ракета в пустоту и полночь по заказу. */
+    @Test fun holiday() {
+        bench().run {
+            look(-4f); cmd("clear;holiday", 20); whole(); shot("holiday_floor")
+            val s = stage.scene(dev.prizma.mr.scene.HolidayScene::class.java)!!
+            tap(s.gift(1)); step(40); assertEquals(1, s.opened, "подарок открылся"); shot("holiday_gift")
+            tap(Vec3(1.2f, 1.9f, -3f)); assertTrue(s.flying > 0, "ракета взлетела"); step(62); assertTrue(s.flying > 40, "искр ${s.flying}"); shot("holiday_rocket")
+            val w = window<dev.prizma.mr.ui.HolidayWindow>()!!
+            tap(w, "Полночь"); step(60 * 5); shot("holiday_count"); step(60 * 8); shot("holiday_midnight"); step(25); shot("holiday_more")
+            tap(w, "Лёд"); tap(w, "Метель"); step(60); shot("holiday_ice")
+            // Меню видно и нажимается поверх ёлки.
+            cmd("home", 15); shot("holiday_menu"); tap(button(window<HomeWindow>()!!, "Мячи")); step(12)
+            assertTrue(desk.windows.any { it.title == "Мячи" }, "меню поверх ёлки: ${desk.windows.map { it.title }}")
+        }
+        bench(stereo = true).run { cmd("clear;holiday", 60); shot("holiday_stereo"); look(24f); cmd("clear;holiday 0,2,1", 60); shot("holiday_table") }
+        bench(w = 720, h = 1440, rotation = 0).run { cmd("clear;holiday", 40); shot("p_holiday"); whole() }
+    }
+
+    /** Учат «Звёздочку» касаниями: неверная клавиша, потом вся мелодия до оценки. */
+    @Test fun piano() {
+        bench().run {
+            look(30f); cmd("clear;piano", 20); whole()
+            val s = stage.scene(dev.prizma.mr.scene.PianoScene::class.java)!!
+            fun key(m: Int) { val (x, y) = onScreen(s.spot(m)); touch(x, y); step(2) }
+            key(61); shot("piano_free")
+            tap(window<dev.prizma.mr.ui.PianoWindow>()!!, "Звёздочка"); step(150)
+            val l = s.lesson!!
+            assertEquals(60, l.wanted?.midi); key(64); assertEquals(1, l.mistakes); shot("piano_wrong")
+            var guard = 0
+            while (l.hits < 8 && guard++ < 300) { val w = l.wanted; if (w != null && l.waiting) key(w.midi) else step(3) }
+            shot("piano_learn"); assertEquals(8, l.hits, "первые ноты касанием")
+            while (!l.done) { l.step(0.05f); l.wanted?.let { l.press(it.midi) } }
+            assertEquals(1, l.mistakes); assertEquals(l.song.notes.size, l.hits)
+            step(30); shot("piano_done")
+            tap(window<dev.prizma.mr.ui.PianoWindow>()!!, "Слушать"); step(240); shot("piano_listen")
+        }
+        bench(stereo = true).run { look(26f); cmd("clear;piano 1,1", 200); shot("piano_stereo") }
+        bench(w = 720, h = 1440, rotation = 0).run { look(16f); cmd("clear;piano 1,3", 200); shot("p_piano"); whole() }
+    }
+
+    /** Машинка едет к пальцу, слушается джойстика и собирает звёзды в заезде. */
+    @Test fun car() {
+        bench().run {
+            look(30f); cmd("clear;car", 20); whole(); shot("car_start")
+            val s = stage.scene(dev.prizma.mr.scene.CarScene::class.java)!!
+            fun hold(x: Float, z: Float, n: Int) { val (a, b) = onScreen(s.world(Vec3(x, 0f, z))); stage.setTouches(listOf(dev.prizma.mr.Stage.Touch(3, a, b))); step(n) }
+            hold(3f, 2f, 150); val at = s.car
+            assertTrue(kotlin.math.hypot(at.x - 3f, at.z - 2f) < 1f, "приехала в ${at.x} ${at.z}")
+            stage.setTouches(emptyList()); step(20)
+            tap(window<dev.prizma.mr.ui.CarWindow>()!!, "Заезд на время"); assertTrue(s.race.racing)
+            var n = 0
+            while (s.race.score < 2 && n++ < 60) { val q = s.race.stars.first { !it.turbo }; hold(q.x, q.z, 15); if (n == 4) shot("car_race") }
+            stage.setTouches(emptyList()); assertTrue(s.race.score >= 2, "звёзды собираются"); shot("car_star")
+            step(30); val from = s.car
+            stage.tilt(0.4f, 1f); step(40); shot("car_stick"); stage.tilt(0f, 0f)
+            assertTrue((s.car - from).length > 0.8f, "джойстик ведёт")
+        }
+        bench(stereo = true).run {
+            look(26f); cmd("clear;car", 60); shot("car_stereo"); look(16f); cmd("clear;car 1", 60); shot("car_floor")
+            // Без машинки джойстик листает окно, на которое смотрят.
+            look(0f); cmd("clear;settings", 30); val w = desk.windows.first(); stage.tilt(0f, -1f); step(30); stage.tilt(0f, 0f)
+            assertTrue((w.surface as BenchScreen).scrolled() > 50, "список прокрутился: ${(w.surface as BenchScreen).scrolled()}")
+        }
+        bench(w = 720, h = 1440, rotation = 0).run { look(18f); cmd("clear;car", 30); shot("p_car"); whole() }
+    }
+
     @Test fun breathing() { bench().run { cmd("clear;breath", 30); shot("breath_in"); whole(); step(220); shot("breath_full") } }
 
     @Test fun portraitTools() {
@@ -290,7 +356,7 @@ class ToolPlay : BenchCase() {
 /** Каждая плитка меню что-то открывает, а закрытие ничего не оставляет за собой. */
 class MenuPlay : BenchCase() {
     private val names = listOf(
-        "Браузер", "YouTube", "Кино и фото", "Компьютер", "Кубики", "Книги", "Вторжение", "Дыхание", "Погода", "Часы", "Заметки", "Шахматы", "Ритм", "Хоккей", "Мячи",
+        "Браузер", "YouTube", "Кино и фото", "Компьютер", "Кубики", "Праздник", "Пианино", "Машинка", "Книги", "Вторжение", "Дыхание", "Погода", "Часы", "Заметки", "Шахматы", "Ритм", "Хоккей", "Мячи",
         "Шарики", "Рисование", "Аквариум", "Портал", "Звёзды", "Планеты", "Звуки", "Лупа", "Субтитры", "Рулетка",
     )
 

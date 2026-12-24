@@ -230,6 +230,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         aims.clear()
         val tick = Tick(now6, sceneInputs.map { ScenePointer(it.id, it.ray, it.press, it.pinch, it.tip, interaction.cursor(it.id) != null || interaction.busy(it.id)) }, handTracker.hands, t.surfaces, dt, now, HashSet(), aims)
         for (s in scenes.toList()) s.update(tick)
+        stickScroll(dt)
         lastTarget = interaction.cursor(GAZE)?.let { it.region == Region.CONTENT || it.region == Region.CLOSE } ?: (GAZE in aims)
 
         light = lerp(light, t.light, 0.1f)
@@ -496,8 +497,10 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
 
     private fun drawWindows(windows: List<AppWindow>, textures: Map<AppWindow, Int>, eye: Eye) {
         val looked = (0..2).mapNotNull { interaction.cursor(it)?.panel }
-        for (w in windows.sortedByDescending { distance(it.panel.pose.pos, eye.pose.pos) }) {
+        for (w in windows.sortedWith(compareBy<AppWindow> { it.panel.top }.thenByDescending { distance(it.panel.pose.pos, eye.pose.pos) })) {
             val p = w.panel
+            // Меню видно всегда: ни ёлка, ни портал его не загородят.
+            if (p.top) glDisable(GL_DEPTH_TEST) else glEnable(GL_DEPTH_TEST)
             val tex = textures[w] ?: 0
             if (tex == 0) continue
             val soft = 0.10f * p.width.coerceAtMost(1.4f)
@@ -505,6 +508,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
             painter.panel(p.pose, p.width, p.height, tex, w.radius * p.width, 1f, w.view(eye), if (p.held) 1f else 0f)
             handles(p, p in looked || p.held)
         }
+        glEnable(GL_DEPTH_TEST)
     }
 
     private fun handles(p: Panel, near: Boolean) {
@@ -601,6 +605,24 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
             val m = android.graphics.Matrix().apply { setScale(1f, -1f) }
             done(Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, false))
         }.start()
+    }
+
+    // ---------- Джойстик ----------
+
+    /** Отклонение джойстика: вправо и вперёд, от -1 до 1. */
+    @Volatile var stick = 0f to 0f; private set
+
+    /** Пульт прислал новое положение. Если им не водят сцену, он прокручивает окно, на которое смотрят. */
+    fun tilt(x: Float, y: Float) { stick = x to y }
+
+    private fun stickScroll(dt: Float) {
+        val (x, y) = stick
+        if (kotlin.math.abs(y) < 0.2f && kotlin.math.abs(x) < 0.2f || scenes.any { it.wantsStick }) return
+        val c = interaction.cursor(GAZE) ?: interaction.cursor(1) ?: interaction.cursor(0) ?: return
+        if (c.region != Region.CONTENT) return
+        val w = desk.windows.firstOrNull { it.panel === c.panel } ?: return
+        val px = (c.x / c.panel.width + 0.5f) * c.panel.pxW; val py = (0.5f - c.y / c.panel.height) * c.panel.pxH
+        ui { w.surface?.scroll(px, py, x * dt * 14, y * dt * 14) }
     }
 
     companion object {

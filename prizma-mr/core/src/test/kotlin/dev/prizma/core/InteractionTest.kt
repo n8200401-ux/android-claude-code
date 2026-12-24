@@ -209,4 +209,13 @@ class InteractionTest {
         val flat = Layout.level(moved).forward
         assertTrue(angleBetween(flat, a.pose.pos - Vec3(2f, 0.1f, 1f)) < 0.06f)
     }
+
+    @Test
+    fun `меню нажимается, даже если другое окно стоит ближе`() {
+        val near = Panel(2, Layout.inFront(head, 0f, 0.8f, 0f), 1.2f, 1200, 750)
+        val i = at(0.1f, 0.05f)
+        assertEquals(2, step(i, panels = listOf(panel, near)).filterIsInstance<UiEvent.Hover>().single().panel)
+        panel.top = true
+        assertEquals(1, step(i, panels = listOf(panel, near)).filterIsInstance<UiEvent.Hover>().single().panel)
+    }
 }

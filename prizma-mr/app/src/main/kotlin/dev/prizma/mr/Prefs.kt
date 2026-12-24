@@ -81,6 +81,9 @@ class Prefs(context: Context) {
     var blocks by S("blocks", "")
     var blockSlot by I("blockSlot", 0)
 
+    /** Сколько звёзд собрала машинка за заезд. */
+    var carBest by I("carBest", 0)
+
     /** Рекорд в игре «Вторжение». */
     var invasion by I("invasion", 0)
     var playerName by S("name", "")

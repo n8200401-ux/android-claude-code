@@ -22,6 +22,8 @@ class Panel(val id: Int, pose: Pose, width: Float, val pxW: Int, val pxH: Int) {
     var resizable = true
     var closable = true
     var visible = true
+    /** Поверх всего, даже если что-то стоит ближе: главное меню. */
+    var top = false
     var minWidth = 0.35f
     var maxWidth = 4f
 
@@ -173,7 +175,7 @@ class Interaction {
 
     private fun handle(s: State, i: PointerInput, head: Pose, panels: List<Panel>, t: Long, out: MutableList<UiEvent>) {
         s.anchor = i.anchor
-        val hit = nearHit(s, i, panels) ?: rayHit(i.ray, panels)
+        val hit = nearHit(s, i, panels) ?: rayHit(i.ray, panels.filter { it.top }) ?: rayHit(i.ray, panels)
         val press = i.press || s.poke
         val pressStart = press && !s.press
         val fistStart = i.fist && !s.fist

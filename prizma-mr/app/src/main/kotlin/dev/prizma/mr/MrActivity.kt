@@ -229,6 +229,16 @@ class MrActivity : Activity() {
         stage.setTouches(if (e.actionMasked == MotionEvent.ACTION_CANCEL) emptyList() else (0 until e.pointerCount).filter { it != up }.map { Stage.Touch(e.getPointerId(it), e.getX(it), e.getY(it)) })
     }
 
+    private val arrows = HashSet<Int>()
+
+    /** Джойстик пульта или геймпада. */
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
+        if (!e.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK) || e.action != MotionEvent.ACTION_MOVE) return super.dispatchGenericMotionEvent(e)
+        fun axis(vararg a: Int) = a.map(e::getAxisValue).maxByOrNull { kotlin.math.abs(it) }!!.let { if (kotlin.math.abs(it) < 0.12f) 0f else it.coerceIn(-1f, 1f) }
+        stage.tilt(axis(MotionEvent.AXIS_X, MotionEvent.AXIS_HAT_X), -axis(MotionEvent.AXIS_Y, MotionEvent.AXIS_HAT_Y))
+        return true
+    }
+
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val down = e.action == KeyEvent.ACTION_DOWN
         when (e.keyCode) {
@@ -246,6 +256,12 @@ class MrActivity : Activity() {
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { stage.button = down; return true }
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_START -> { if (!down) desk.toggleHome(); return true }
             KeyEvent.KEYCODE_BUTTON_Y -> { if (!down) desk.recenter(); return true }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (down) arrows += e.keyCode else arrows -= e.keyCode
+                fun on(k: Int) = if (k in arrows) 1f else 0f
+                stage.tilt(on(KeyEvent.KEYCODE_DPAD_RIGHT) - on(KeyEvent.KEYCODE_DPAD_LEFT), on(KeyEvent.KEYCODE_DPAD_UP) - on(KeyEvent.KEYCODE_DPAD_DOWN))
+                return true
+            }
         }
         return super.dispatchKeyEvent(e)
     }

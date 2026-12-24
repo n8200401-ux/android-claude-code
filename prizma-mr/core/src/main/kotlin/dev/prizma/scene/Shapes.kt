@@ -227,3 +227,22 @@ object ChessShapes {
         -0.105f to 0.675f, -0.075f to 0.63f, -0.105f to 0.55f, -0.160f to 0.45f, -0.195f to 0.36f, -0.20f to 0.27f,
     )
 }
+
+/** Сетка из разноцветных кусков: 10 чисел на вершину (место, нормаль, цвет, яркость; больше 1.5 светится). */
+class TintedMesh {
+    private val v = ArrayList<Float>()
+    private val idx = ArrayList<Short>()
+
+    fun add(s: Shape, rgb: Int, light: Float = 1f) = apply {
+        val base = v.size / 10
+        for (i in s.vertices.indices step 6) {
+            for (q in 0..5) v += s.vertices[i + q]
+            v += (rgb shr 16 and 255) / 255f; v += (rgb shr 8 and 255) / 255f; v += (rgb and 255) / 255f; v += light
+        }
+        for (i in s.indices) idx += (base + (i.toInt() and 0xFFFF)).toShort()
+        check(v.size / 10 < 65536)
+    }
+
+    val vertices get() = v.toFloatArray()
+    val indices get() = idx.toShortArray()
+}

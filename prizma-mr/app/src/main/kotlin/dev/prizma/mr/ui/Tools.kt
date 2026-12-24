@@ -316,3 +316,60 @@ class BlocksWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWi
         else page(palette, row(tools, space(), undo), row(where, space(), sample, boom), row(text("Полка", 15, Skin.MUTED), shelf, hint.weight(), gap = 12), gap = 12)
     }
 }
+
+class HolidayWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindow<dev.prizma.mr.scene.HolidayScene>(desk, "Праздник", if (narrow) 800 else 1240, if (narrow) 960 else 640, if (narrow) 0.46f else 0.66f, dev.prizma.mr.scene.HolidayScene::class.java, { dev.prizma.mr.scene.HolidayScene(desk.stage) }) {
+    override val above get() = true
+
+    override fun build(ui: Ui): View = with(ui) {
+        val songs = listOf<dev.prizma.audio.Melody?>(null) + dev.prizma.audio.Melody.HOLIDAY
+        val where = chips(listOf("На полу", "На столе"), 0) { i -> act { it.big = i == 0 } }
+        val dress = chips(dev.prizma.mr.scene.HolidayScene.Dress.entries.map { it.title }, 0) { i -> act { it.dress = dev.prizma.mr.scene.HolidayScene.Dress.entries[i] } }
+        val lights = chips(listOf("Волна", "Бег", "Вспышки", "Свет"), 0) { i -> act { it.blink = i } }
+        val snow = chips(listOf("Без снега", "Снежок", "Метель"), 1) { i -> act { it.snow = i } }
+        val music = chips(listOf("Тихо", "Ёлочка", "Бубенцы", "Ночь"), 0) { i -> act { it.music(songs[i]) } }
+        val salute = button("Салют", R.drawable.ic_spark, primary = true) { act { it.salute() } }
+        val midnight = button("Полночь", R.drawable.ic_clock) { act { it.strikeMidnight() } }
+        val hint = text("Открывай подарки. Нажми в пустоту: взлетит ракета.", 14, Skin.MUTED)
+        if (narrow) page(row(salute, midnight, gap = 8), where, dress, lights, snow, music, hint, gap = 13)
+        else page(row(where, space(), salute, midnight), row(dress, space(), snow), row(lights), row(music), hint, gap = 12)
+    }
+}
+
+class PianoWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindow<dev.prizma.mr.scene.PianoScene>(desk, "Пианино", if (narrow) 800 else 1240, if (narrow) 1060 else 700, if (narrow) 0.46f else 0.66f, dev.prizma.mr.scene.PianoScene::class.java, { dev.prizma.mr.scene.PianoScene(desk.stage) }) {
+    override val above get() = true
+
+    override fun build(ui: Ui): View = with(ui) {
+        val modes = dev.prizma.mr.scene.PianoScene.Mode.entries
+        val songs = dev.prizma.audio.Melody.ALL
+        val short = listOf("Звёздочка", "Ёлочка", "К радости", "Бубенцы", "Тихая ночь", "К Элизе")
+        val all = col(gap = 12)
+        var song = 0
+        var mode = 0
+        // Выбрал мелодию в свободной игре: значит, хочет её разучить.
+        fun fill() {
+            all.removeAllViews()
+            all.addView(chips(modes.map { it.title }, mode) { i -> mode = i; act { it.set(modes[i], songs[song]) } })
+            for (part in songs.indices.chunked(if (narrow) 2 else 3)) all.addView(chips(part.map { short[it] }, if (mode > 0 && song in part) part.indexOf(song) else -1) { i -> song = part[i]; if (mode == 0) mode = 1; act { it.set(modes[mode], songs[song]) }; all.post { fill() } })
+        }
+        fill()
+        val timbres = dev.prizma.audio.Timbre.entries
+        val sound = chips(timbres.map { it.title }, 0) { i -> act { it.timbre(timbres[i]) } }
+        val hint = text("Пальцем по столу, щипком или касанием. В учёбе нота ждёт тебя.", 14, Skin.MUTED)
+        page(all, sound, chips(listOf("До ре ми", "Без подписей"), 0) { i -> act { it.names = i == 0 } }, hint, gap = 12)
+    }
+}
+
+class CarWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindow<dev.prizma.mr.scene.CarScene>(desk, "Машинка", if (narrow) 700 else 1240, if (narrow) 800 else 420, if (narrow) 0.36f else 0.66f, dev.prizma.mr.scene.CarScene::class.java, { dev.prizma.mr.scene.CarScene(desk.stage) }) {
+    override val above get() = true
+
+    override fun build(ui: Ui): View = with(ui) {
+        val colors = dev.prizma.mr.scene.CarScene.COLORS
+        val go = button("Заезд на время", R.drawable.ic_flag, primary = true) { act { it.go() } }
+        val free = button("Кататься") { act { it.stopRace() } }
+        val where = chips(listOf("На столе", "На полу"), 0) { i -> act { it.big = i == 1 } }
+        val paint = swatches(colors, 0, if (narrow) 36 else 40, if (narrow) 6 else 8) { i -> act { it.color = colors[i] } }
+        val hint = text("Покажи, куда ехать: пальцем, щипком или взглядом. Слушается и джойстика.", 14, Skin.MUTED)
+        if (narrow) page(row(go, free, gap = 8), where, paint, hint, gap = 16)
+        else page(row(go, free, space(), where), row(paint, space(), text("Рекорд: ${prefs.carBest}", 16, Skin.MUTED)), hint, gap = 14)
+    }
+}

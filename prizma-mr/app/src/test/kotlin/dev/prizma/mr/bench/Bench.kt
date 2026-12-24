@@ -69,6 +69,14 @@ class BenchScreen(context: Context, private val panel: Panel, dpi: Int, content:
         root.layout(0, 0, panel.pxW, panel.pxH)
     }
 
+    override fun scroll(x: Float, y: Float, dx: Float, dy: Float) { val e = dev.prizma.mr.ui.wheel(x, y, dx, dy); root.dispatchGenericMotionEvent(e); e.recycle() }
+
+    /** Насколько прокручен самый длинный список окна. */
+    fun scrolled(): Int {
+        fun walk(v: View): Int = maxOf(v.scrollY, if (v is android.view.ViewGroup) (0 until v.childCount).maxOfOrNull { walk(v.getChildAt(it)) } ?: 0 else 0)
+        return walk(root)
+    }
+
     /** Середина кнопки с такой надписью в точках окна. */
     fun find(text: String): Pair<Float, Float>? {
         layout()

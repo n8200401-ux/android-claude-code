@@ -14,7 +14,6 @@ import dev.prizma.mr.gl.Style
 import dev.prizma.mr.gl.model
 import dev.prizma.scene.Blocks
 import dev.prizma.scene.Cell
-import dev.prizma.scene.ChessTable
 import kotlin.random.Random
 
 /** Высота пола: самая низкая плоскость под ногами, а если её ещё не нашли, то по росту. */
@@ -72,10 +71,11 @@ class BlocksScene(stage: Stage) : Scene(stage) {
         stage.sounds.play(Sounds.Id.BOOM)
     }
 
-    private fun put(h: Pose): Pose {
+    private fun put(head: Pose): Pose {
+        val h = beside(head)
         val w = Blocks.N * size.cell
         val s = stage.tracker?.surfaces.orEmpty()
-        if (size == Size.TABLE) return ChessTable.place(h, 1, s, w)
+        if (size == Size.TABLE) return onTable(head, w)
         val f = Vec3(h.forward.x, 0f, h.forward.z).let { if (it.length < 0.2f) Vec3.FORWARD else it.normalized() }
         // В полный рост человек стоит у края площадки: домик рядом, и в него можно зайти.
         val at = h.pos + f * (w / 2 + if (size == Size.LIFE) -0.6f else 0.75f)

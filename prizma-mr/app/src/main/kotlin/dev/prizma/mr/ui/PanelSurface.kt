@@ -72,6 +72,14 @@ class SurfaceSource(private val pxW: Int, private val pxH: Int) : FrameSource {
 }
 
 /** Содержимое окна: кнопки, которые можно нажимать, и их картинка. */
+/** Событие колёсика мыши: его понимают и страницы браузера, и обычные списки. */
+fun wheel(x: Float, y: Float, dx: Float, dy: Float): MotionEvent {
+    val now = SystemClock.uptimeMillis()
+    val p = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
+    val c = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; setAxisValue(MotionEvent.AXIS_VSCROLL, dy); setAxisValue(MotionEvent.AXIS_HSCROLL, dx) }
+    return MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(p), arrayOf(c), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+}
+
 interface PanelScreen {
     val source: FrameSource
     fun down(x: Float, y: Float)
@@ -80,6 +88,8 @@ interface PanelScreen {
     fun cancel()
     fun hover(x: Float, y: Float)
     fun hoverExit()
+    /** Прокрутка колёсиком: столько щелчков вбок и вверх. */
+    fun scroll(x: Float, y: Float, dx: Float, dy: Float) {}
 
     /** Главный поток. Картинку после этого освобождает рендер. */
     fun close()
@@ -135,6 +145,8 @@ class PanelSurface(context: Context, private val panel: Panel, dpi: Int, content
         hovering = true
     }
     override fun hoverExit() { if (hovering) { hovering = false; send(MotionEvent.ACTION_HOVER_EXIT, -1f, -1f, InputDevice.SOURCE_MOUSE) } }
+
+    override fun scroll(x: Float, y: Float, dx: Float, dy: Float) { val e = wheel(x, y, dx, dy); window.window?.decorView?.dispatchGenericMotionEvent(e); e.recycle() }
 
     override fun close() {
         try { window.dismiss() } catch (_: Exception) {}

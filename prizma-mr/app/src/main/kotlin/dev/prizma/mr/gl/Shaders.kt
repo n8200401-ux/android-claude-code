@@ -350,6 +350,39 @@ void main() {
 }
 """
 
+    /** Точки в комнате: искры, снег, лампочки. Размер задан в метрах. */
+    const val DOTS_VS = HEAD + """
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aColor;
+layout(location=2) in float aSize;
+uniform mat4 uViewProj;
+uniform float uPixel;
+out vec4 vColor;
+out vec3 vWorld;
+void main() {
+    vWorld = aPos;
+    gl_Position = uViewProj * vec4(aPos, 1.0);
+    float px = aSize * uPixel / max(gl_Position.w, 0.05);
+    // Точка мельче пикселя не мигает, а просто бледнеет.
+    vColor = vec4(aColor.rgb, aColor.a * min(1.0, px * px / 3.0));
+    gl_PointSize = clamp(px, 1.8, 200.0);
+}
+"""
+    const val DOTS_FS = HEAD + P + HAND + """
+in vec3 vWorld;
+in vec4 vColor;
+uniform float uGlow;
+out vec4 o;
+void main() {
+    float r = length(gl_PointCoord - 0.5) * 2.0;
+    float a = vColor.a * (1.0 - hand(vWorld));
+    // Свет складывается с комнатой, снег её закрывает.
+    float core = 1.0 - smoothstep(0.16, 0.42, r), halo = pow(max(1.0 - r, 0.0), 2.0) * 0.55;
+    a *= uGlow > 0.5 ? max(core, halo) : 1.0 - smoothstep(0.55, 1.0, r);
+    o = vec4(vColor.rgb * a, a * (1.0 - uGlow));
+}
+"""
+
     /** Кисть поверх виртуальной сцены, где видео с камеры выключено. */
     const val HANDS_ONLY_FS = EXT + P + """
 uniform samplerExternalOES uTex;
@@ -578,6 +611,11 @@ void main() {
         base = mix(base, base * 0.75, smoothstep(0.02, 0.0, abs(vLocal.z + 0.48 - 0.2 * vLocal.y * vLocal.y)));
     }
     float glow = uEmit;
+    if (uStyle == 9) {
+        // Цвет задан в самой сетке: ёлка, игрушки, машинка.
+        base = vTint.rgb * min(vTint.a, 1.0);
+        if (vTint.a > 1.5) glow = 0.9;
+    }
     if (uStyle == 8) {
         // Кубики: свой цвет у каждого и скруглённые на вид рёбра.
         vec3 f = abs(fract(vLocal) - 0.5) * (1.0 - abs(vFacet));

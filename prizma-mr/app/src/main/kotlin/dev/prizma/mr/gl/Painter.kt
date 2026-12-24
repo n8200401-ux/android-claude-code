@@ -53,6 +53,7 @@ object Style {
     const val RING = 6
     const val FISH = 7
     const val BLOCK = 8
+    const val TINT = 9
 }
 
 /** Рисует всё виртуальное. Живёт в потоке рендера. */
@@ -69,6 +70,7 @@ class Painter {
     private val copy = Program("копия", Shaders.COPY_VS, Shaders.COPY_EXT_FS)
     private val loupe = Program("лупа", Shaders.LOUPE_VS, Shaders.LOUPE_FS)
     private val dome = Program("купол", Shaders.DOME_VS, Shaders.DOME_FS)
+    private val dots = Program("точки", Shaders.DOTS_VS, Shaders.DOTS_FS)
     private val hole = Program("проём", Shaders.WORLD_VS, Shaders.HOLE_FS)
     private val world = Program("мир", Shaders.SKY_VS, Shaders.WORLD_FS)
     private val lens = Program("линза", Shaders.LENS_VS, Shaders.LENS_FS)
@@ -187,6 +189,14 @@ class Painter {
         dome.set("uAlpha", alpha)
         mesh.draw()
         glEnable(GL_DEPTH_TEST)
+    }
+
+    /** Пачка точек [mesh]: место, цвет с прозрачностью, размер в метрах. [glow]: светятся, а не закрывают. */
+    fun dots(mesh: Mesh, glow: Boolean) {
+        common(dots, 0.05f)
+        dots.set("uPixel", eye.pixels / 0.01745f)
+        dots.set("uGlow", if (glow) 1f else 0f)
+        mesh.draw()
     }
 
     private fun sky(p: Program) {
@@ -391,7 +401,7 @@ class Painter {
     }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
 
-    fun text(s: String, argb: Int = -1, pill: Int = 0, size: Float = 54f): Label = labels.getOrPut("$argb/$pill/$size/$s") {
+    fun text(s: String, argb: Int = -1, pill: Int = 0, size: Float = 54f, plain: Boolean = false): Label = labels.getOrPut("$argb/$pill/$size/$plain/$s") {
         paint.textSize = size
         val lines = s.split('\n')
         val pad = if (pill != 0) size * 0.55f else size * 0.15f
@@ -403,7 +413,7 @@ class Painter {
         if (pill != 0) {
             paint.color = pill
             c.drawRoundRect(0f, 0f, b.width.toFloat(), b.height.toFloat(), size * 0.6f, size * 0.6f, paint)
-        } else paint.setShadowLayer(size * 0.12f, 0f, 0f, 0xC0000000.toInt())
+        } else if (!plain) paint.setShadowLayer(size * 0.12f, 0f, 0f, 0xC0000000.toInt())
         paint.color = argb
         for ((i, l) in lines.withIndex()) c.drawText(l, (b.width - paint.measureText(l)) / 2, pad * 0.4f + lh * i + size * 0.98f, paint)
         paint.clearShadowLayer()

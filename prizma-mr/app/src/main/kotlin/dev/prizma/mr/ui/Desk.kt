@@ -116,6 +116,7 @@ class Desk(val activity: MrActivity, val stage: Stage) {
         val h = home
         if (h != null) { close(h); return }
         val w = HomeWindow(this)
+        w.panel.top = true
         // Меню всегда встаёт прямо перед глазами, чуть ближе остальных окон.
         home = open(w, Layout.inFront(stage.head, 0f, fit(w, 1.05f), 0.03f, tilt = stage.tilt))
     }
