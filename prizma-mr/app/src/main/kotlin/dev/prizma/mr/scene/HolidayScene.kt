@@ -94,6 +94,7 @@ class HolidayScene(stage: Stage) : Scene(stage) {
         pose = Pose(Quat.facing(-f), Vec3(at.x, ground, at.z))
     }
 
+    override val focus get() = pose.pos + Vec3.UP * (if (big) 0.9f else 0.12f)
     override fun recenter(head: Pose) = place(head)
     internal fun world(v: Vec3) = pose.transform(v * height)
     internal fun gift(i: Int) = world(gifts[i].at + Vec3.UP * (gifts[i].size * 0.5f))

@@ -39,6 +39,10 @@ abstract class Scene(protected val stage: Stage) {
     /** Рисует то, что дальше всех предметов: небо, другой мир. [room] показывает комнату. */
     open fun backdrop(p: Painter, eye: Eye, room: () -> Unit) {}
 
+    /** Середина главной вещи. Если она встала за кадром, стрелка подскажет, куда смотреть. */
+    open val focus: Vec3? get() = null
+    val guide = dev.prizma.core.Guide()
+
     /** Два пальца это два игрока, а не масштаб окна. */
     open val twoTouches get() = false
 

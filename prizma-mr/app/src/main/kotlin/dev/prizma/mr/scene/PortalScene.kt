@@ -73,6 +73,7 @@ class PortalScene(stage: Stage) : Scene(stage) {
         glide = 0f
     }
 
+    override val focus get() = if (door.inside) null else pose.pos + Vec3.UP
     override fun recenter(head: Pose) = put(head)
 
     /** Войти или выйти, не вставая: дверь сама проезжает сквозь человека. */

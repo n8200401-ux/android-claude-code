@@ -101,7 +101,13 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
         val t = HandlerThread("camera").also { it.start() }
         thread = t
         val h = Handler(t.looper)
-        val r = ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 3)
+        val r = ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 4)
+        // Кадры забираются всегда, даже если руки выключены или распознавание занято: полная очередь останавливает
+        // камеру целиком, и комната на экране замирает.
+        r.setOnImageAvailableListener({ src ->
+            val i = try { src.acquireLatestImage() } catch (_: IllegalStateException) { null }
+            if (i != null) { if (running) newest.getAndSet(i)?.close() else i.close() }
+        }, h)
         reader = r
         val target = AndroidSurface(texture)
         try {
@@ -151,6 +157,7 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
         }
     }
 
+    private val newest = java.util.concurrent.atomic.AtomicReference<android.media.Image?>()
     private var request: CaptureRequest.Builder? = null
     private var capture: CameraCaptureSession? = null
     @Volatile private var lit = false
@@ -175,6 +182,7 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
         capture = null
         device?.close()
         device = null
+        newest.getAndSet(null)?.close()
         reader?.close()
         reader = null
         thread?.quitSafely()
@@ -204,8 +212,7 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
     private fun neck(q: Quat) = Pose(q, q.rotate(EYES) - EYES)
 
     override fun grabImage(): Pair<YuvFrame, CameraFrame>? {
-        val r = reader ?: return null
-        val img = try { r.acquireLatestImage() } catch (_: IllegalStateException) { null } ?: return null
+        val img = newest.getAndSet(null) ?: return null
         img.use {
             if (it.timestamp == grabbed) return null
             grabbed = it.timestamp

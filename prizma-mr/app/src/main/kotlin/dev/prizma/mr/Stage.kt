@@ -65,6 +65,21 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
     @Volatile var head = Pose(Quat.IDENTITY, Vec3.ZERO); private set
     @Volatile var fps = 0f; private set
 
+    /** Новых кадров с камеры в секунду. */
+    @Volatile var cameraFps = 0f; private set
+    private var cameraAt = 0L
+    private var cameraFrames = 0
+    private var cameraSince = 0L
+
+    /** Частота экрана и его длинная сторона в миллиметрах. */
+    @Volatile var refresh = 60f
+    val screenMm get() = if (ppmX > 0f && ppmY > 0f) maxOf(width / ppmX, height / ppmY) else 0f
+
+    /** Телефон горячий: пора рисовать проще. */
+    @Volatile var hot = false
+    val governor = dev.prizma.core.Governor()
+    val handCount get() = handTracker.hands.size
+
     /** Сколько видно от середины взгляда вбок и вниз: тангенсы углов. По ним новые окна встают целиком на экран. */
     @Volatile var viewX = 0.7f; private set
     @Volatile var viewY = 0.4f; private set
@@ -202,6 +217,9 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
             glClear(GL_COLOR_BUFFER_BIT)
             return
         }
+        if (raw.timeNs != cameraAt) { cameraAt = raw.timeNs; cameraFrames++ }
+        if (now - cameraSince > 1_000_000_000L) { cameraFps = cameraFrames * 1e9f / (now - cameraSince); cameraFrames = 0; cameraSince = now }
+        if (prefs.smooth && painter.time > 6f) governor.step(fps, minOf(refresh, 60f), hot, dt)
         val f = hold(raw)
         val stereo = prefs.stereo
         val turn = (t.sensorOrientation - rotation * 90).toFloat().toRad()
@@ -230,6 +248,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         aims.clear()
         val tick = Tick(now6, sceneInputs.map { ScenePointer(it.id, it.ray, it.press, it.pinch, it.tip, interaction.cursor(it.id) != null || interaction.busy(it.id)) }, handTracker.hands, t.surfaces, dt, now, HashSet(), aims)
         for (s in scenes.toList()) s.update(tick)
+        for (s in scenes) s.guide.step(now6, s.focus, viewX, viewY, dt)
         stickScroll(dt)
         lastTarget = interaction.cursor(GAZE)?.let { it.region == Region.CONTENT || it.region == Region.CLOSE } ?: (GAZE in aims)
 
@@ -366,7 +385,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         if (!prefs.stereo || t != 0f || lying) Layout.center(head, p, t)
         lying = prefs.stereo && t != 0f
         panorama?.let { it.yaw = 0f; it.yaw = -yawOf(head) }
-        for (s in scenes) s.recenter(head)
+        for (s in scenes) { s.recenter(head); s.guide.reset() }
     }
 
     /**
@@ -402,10 +421,11 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
     }
 
     private fun build(stereo: Boolean) {
-        val key = "$stereo/$width/$height/${prefs.revision}"
+        val ease = if (prefs.smooth) governor.scale else 1f
+        val key = "$stereo/$width/$height/${prefs.revision}/$ease"
         if (key == builtFor) return
         builtFor = key
-        val q = prefs.quality.coerceIn(0.4f, 1.4f)
+        val q = (prefs.quality * ease).coerceIn(0.4f, 1.4f)
         val size = if (stereo) {
             val m = LensModel(prefs.viewer, Screen(width, height, ppmX, ppmY), prefs.vertical)
             lens = m
@@ -478,6 +498,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
             painter.blend(true)
             drawWindows(windows, textures, eye)
             drawPointers(inputs, eye, stereo)
+            drawGuide(eye)
             drawToast(eye, dt)
             if (virtual) painter.handsOnTop(mesh, t.textureId)
             painter.blend(false)
@@ -556,6 +577,41 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
     private var hintAge = 0f
 
     fun toast(text: String, seconds: Float = 3.5f) = gl { toast = Toast(text, seconds); toastPose = null }
+
+    /** Стрелки у края экрана: вещь стоит за кадром, и пустая комната без подсказки сбивает с толку. */
+    private fun drawGuide(eye: Eye) {
+        val g = scenes.firstOrNull { it.guide.way != null }?.guide ?: return
+        val stereo = prefs.stereo
+        val a = minOf(1f, g.age * 3)
+        val c = kotlin.math.cos(g.angle); val s = kotlin.math.sin(g.angle)
+        // Точка на краю видимого прямоугольника в сторону вещи.
+        val edge = if (stereo) 0.42f else 0.74f
+        val k = minOf(viewX * edge / maxOf(kotlin.math.abs(c), 1e-3f), viewY * edge / maxOf(kotlin.math.abs(s), 1e-3f))
+        val unit = minOf(viewX, viewY) * 0.15f
+        glDisable(GL_DEPTH_TEST)
+        for (n in 0..2) {
+            val wave = 0.5f + 0.5f * (0.5f + 0.5f * kotlin.math.sin(painter.time * 5 - n * 1.1f))
+            val tip = Vec3(c * (k + unit * 0.75f * (n - 1)), s * (k + unit * 0.75f * (n - 1)), -1f)
+            for (side in intArrayOf(-1, 1)) {
+                val t = g.angle + kotlin.math.PI.toFloat() + side * 0.75f
+                val at = tip + Vec3(kotlin.math.cos(t), kotlin.math.sin(t), 0f) * (unit * 0.5f)
+                painter.shape(Painter.BAR, Pose(head.rot * Quat.axisAngle(Vec3(0f, 0f, 1f), t), eye.pose.pos + head.rotate(at)), unit, unit * 0.27f, AMBER, 0f, a * wave)
+            }
+        }
+        val say = when (g.way) {
+            dev.prizma.core.Guide.Way.DOWN -> if (stereo) "Посмотри вниз" else "Наклони телефон ниже"
+            dev.prizma.core.Guide.Way.UP -> if (stereo) "Посмотри выше" else "Подними телефон выше"
+            dev.prizma.core.Guide.Way.LEFT -> if (stereo) "Посмотри левее" else "Поверни телефон левее"
+            dev.prizma.core.Guide.Way.RIGHT -> if (stereo) "Посмотри правее" else "Поверни телефон правее"
+            else -> "Обернись"
+        }
+        val l = painter.text(say, WHITE, 0xE0141A2E.toInt())
+        val h = minOf(viewX, viewY) * 0.15f
+        val w = h * l.aspect / 2
+        val back = k - unit * 1.9f - (if (kotlin.math.abs(c) > 0.7f) w else h)
+        painter.label(l, Pose(head.rot, eye.pose.pos + head.rotate(Vec3((c * back).coerceIn(-viewX * 0.95f + w, maxOf(viewX * 0.95f - w, -viewX * 0.95f + w)), s * back, -1f))), h, a)
+        glEnable(GL_DEPTH_TEST)
+    }
 
     private fun drawToast(eye: Eye, dt: Float) {
         val hint = tracker?.hint

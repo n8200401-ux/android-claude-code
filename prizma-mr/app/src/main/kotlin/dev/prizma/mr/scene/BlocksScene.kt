@@ -82,6 +82,7 @@ class BlocksScene(stage: Stage) : Scene(stage) {
         return Pose(Quat.facing(-f), Vec3(at.x, floorY(s, h), at.z))
     }
 
+    override val focus get() = pose.pos
     override fun recenter(head: Pose) { pose = put(head) }
 
     private fun local(r: Ray): Ray { val i = pose.inverse(); return Ray(i.transform(r.origin) * (1 / size.cell), i.rotate(r.dir)) }

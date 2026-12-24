@@ -245,6 +245,7 @@ class HockeyScene(stage: Stage) : Scene(stage) {
         return Pose(p.rot, p.pos + p.rotate(Vec3.UP) * (0.046f * size))
     }
 
+    override val focus get() = pose.pos
     override fun recenter(head: Pose) { pose = put(head) }
     internal fun spot(x: Float, z: Float) = pose.transform(Vec3(x, 0f, z) * size)
 

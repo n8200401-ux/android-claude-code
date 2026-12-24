@@ -322,9 +322,10 @@ class ToolPlay : BenchCase() {
             var n = 0
             while (s.race.score < 2 && n++ < 60) { val q = s.race.stars.first { !it.turbo }; hold(q.x, q.z, 15); if (n == 4) shot("car_race") }
             stage.setTouches(emptyList()); assertTrue(s.race.score >= 2, "звёзды собираются"); shot("car_star")
-            step(30); val from = s.car
+            // Звёзды каждый раз в новых местах: от бортика ехать некуда, поэтому сначала на середину.
+            hold(0f, 0f, 120); stage.setTouches(emptyList()); step(30); val from = s.car
             stage.tilt(0.4f, 1f); step(40); shot("car_stick"); stage.tilt(0f, 0f)
-            assertTrue((s.car - from).length > 0.8f, "джойстик ведёт")
+            assertTrue((s.car - from).length > 0.8f, "джойстик ведёт: из $from в ${s.car}")
         }
         bench(stereo = true).run {
             look(26f); cmd("clear;car", 60); shot("car_stereo"); look(16f); cmd("clear;car 1", 60); shot("car_floor")
@@ -333,6 +334,40 @@ class ToolPlay : BenchCase() {
             assertTrue((w.surface as BenchScreen).scrolled() > 50, "список прокрутился: ${(w.surface as BenchScreen).scrolled()}")
         }
         bench(w = 720, h = 1440, rotation = 0).run { look(18f); cmd("clear;car", 30); shot("p_car"); whole() }
+    }
+
+    /** «Всё ли работает»: список живой, отчёт собирается, сбой запоминается и забывается. */
+    @Test fun check() {
+        bench().run {
+            cmd("clear;check", 30); whole(); shot("check")
+            val w = window<dev.prizma.mr.ui.CheckWindow>()!!
+            val s = w.summary(); assertTrue("Камера" in s && "Нагрев" in s, s)
+            val r = dev.prizma.mr.Health.report(desk.activity, s); assertTrue("Android" in r && "Камера" in r, r)
+            assertNull(dev.prizma.mr.Health.lastCrash(desk.activity))
+            java.io.File(desk.activity.filesDir, "crash.txt").writeText("сбой 7")
+            assertTrue("сбой 7" in dev.prizma.mr.Health.report(desk.activity, ""))
+            dev.prizma.mr.Health.forget(desk.activity); assertNull(dev.prizma.mr.Health.lastCrash(desk.activity))
+        }
+        bench(w = 720, h = 1440, rotation = 0).run { cmd("clear;check", 30); whole(); shot("p_check") }
+        bench(stereo = true).run { cmd("clear;settings 1", 30); whole(); shot("set_picture"); cmd("clear;settings 3", 30); whole(); shot("set_other") }
+    }
+
+    /** Вещь за кадром: у края стрелки. Посмотрел на неё, и стрелок больше нет. */
+    @Test fun guide() {
+        val car = dev.prizma.mr.scene.CarScene::class.java
+        bench().run {
+            look(0f); cmd("clear;car", 60); shot("guide_side")
+            assertEquals(dev.prizma.core.Guide.Way.DOWN, stage.scene(car)!!.guide.way)
+            look(32f); step(40); assertNull(stage.scene(car)!!.guide.way); look(0f); step(60); assertNull(stage.scene(car)!!.guide.way); shot("guide_off")
+        }
+        bench(stereo = true).run {
+            look(0f); cmd("clear;car", 60); shot("guide_stereo_down")
+            assertNotNull(stage.scene(car)!!.guide.way)
+            // Дверь открыли сбоку от себя и отвернулись, не посмотрев.
+            cmd("clear;portal", 3); look(0f, 150f); step(60); shot("guide_stereo_turn")
+            assertNotNull(stage.scene(dev.prizma.mr.scene.PortalScene::class.java)!!.guide.way)
+        }
+        bench(w = 720, h = 1440, rotation = 0).run { look(-25f); cmd("clear;car", 60); shot("p_guide") }
     }
 
     @Test fun breathing() { bench().run { cmd("clear;breath", 30); shot("breath_in"); whole(); step(220); shot("breath_full") } }

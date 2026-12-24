@@ -52,6 +52,8 @@ object Debug {
             "holiday" -> desk.open(HolidayWindow(desk)).also { w -> a.takeIf { it.isNotEmpty() }?.split(",")?.let { q -> w.act { s -> s.big = q[0] == "1"; s.dress = dev.prizma.mr.scene.HolidayScene.Dress.entries[q[1].toInt()]; s.snow = q[2].toInt() } } }
             "piano" -> desk.open(PianoWindow(desk)).also { w -> a.takeIf { it.isNotEmpty() }?.split(",")?.let { q -> w.act { s -> s.set(dev.prizma.mr.scene.PianoScene.Mode.entries[q[0].toInt()], dev.prizma.audio.Melody.ALL[q[1].toInt()]) } } }
             "car" -> desk.open(CarWindow(desk)).also { w -> w.act { s -> s.big = a == "1" } }
+            "check" -> desk.open(CheckWindow(desk))
+            "crash" -> stage.main.post { throw IllegalStateException("проверка сбоя") }
             "breath" -> desk.open(BreathWindow(desk))
             "reader" -> desk.open(ReaderWindow(desk)).let { w -> if (a.isNotEmpty()) w.show(dev.prizma.book.Book.read("Проба.txt", (0 until a.toInt()).joinToString("\n") { if (it % 40 == 0) "Глава ${it / 40 + 1}" else "Это абзац номер $it. " + "Утро было ясным, и лес просыпался медленно, словно не хотел отпускать ночь. ".repeat(it % 4 + 1) }.toByteArray()), "проба") }
             "nature" -> desk.single { NatureWindow(desk) }

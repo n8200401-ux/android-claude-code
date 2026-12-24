@@ -5,6 +5,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import dev.prizma.core.Viewer
 import dev.prizma.mr.BuildConfig
+import dev.prizma.mr.R
 import kotlin.math.roundToInt
 
 /** Настройки. Всё меняется сразу, поэтому линзы можно подогнать, не снимая очков. */
@@ -40,6 +41,7 @@ class SettingsWindow(desk: Desk, private var tab: Int = 0) : AppWindow(desk, "Н
                 slider("Увеличение камеры в очках", 0.8f, 1.8f, prefs.zoom, ::pct) { prefs.zoom = it },
                 text("100 % это настоящий размер, но у камеры обзор уже, чем у глаз. Чем больше число, тем меньше тёмные края.", 14, Skin.MUTED),
                 slider("Чёткость", 0.5f, 1.4f, prefs.quality, ::pct, done = { prefs.quality = it }) {},
+                toggle("Беречь плавность", "Если телефон не успевает или греется, чёткость ненадолго убавится сама", prefs.smooth) { prefs.smooth = it },
                 toggle("Доводка по гироскопу", "Картинка успевает за головой между кадрами камеры", prefs.steady) { prefs.steady = it },
                 toggle("Слежение за комнатой ARCore", "Можно ходить и ставить вещи на стол. Сработает после перезапуска", prefs.arcore) { prefs.arcore = it },
                 toggle("Показывать частоту кадров", "", prefs.showFps) { prefs.showFps = it },
@@ -57,7 +59,7 @@ class SettingsWindow(desk: Desk, private var tab: Int = 0) : AppWindow(desk, "Н
                 row(words("Имя за шахматной доской", "Его увидит соперник").weight(), Field(this, this@SettingsWindow, "Гость", prefs.playerName, 20) { prefs.playerName = it.trim(); stage.toast("Записал", 1.2f) }.apply { changed = { prefs.playerName = it.trim() }; layoutParams = LinearLayout.LayoutParams(dp(240), dp(50)) }),
                 slider("Текст на сайтах", 70f, 200f, prefs.textScale.toFloat(), { "${it.roundToInt()} %" }, done = { prefs.textScale = it.roundToInt(); stage.toast("Применится к новым окнам", 1.6f) }) {},
                 text("Призма MR ${BuildConfig.VERSION_NAME}\nСлежение: ${stage.tracker?.name ?: "нет"}\n${stage.hands?.status ?: "Руки выключены"}, ${stage.hands?.costMs?.roundToInt() ?: 0} мс на кадр", 14, Skin.MUTED),
-                row(button(if (licenses) "Скрыть лицензии" else "Лицензии") { licenses = !licenses; body.post(::fill) }),
+                row(button("Проверка телефона", R.drawable.ic_phone) { desk.open(CheckWindow(desk)) }, button(if (licenses) "Скрыть лицензии" else "Лицензии") { licenses = !licenses; body.post(::fill) }),
                 text(if (licenses) context.assets.open("licenses.txt").bufferedReader().use { it.readText() } else "", 12, Skin.MUTED),
             )
         }

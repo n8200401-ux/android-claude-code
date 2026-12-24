@@ -296,6 +296,7 @@ class PlanetScene(stage: Stage) : Scene(stage) {
         val f = flat(h.forward)
         return h.pos + f * 1.3f + (f cross Vec3.UP) * aside - Vec3.UP * 0.22f
     }
+    override val focus get() = pose.pos
     override fun recenter(head: Pose) { pose = Pose(Quat.IDENTITY, place(head)) }
 
     private fun spot(i: Int) = pose.transform(TILT.rotate(Planet.ALL[i].position(days)) * size)

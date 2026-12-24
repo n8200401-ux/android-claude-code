@@ -11,6 +11,7 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
+import dev.prizma.mr.Prefs
 import dev.prizma.core.HandObservation
 import dev.prizma.core.Joint
 import dev.prizma.core.Side
@@ -50,7 +51,13 @@ class HandEngine(context: Context) : HandSource {
     init {
         // Модель на видеокарте привязана к потоку, в котором создана.
         handler.post {
-            model = create(Delegate.GPU) ?: create(Delegate.CPU)
+            // На части телефонов драйвер видеокарты роняет всё приложение, и поймать это нельзя. Поэтому попытка
+            // записывается заранее: две неудачи подряд, и дальше руки считает процессор.
+            val prefs = Prefs(app)
+            val gpu = prefs.gpuTries < 2
+            if (gpu) prefs.gpuTries++
+            trying = gpu
+            model = (if (gpu) create(Delegate.GPU) else null) ?: run { calm(); create(Delegate.CPU) }
             if (model == null) { failed = true; status = "Распознавание рук не запустилось" }
             busy.set(false)
         }
@@ -87,6 +94,12 @@ class HandEngine(context: Context) : HandSource {
         }
     }
 
+    private var trying = false
+    private var proven = 0
+
+    /** Видеокарта справилась (или её уже не трогают): счётчик неудач обнуляется. */
+    private fun calm() { if (trying) { trying = false; Prefs(app).gpuTries = 0 } }
+
     override fun poll(): HandResult? = ready.also { if (it != null) ready = null }
 
     private fun process(y: YuvFrame, frame: CameraFrame): HandResult {
@@ -100,6 +113,7 @@ class HandEngine(context: Context) : HandSource {
         y.toArgb(argb)
         b.setPixels(argb, 0, y.width, 0, 0, y.width, y.height)
         stamp = maxOf(stamp + 1, frame.timeNs / 1_000_000)
+        if (trying && ++proven > 20) calm()
         val r = model!!.detectForVideo(BitmapImageBuilder(b).build(), stamp)
         val out = ArrayList<HandObservation>(2)
         for (i in r.landmarks().indices) {
@@ -116,7 +130,7 @@ class HandEngine(context: Context) : HandSource {
     }
 
     override fun close() {
-        handler.post { try { model?.close() } catch (_: Throwable) {}; model = null }
+        handler.post { calm(); try { model?.close() } catch (_: Throwable) {}; model = null }
         thread.quitSafely()
     }
 }

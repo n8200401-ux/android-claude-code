@@ -47,6 +47,7 @@ class PianoScene(stage: Stage) : Scene(stage) {
 
     fun timbre(t: Timbre) { keys.timbre = t }
     fun set(m: Mode, s: Melody = song) { mode = m; song = s; verdict = ""; said = 0f; auto.clear(); lesson = if (m == Mode.FREE) null else Lesson(s, m == Mode.LISTEN) }
+    override val focus get() = pose.pos
     override fun recenter(head: Pose) { pose = put(head) }
     private fun put(head: Pose): Pose { scale = if (sideways) 1.35f else 1f; return onTable(head, 0.55f * scale) }
 

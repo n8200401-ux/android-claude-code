@@ -81,6 +81,15 @@ class Prefs(context: Context) {
     var blocks by S("blocks", "")
     var blockSlot by I("blockSlot", 0)
 
+    /** Убавлять чёткость, когда телефон не успевает. */
+    var smooth by B("smooth", true)
+
+    /** Сколько запусков подряд распознавание рук на видеокарте не дожило до первых кадров. */
+    var gpuTries by I("gpuTries", 0)
+
+    /** Сбои до этого времени человек уже видел. */
+    var crashSeen by S("crashSeen", "0")
+
     /** Сколько звёзд собрала машинка за заезд. */
     var carBest by I("carBest", 0)
 

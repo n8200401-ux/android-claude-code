@@ -215,6 +215,7 @@ class Bench(val w: Int = 1280, val h: Int = 640, stereo: Boolean = false, privat
         activity = control.get()
         activity.prefs.tutorialDone = true
         activity.prefs.steady = false
+        activity.prefs.smooth = false
         activity.prefs.arcore = false
         prefs(activity.prefs)
         stage = activity.stage

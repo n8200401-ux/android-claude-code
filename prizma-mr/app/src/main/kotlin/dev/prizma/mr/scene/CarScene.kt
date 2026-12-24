@@ -61,6 +61,7 @@ class CarScene(stage: Stage) : Scene(stage) {
         return Pose(Quat.facing(-f), Vec3(at.x, floorY(stage.tracker?.surfaces.orEmpty(), h), at.z))
     }
 
+    override val focus get() = pose.pos
     override fun recenter(head: Pose) { pose = put(head) }
     internal fun world(v: Vec3) = pose.transform(v * cell)
     internal val car get() = Vec3(race.x, race.y, race.z)

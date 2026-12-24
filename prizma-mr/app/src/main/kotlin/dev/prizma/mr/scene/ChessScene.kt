@@ -71,6 +71,7 @@ class ChessScene(stage: Stage, @Volatile var session: ChessSession) : Scene(stag
         hold()
     }
 
+    override val focus get() = table.pose.pos
     override fun recenter(head: Pose) { if (!byMarker || stage.tracker?.marker == null) placeAgain(head) }
 
     private fun hold() {

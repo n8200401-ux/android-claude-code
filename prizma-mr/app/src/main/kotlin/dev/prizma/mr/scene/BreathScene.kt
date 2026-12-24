@@ -38,6 +38,7 @@ class BreathScene(stage: Stage) : Scene(stage) {
         return h.pos + f * 1.5f + h.rotate(Vec3.UP) * (0.12f * minOf(1f, stage.viewY / 0.45f))
     }
 
+    override val focus get() = at
     override fun recenter(head: Pose) { at = put(head) }
 
     override fun update(t: Tick) {

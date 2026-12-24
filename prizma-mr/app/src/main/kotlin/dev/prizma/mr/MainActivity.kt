@@ -30,6 +30,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Health.install(this)
         prefs = Prefs(this)
         ui = Ui(this)
         fill()
@@ -45,6 +46,7 @@ class MainActivity : Activity() {
         body.addView(space(6))
         body.addView(choice(R.drawable.ic_headset, "В очках", "Телефон внутри VR-коробки. Управление руками, взглядом или кнопкой", true) { go(true) })
         body.addView(choice(R.drawable.ic_phone, "Без очков", "Телефон в руке, как окно в комнату. Управление касаниями", false) { go(false) })
+        crashCard()?.let(body::addView)
         arCard = FrameLayout(context).apply { visibility = View.GONE }
         body.addView(arCard)
         body.addView(col(
@@ -60,6 +62,22 @@ class MainActivity : Activity() {
         s.setBackgroundColor(Skin.INK)
         s.fitsSystemWindows = true
         setContentView(s, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+    }
+
+    /** Если в прошлый раз приложение упало, предлагает отчёт. Сам он никуда не уходит. */
+    private fun Ui.crashCard(): View? {
+        Health.lastCrash(this@MainActivity) ?: return null
+        lateinit var card: View
+        fun hide() { Health.forget(this@MainActivity); card.visibility = View.GONE }
+        fun send() = Thread {
+            val t = Health.report(this@MainActivity, "")
+            main.post { try { Health.share(this@MainActivity, t) } catch (_: android.content.ActivityNotFoundException) { }; hide() }
+        }.start()
+        card = col(
+            words("В прошлый раз приложение закрылось само", "Отчёт поможет найти причину. Кому его отправить, решаешь ты"),
+            row(button("Отправить отчёт", primary = true) { send() }, button("Скрыть") { hide() }), gap = 14,
+        ) { background = box(Skin.CARD, 18); pad(18, 16) }
+        return card
     }
 
     private fun Ui.space(h: Int) = View(context).apply { layoutParams = LinearLayout.LayoutParams(1, dp(h)) }

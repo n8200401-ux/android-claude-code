@@ -50,6 +50,7 @@ class MrActivity : Activity() {
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Health.install(this)
         prefs = Prefs(this)
         if (intent.hasExtra(STEREO)) prefs.stereo = intent.getBooleanExtra(STEREO, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -133,6 +134,7 @@ class MrActivity : Activity() {
         val now = d.mode
         val best = d.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.maxByOrNull { it.refreshRate } ?: return
         window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+        stage.refresh = best.refreshRate
     }
 
     @Suppress("DEPRECATION")
@@ -166,6 +168,7 @@ class MrActivity : Activity() {
     override fun onPause() {
         super.onPause()
         inGlasses = 0
+        arrows.clear(); stage.tilt(0f, 0f)
         view.onPause()
         tracker?.pause()
         imu?.stop()
@@ -208,7 +211,18 @@ class MrActivity : Activity() {
         ClockWindow.check(desk)
         dev.prizma.mr.ui.NatureWindow.check(desk)
         rest()
+        cool()
         stage.main.postDelayed(::second, 1000)
+    }
+
+    private var heat = 0
+
+    /** Телефон в коробке греется. Об этом лучше сказать до того, как он сам начнёт тормозить. */
+    private fun cool() {
+        val h = Health.heat(this)
+        stage.hot = h >= 2
+        if (h > heat && h == 3) stage.toast("Телефон очень горячий.\nДай ему остыть минут пять", 6f)
+        heat = h
     }
 
     private var inGlasses = 0
