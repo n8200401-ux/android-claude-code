@@ -1,0 +1,14 @@
+[versions]
+agp = "8.13.0"
+kotlin = "2.2.20"
+arcore = "1.58.0"
+mediapipe = "1.5.0"
+
+[libraries]
+arcore = { module = "com.google.ar:core", version.ref = "arcore" }
+mediapipe-vision = { module = "com.google.mediapipe:tasks-vision", version.ref = "mediapipe" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

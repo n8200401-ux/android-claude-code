@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+# Модель рук скачивается при сборке (см. app/build.gradle.kts)
+app/src/main/assets/hand_landmarker.task
