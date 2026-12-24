@@ -46,11 +46,17 @@ class Desk(val activity: MrActivity, val stage: Stage) {
             pose != null -> w.panel.place(pose)
             else -> {
                 val others = windows.filter { it.docked == null }.map { it.panel }
-                w.panel.place(Layout.place(stage.head, others, w.panel.width, w.dist))
+                w.panel.place(Layout.place(stage.head, others, w.panel.width, fit(w, w.dist)))
             }
         }
         windows += w
         return w
+    }
+
+    /** Расстояние, с которого окно видно целиком. Узкий экран телефона в руке отодвигает его дальше. */
+    fun fit(w: AppWindow, dist: Float): Float {
+        val p = w.panel
+        return maxOf(dist, p.width * 0.52f / stage.viewX, (p.height / 2 + 0.07f + LOWER) / stage.viewY).coerceAtMost(3.4f)
     }
 
     fun close(w: AppWindow) {
@@ -74,14 +80,14 @@ class Desk(val activity: MrActivity, val stage: Stage) {
         return open(make())
     }
 
-    fun bring(w: AppWindow) = w.panel.place(Layout.place(stage.head, windows.filter { it.docked == null && it !== w }.map { it.panel }, w.panel.width, w.dist))
+    fun bring(w: AppWindow) = w.panel.place(Layout.place(stage.head, windows.filter { it.docked == null && it !== w }.map { it.panel }, w.panel.width, fit(w, w.dist)))
 
     fun toggleHome() {
         val h = home
         if (h != null) { close(h); return }
         val w = HomeWindow(this)
         // Меню всегда встаёт прямо перед глазами, чуть ближе остальных окон.
-        home = open(w, Layout.inFront(stage.head, 0f, 1.05f, 0.05f))
+        home = open(w, Layout.inFront(stage.head, 0f, fit(w, 1.05f), 0.03f))
     }
 
     fun recenter() {
@@ -129,5 +135,10 @@ class Desk(val activity: MrActivity, val stage: Stage) {
         val a = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         a.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, 0)
         stage.toast("Громкость ${a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)} %", 1.2f)
+    }
+
+    private companion object {
+        /** Насколько окна висят ниже взгляда. */
+        const val LOWER = 0.03f
     }
 }

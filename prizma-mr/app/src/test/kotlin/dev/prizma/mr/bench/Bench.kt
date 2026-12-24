@@ -69,6 +69,44 @@ class BenchScreen(context: Context, private val panel: Panel, dpi: Int, content:
         root.layout(0, 0, panel.pxW, panel.pxH)
     }
 
+    /** Середина кнопки с такой надписью в точках окна. */
+    fun find(text: String): Pair<Float, Float>? {
+        layout()
+        fun walk(v: View): View? {
+            if (v.visibility != View.VISIBLE) return null
+            if (v is android.widget.TextView && v.text.toString() == text) return v
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))?.let { return it }
+            return null
+        }
+        val v = walk(root) ?: return null
+        val r = android.graphics.Rect(0, 0, v.width, v.height)
+        root.offsetDescendantRectToMyCoords(v, r)
+        return r.exactCenterX() to r.exactCenterY()
+    }
+
+    /** Надписи и кнопки, которые не поместились. Внутри прокрутки это нормально. */
+    fun clipped(): List<String> {
+        layout()
+        val out = ArrayList<String>()
+        fun walk(v: View, scrolled: Boolean) {
+            if (v.visibility != View.VISIBLE) return
+            val inside = scrolled || v is android.widget.ScrollView || v is android.widget.HorizontalScrollView || v.javaClass.name.contains("Scroll")
+            if (v is android.widget.TextView && v.text.isNotEmpty()) {
+                val need = (v.layout?.height ?: 0) + v.paddingTop + v.paddingBottom
+                if (v.height + 1 < need) out += "сжато: ${v.text}"
+                if (v.layout != null && (0 until v.lineCount).any { v.layout.getEllipsisCount(it) > 0 }) out += "обрезано: ${v.text}"
+                if (!inside) {
+                    val r = android.graphics.Rect(0, 0, v.width, v.height)
+                    root.offsetDescendantRectToMyCoords(v, r)
+                    if (r.left < 0 || r.top < 0 || r.right > panel.pxW || r.bottom > panel.pxH) out += "за краем: ${v.text}"
+                }
+            }
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i), inside)
+        }
+        walk(root, false)
+        return out
+    }
+
     fun picture(): Bitmap {
         layout()
         bitmap.eraseColor(0xFF000000.toInt())
@@ -113,7 +151,7 @@ class BenchScreen(context: Context, private val panel: Panel, dpi: Int, content:
 }
 
 /** Кисть в заданном месте, как её увидела бы камера. */
-class FakeHand(val side: Side, var center: Vec3, var gap: Float? = null, var from: String = "vid838")
+class FakeHand(val side: Side, var center: Vec3, var gap: Float? = null, var from: String = "vid838", var palmToFace: Boolean = false)
 
 class FakeHands(private val room: RoomTracker) : HandSource {
     val list = ArrayList<FakeHand>()
@@ -130,6 +168,8 @@ class FakeHands(private val room: RoomTracker) : HandSource {
         val m = samples.getValue(h.from).copyOf()
         val flip = (h.from != "woman") && h.side == Side.LEFT
         if (flip) for (i in 0 until Joint.COUNT) m[i * 3] = -m[i * 3]
+        // На снимках ладонь повёрнута к камере, а человек в очках видит тыльную сторону.
+        if (!h.palmToFace) for (i in 0 until Joint.COUNT) { m[i * 3] = -m[i * 3]; m[i * 3 + 2] = -m[i * 3 + 2] }
         fun at(i: Int) = Vec3(m[i * 3], m[i * 3 + 1], m[i * 3 + 2])
         h.gap?.let { g ->
             val p = at(Joint.INDEX_TIP) + (at(Joint.THUMB_TIP) - at(Joint.INDEX_TIP)).normalized() * (g * distance(at(Joint.WRIST), at(Joint.MIDDLE_MCP)))
@@ -180,7 +220,10 @@ class Bench(val w: Int = 1280, val h: Int = 640, stereo: Boolean = false, privat
         step(2)
     }
 
-    fun step(frames: Int = 1) = repeat(frames) {
+    /** Обычные кадры рисуются грубо, чтобы проверки шли быстро; снимок делается в полном качестве. */
+    fun step(frames: Int = 1) { if (activity.prefs.quality != 0.4f) activity.prefs.quality = 0.4f; repeat(frames) { frame() } }
+
+    private fun frame() {
         room.hands = hands.list.map { hands.observe(it) to -it.center.z }
         stage.onDrawFrame(null)
         shadowOf(Looper.getMainLooper()).idle()
@@ -190,6 +233,43 @@ class Bench(val w: Int = 1280, val h: Int = 640, stereo: Boolean = false, privat
     fun cmd(script: String, frames: Int = 6) {
         for (c in script.split(';')) { dev.prizma.mr.Debug.run(desk, c); shadowOf(Looper.getMainLooper()).idle(); step(2) }
         step(frames)
+    }
+
+    fun clipped() = desk.windows.flatMap { w -> (w.surface as BenchScreen).clipped().map { "${w.title}: $it" } }
+
+    inline fun <reified T : dev.prizma.mr.ui.AppWindow> window() = desk.windows.firstOrNull { it is T } as T?
+
+    /** Точка комнаты, где нарисована кнопка. */
+    fun button(w: dev.prizma.mr.ui.AppWindow, text: String): Vec3 {
+        val (x, y) = (w.surface as BenchScreen).find(text) ?: error("в окне «${w.title}» нет «$text»")
+        val p = w.panel
+        return p.pose.transform(Vec3((x / p.pxW - 0.5f) * p.width, (0.5f - y / p.pxH) * p.height, 0f))
+    }
+
+    /** Точка экрана телефона, под которой видно это место комнаты. Без очков. */
+    fun onScreen(at: Vec3): Pair<Float, Float> {
+        val l = room.head.inverse().transform(at)
+        return ((l.x / -l.z / stage.viewX + 1) / 2 * w) to ((1 - l.y / -l.z / stage.viewY) / 2 * h)
+    }
+
+    fun tap(at: Vec3) { val (x, y) = onScreen(at); touch(x, y) }
+    fun tap(w: dev.prizma.mr.ui.AppWindow, text: String) = tap(button(w, text))
+
+    fun drag(from: Vec3, to: Vec3, frames: Int = 20) {
+        for (i in 0..frames) { val (x, y) = onScreen(from + (to - from) * (i / frames.toFloat())); stage.setTouches(listOf(Stage.Touch(0, x, y))); step() }
+        stage.setTouches(emptyList()); step(3)
+    }
+
+    /** Ставит руку так, чтобы щипок пришёлся в точку комнаты. */
+    fun reach(h: FakeHand, at: Vec3) {
+        val cam = room.head
+        val want = cam.inverse().transform(at)
+        repeat(3) {
+            val t = dev.prizma.core.HandTracker()
+            t.update(listOf(hands.observe(h)), dev.prizma.core.Pose.IDENTITY, room.k, 1_000_000L)
+            val got = if (h.side == Side.LEFT) t.left.pinchPoint else t.right.pinchPoint
+            h.center = h.center + (want - got)
+        }
     }
 
     fun touch(x: Float, y: Float) { stage.setTouches(listOf(Stage.Touch(0, x, y))); step(3); stage.setTouches(emptyList()); step(3) }
@@ -207,7 +287,7 @@ class Bench(val w: Int = 1280, val h: Int = 640, stereo: Boolean = false, privat
         return Bitmap.createBitmap(c, w, h, Bitmap.Config.ARGB_8888)
     }
 
-    fun shot(name: String) = screen().also { b ->
+    fun shot(name: String) = run { activity.prefs.quality = 1f; frame(); screen() }.also { b ->
         val dir = File(System.getProperty("shots")!!).also { it.mkdirs() }
         File(dir, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

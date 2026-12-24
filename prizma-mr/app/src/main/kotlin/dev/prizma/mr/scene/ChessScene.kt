@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import dev.prizma.chess.Move
+import dev.prizma.chess.Piece
 import dev.prizma.core.Pose
 import dev.prizma.core.Quat
 import dev.prizma.core.Vec3
@@ -31,7 +32,7 @@ import kotlin.random.Random
 /** Доска на столе с фигурами, тенями и соперником напротив. */
 class ChessScene(stage: Stage, @Volatile var session: ChessSession) : Scene(stage) {
     private val prefs = stage.prefs
-    private val table: ChessTable
+    internal val table: ChessTable
     private val pieces = arrayOfNulls<Mesh>(7)
     private val boardTexture = Gl.bitmapTexture(paintBoard())
     private var anchor: Anchor? = null
@@ -165,7 +166,7 @@ class ChessScene(stage: Stage, @Volatile var session: ChessSession) : Scene(stag
         p.shape(Painter.SOFT, Pose(pose.rot * Painter.FLAT, under), size * 1.42f, size * 1.42f, 0x80000000.toInt(), size * 0.2f)
         p.blend(false)
         val body = Pose(pose.rot, pose.transform(Vec3(0f, -thick / 2 - 0.0006f, 0f)))
-        p.lit(p.box, body.model(size, thick, size), 0xFF5A3A24.toInt(), 0xFF2E1B10.toInt(), Style.WOOD, 0.4f, bias = 0f)
+        p.lit(p.box, body.model(size, thick, size), 0xFF5A3A24.toInt(), 0xFF2E1B10.toInt(), Style.WOOD, 0.4f, bias = 0.25f)
 
         val sq = Painter.Squares()
         fun bit(s: Int) = if (s in 0..63) 1L shl s else 0L
@@ -189,7 +190,7 @@ class ChessScene(stage: Stage, @Volatile var session: ChessSession) : Scene(stag
             val out = abs(t.pos.x) > size / 2 || abs(t.pos.z) > size / 2
             val at = if (out && t.pos.y < cell * 0.2f) t.pos - Vec3.UP * thick else t.pos
             val hot = t === table.held || (t.square >= 0 && t.square == table.hover && t.piece * turn > 0 && session.legal().isNotEmpty())
-            figure(p, at, t.piece, if (hot) 0.22f else 0f)
+            figure(p, at, t.piece, if (hot) 0.22f else 0f, t === table.held)
         }
 
         table.promotion?.let { m ->
@@ -206,14 +207,15 @@ class ChessScene(stage: Stage, @Volatile var session: ChessSession) : Scene(stag
     }
 
     private fun piece(at: Vec3, piece: Int): FloatArray {
-        // Кони смотрят на соперника.
-        val rot = if (piece > 0) table.pose.rot else table.pose.rot * HALF
+        // Кони смотрят на соперника вполоборота: сзади коня не отличить от слона.
+        val rot = (if (piece > 0) table.pose.rot else table.pose.rot * HALF).let { if (abs(piece) == Piece.KNIGHT) it * SIDEWAYS else it }
         return Pose(rot, table.pose.transform(at)).model(table.cell)
     }
 
-    private fun figure(p: Painter, at: Vec3, piece: Int, glow: Float) {
+    private fun figure(p: Painter, at: Vec3, piece: Int, glow: Float, held: Boolean = false) {
+        // Рука на доске всегда выше фигур, и только взятая фигура может быть перед пальцами.
         val white = piece > 0
-        p.lit(pieces[abs(piece)]!!, piece(at, piece), if (white) 0xFFEBD8B4.toInt() else 0xFF4A2C1F.toInt(), if (white) 0xFFD2B383.toInt() else 0xFF1E110C.toInt(), Style.WOOD, if (white) 0.55f else 0.8f, emit = glow, bias = -0.04f)
+        p.lit(pieces[abs(piece)]!!, piece(at, piece), if (white) 0xFFEBD8B4.toInt() else 0xFF4A2C1F.toInt(), if (white) 0xFFD2B383.toInt() else 0xFF1E110C.toInt(), Style.WOOD, if (white) 0.55f else 0.8f, emit = glow, bias = if (held) -0.05f else 0.25f)
     }
 
     /** Соперник: голова в очках и две руки на своих местах. */
@@ -253,6 +255,7 @@ class ChessScene(stage: Stage, @Volatile var session: ChessSession) : Scene(stag
         val r = Random(7)
         fun grain(x: Float, y: Float, w: Float, h: Float, dark: Boolean, along: Boolean) {
             val base = if (dark) intArrayOf(0xFF7C4E30.toInt(), 0xFF6E432A.toInt()) else intArrayOf(0xFFE6C79A.toInt(), 0xFFDDBB8A.toInt())
+            p.alpha = 255
             p.shader = LinearGradient(x, y, if (along) x else x + w, if (along) y + h else y, base[0], base[1], Shader.TileMode.CLAMP)
             g.drawRect(x, y, x + w, y + h, p)
             p.shader = null
@@ -291,5 +294,8 @@ class ChessScene(stage: Stage, @Volatile var session: ChessSession) : Scene(stag
         return b
     }
 
-    private companion object { val HALF = Quat.axisAngle(Vec3.UP, Math.PI.toFloat()) }
+    private companion object {
+        val HALF = Quat.axisAngle(Vec3.UP, Math.PI.toFloat())
+        val SIDEWAYS = Quat.axisAngle(Vec3.UP, 0.85f)
+    }
 }

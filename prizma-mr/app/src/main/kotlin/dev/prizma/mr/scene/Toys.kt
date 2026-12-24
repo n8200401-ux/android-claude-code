@@ -289,7 +289,12 @@ class PlanetScene(stage: Stage) : Scene(stage) {
     @Volatile var size = 0.62f
     @Volatile var names = true
 
-    private fun place(h: Pose) = h.pos + flat(h.forward) * 1.15f - Vec3.UP * 0.22f
+    private fun place(h: Pose): Vec3 {
+        // На экране телефона слева стоит пульт, модель сдвигается вправо.
+        val aside = if (!stage.prefs.stereo && stage.viewX > stage.viewY) 0.3f else 0f
+        val f = flat(h.forward)
+        return h.pos + f * 1.3f + (f cross Vec3.UP) * aside - Vec3.UP * 0.22f
+    }
     override fun recenter(head: Pose) { pose = Pose(Quat.IDENTITY, place(head)) }
 
     private fun spot(i: Int) = pose.transform(TILT.rotate(Planet.ALL[i].position(days)) * size)
@@ -339,14 +344,17 @@ class PlanetScene(stage: Stage) : Scene(stage) {
         // Выбранная планета крупно, с подписью.
         val c = chosen.coerceIn(Planet.ALL.indices)
         val pl = Planet.ALL[c]
-        val big = pose.pos + Vec3.UP * (size * 0.62f)
+        val side = Quat.facing(Vec3(eye.pose.pos.x - pose.pos.x, 0f, eye.pose.pos.z - pose.pos.z)).rotate(Vec3.RIGHT)
+        val big = pose.pos + Vec3.UP * (size * 0.52f) - side * (size * 0.42f)
         globe(p, c, big, size * 0.17f)
         p.blend(true)
         val face = Quat.facing(eye.pose.pos - big)
         val km = String.format(java.util.Locale.ROOT, "%,d", (pl.radiusKm * 2).toInt()).replace(',', ' ')
         val year = if (pl.periodDays < 700) "${pl.periodDays.toInt()} дней" else "${String.format(java.util.Locale.ROOT, "%.1f", pl.periodDays / 365.25f).replace('.', ',')} лет"
-        p.label(p.text("${pl.name}\n${pl.fact}\nПоперечник $km км, год $year", -1, 0xD0141A2E.toInt(), 44f), Pose(face, big + face.rotate(Vec3(0f, size * 0.36f, 0f))), size * 0.24f)
+        p.label(p.text("${pl.name}\n${pl.fact}\nПоперечник $km км, год $year", -1, 0xD0141A2E.toInt(), 44f), Pose(face, big + side * (size * 0.66f)), size * 0.22f)
         if (names) for (i in Planet.ALL.indices) {
+            // Ближние к Солнцу планеты мелкие и стоят тесно: их имена видны вблизи или по наведению.
+            if (i < 4 && i != hot && i != c && distance(eye.pose.pos, pose.pos) > 0.8f) continue
             val at = spot(i)
             p.label(p.text(Planet.ALL[i].name, if (i == hot || i == c) Stage.AMBER else -1, 0, 40f), Pose(Quat.facing(eye.pose.pos - at), at + Vec3.UP * (Planet.ALL[i].size * size + 0.022f * size / 0.6f)), 0.028f * size / 0.6f)
         }

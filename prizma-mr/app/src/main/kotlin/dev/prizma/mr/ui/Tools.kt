@@ -21,14 +21,21 @@ abstract class ToolWindow<T : Scene>(desk: Desk, title: String, pxW: Int, pxH: I
         super.open(context)
         desk.startScene(scene, make)
         // Пульт ниже взгляда: место перед глазами нужно самой сцене.
-        stage.ui { if (this in desk.windows) panel.place(dev.prizma.core.Layout.inFront(stage.head, 0f, 0.95f, 0.36f)) }
+        stage.ui {
+            if (this !in desk.windows) return@ui
+            val d = maxOf(0.95f, panel.width * 0.55f / stage.viewX)
+            val low = (stage.viewY * d - panel.height / 2 - 0.075f).coerceIn(0.05f, 0.40f)
+            // На экране телефона боком места снизу мало: пульт уходит влево, середина остаётся сцене.
+            val aside = if (!prefs.stereo && stage.viewX > stage.viewY) Math.toDegrees((kotlin.math.atan(stage.viewX) - kotlin.math.atan(panel.width * 0.52f / d)).toDouble()).toFloat() else 0f
+            panel.place(dev.prizma.core.Layout.inFront(stage.head, aside, d, low))
+        }
     }
 
     protected fun act(block: (T) -> Unit) = desk.withScene(scene, block)
     override fun closed() { desk.stopScene(scene) }
 }
 
-class BallsWindow(desk: Desk) : ToolWindow<BallScene>(desk, "Мячи", 1000, 330, 0.62f, BallScene::class.java, { BallScene(desk.stage).also { it.add(1) } }) {
+class BallsWindow(desk: Desk) : ToolWindow<BallScene>(desk, "Мячи", 1000, 392, 0.62f, BallScene::class.java, { BallScene(desk.stage).also { it.add(1) } }) {
     override fun build(ui: Ui): View = with(ui) {
         page(
             row(text("Мячи", 20, bold = true), text("Схвати щипком и брось", 14, Skin.MUTED).weight(), gap = 14),
@@ -66,7 +73,7 @@ class BalloonsWindow(desk: Desk) : ToolWindow<BalloonScene>(desk, "Лопни ш
     init { check(Balloons.ROUND > 0) }
 }
 
-class SketchWindow(desk: Desk) : ToolWindow<SketchScene>(desk, "Рисование", 1060, 330, 0.64f, SketchScene::class.java, { SketchScene(desk.stage) }) {
+class SketchWindow(desk: Desk) : ToolWindow<SketchScene>(desk, "Рисование", 1060, 430, 0.64f, SketchScene::class.java, { SketchScene(desk.stage) }) {
     private val colors = intArrayOf(0xFFFFFFFF.toInt(), Skin.RED, Skin.AMBER, 0xFFFFE066.toInt(), Skin.GREEN, Skin.BLUE, Skin.VIOLET, 0xFFFF8AD8.toInt())
     private var at = 4
 
@@ -90,7 +97,7 @@ class SketchWindow(desk: Desk) : ToolWindow<SketchScene>(desk, "Рисовани
     private fun post(b: () -> Unit) = stage.ui(b)
 }
 
-class RulerWindow(desk: Desk) : ToolWindow<RulerScene>(desk, "Рулетка", 900, 300, 0.52f, RulerScene::class.java, { RulerScene(desk.stage) }) {
+class RulerWindow(desk: Desk) : ToolWindow<RulerScene>(desk, "Рулетка", 900, 352, 0.52f, RulerScene::class.java, { RulerScene(desk.stage) }) {
     private lateinit var last: TextView
     private var list: List<Float> = emptyList()
 

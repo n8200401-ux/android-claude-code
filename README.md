@@ -7,6 +7,7 @@
 | [`randomizer/`](randomizer/) | Рандомайзер: монетка, кубики, случайное число, выбор из списка | PWA: открыть в Chrome → «Добавить на главный экран» |
 | [`hook-and-blade/`](hook-and-blade/) | Крюк и клинок: экшен в открытом мире: полёт на тросах, гиганты, свободная игра и сюжет, кооператив по сети | Этап 1, играбельно: большой мир, Колоссы, задания, игра вдвоём. [Играть](https://n8200401-ux.github.io/android-claude-code/hook-and-blade/), см. [README](hook-and-blade/README.md) |
 | [`hook-and-blade-3d/`](hook-and-blade-3d/) | Крюк и клинок 3D: та же игра в полном 3D на Godot, APK для Android | APK собирается скриптом `build_apk.sh`, см. [README](hook-and-blade-3d/README.md) |
+| [`prizma-mr/`](prizma-mr/) | Призма MR: смешанная реальность для VR-коробки и без неё: окна в комнате, руки, AR-шахматы вдвоём | APK собирается скриптом `build_apk.sh`, см. [README](prizma-mr/README.md) |
 
 ## Как добавить новый проект
 

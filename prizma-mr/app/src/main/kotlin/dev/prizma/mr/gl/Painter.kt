@@ -163,8 +163,10 @@ class Painter {
     }
 
     /** Полупрозрачное рисуется с умноженным на прозрачность цветом. */
+    /** Прозрачность включена всегда: иначе рука перед предметом была бы чёрной. Для сплошных предметов пишется глубина. */
     fun blend(on: Boolean, writeDepth: Boolean = !on) {
-        if (on) { glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA) } else glDisable(GL_BLEND)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
         glDepthMask(writeDepth)
     }
 
@@ -225,12 +227,17 @@ class Painter {
         lit.set("uStyle", style)
         lit.set("uParam", param)
         lit.set("uEmit", emit)
+        // У прозрачного видна только ближняя стенка, иначе дальняя просвечивает полосами.
+        val clear = style == Style.GLASS || (alpha < 0.99f && style != Style.RING)
+        if (clear) glEnable(GL_CULL_FACE)
         mesh.draw()
+        if (clear) glDisable(GL_CULL_FACE)
     }
 
     /** Тень предмета на плоскости. Между [shadowsBegin] и [shadowsEnd] каждая точка темнеет только один раз. */
     fun shadow(mesh: Mesh, model: FloatArray, normal: Vec3, d: Float, alpha: Float) {
-        common(lit, 0f)
+        // Тень лежит на столе, а рука над ним.
+        common(lit, 0.25f)
         lit.matrix("uModel", model)
         lit.set("uLight", light)
         lit.set("uShadowPlane", normal.x, normal.y, normal.z, d)
@@ -257,7 +264,7 @@ class Painter {
     class Squares(var targets: Long = 0, var last: Long = 0, var selected: Long = 0, var check: Long = 0, var hover: Long = 0, var taken: Long = 0)
 
     fun board(pose: Pose, size: Float, texture: Int, s: Squares, frameGlow: Float) {
-        common(board, 0f)
+        common(board, 0.25f)
         board.matrix("uModel", (pose * Pose(FLAT, Vec3.ZERO)).model(size, size, 1f))
         board.texture("uTex", 0, texture)
         fun bits(n: String, v: Long) = board.uvec2(n, v.toInt(), (v ushr 32).toInt())

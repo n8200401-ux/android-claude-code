@@ -399,7 +399,7 @@ class ChessTable(var pose: Pose, size: Float) {
             val flat = Vec3(f.x, 0f, f.z).let { if (it.length < 0.2f) Vec3.FORWARD else it.normalized() }
             val want = head.pos + flat * 0.6f
             val table = surfaces.filter { it.normal.y > 0.9f && it.pose.pos.y < head.pos.y - 0.2f && it.pose.pos.y > head.pos.y - 1.1f }
-                .mapNotNull { s -> s.nearest(want)?.let { it to distance(Vec3(it.x, want.y, it.z), want) } }
+                .mapNotNull { s -> s.nearest(want, size / 2 + 0.01f)?.let { it to distance(Vec3(it.x, want.y, it.z), want) } }
                 .filter { it.second < 1.2f }
                 .minByOrNull { it.second }?.first
             val pos = table ?: Vec3(want.x, head.pos.y - 0.42f, want.z)
@@ -423,13 +423,28 @@ fun Surface.hit(r: Ray): Vec3? {
 /** Высота поверхности под точкой. */
 fun Surface.heightAt(p: Vec3): Float? = hit(Ray(Vec3(p.x, pose.pos.y + 3f, p.z), Vec3(0f, -1f, 0f)))?.y
 
-/** Ближайшая к [p] по горизонтали точка внутри поверхности: сама точка или место на пути к центру. */
-fun Surface.nearest(p: Vec3): Vec3? {
+/**
+ * Ближайшая к [p] по горизонтали точка поверхности, вокруг которой помещается предмет радиусом [half].
+ * Если предмет не помещается целиком, берётся место, где он свисает меньше всего.
+ */
+fun Surface.nearest(p: Vec3, half: Float = 0f): Vec3? {
     if (polygon.size < 6) return null
-    val c = pose.pos
-    for (i in 0..10) {
-        val q = lerp(Vec3(p.x, c.y, p.z), c, i / 10f)
-        heightAt(q)?.let { return Vec3(q.x, it, q.z) }
+    val local = pose.inverse().transform(Vec3(p.x, pose.pos.y, p.z))
+    val xs = polygon.indices step 2
+    val x0 = xs.minOf { polygon[it] }; val x1 = xs.maxOf { polygon[it] }
+    val z0 = xs.minOf { polygon[it + 1] }; val z1 = xs.maxOf { polygon[it + 1] }
+    var best: Vec3? = null
+    var cost = Float.MAX_VALUE
+    fun test(x: Float, z: Float) {
+        if (!contains(x, z)) return
+        var out = 0
+        if (half > 0f) for (i in 0..7) if (!contains(x + half * RIM[i * 2], z + half * RIM[i * 2 + 1])) out++
+        val c = kotlin.math.hypot(x - local.x, z - local.z) + out * 10f
+        if (c < cost) { cost = c; best = Vec3(x, 0f, z) }
     }
-    return null
+    test(local.x, local.z)
+    for (i in 0..16) for (j in 0..16) test(lerp(x0, x1, i / 16f), lerp(z0, z1, j / 16f))
+    return best?.let(pose::transform)
 }
+
+private val RIM = floatArrayOf(-1f, -1f, 0f, -1f, 1f, -1f, 1f, 0f, 1f, 1f, 0f, 1f, -1f, 1f, -1f, 0f)

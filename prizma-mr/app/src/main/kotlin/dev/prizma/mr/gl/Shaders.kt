@@ -252,7 +252,13 @@ float noise(vec3 x) {
     return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
                mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
-float fbm(vec3 p) { return noise(p) * 0.55 + noise(p * 2.1) * 0.28 + noise(p * 4.3) * 0.17; }
+const mat3 TURN = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
+float fbm(vec3 p) {
+    float s = noise(p) * 0.52;
+    p = TURN * p * 2.03 + 3.1; s += noise(p) * 0.26;
+    p = TURN * p * 2.01 + 1.7; s += noise(p) * 0.14;
+    return s + noise(TURN * p * 2.02) * 0.08;
+}
 void main() {
     float cut = 1.0 - hand(vWorld);
     if (uShadow > 0.5) { o = vec4(0.0, 0.0, 0.0, uColor.a * cut); return; }

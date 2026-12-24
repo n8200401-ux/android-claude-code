@@ -63,6 +63,10 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
     /** Последнее положение головы: главный поток ставит по нему новые окна. */
     @Volatile var head = Pose(Quat.IDENTITY, Vec3.ZERO); private set
     @Volatile var fps = 0f; private set
+
+    /** Сколько видно от середины взгляда вбок и вниз: тангенсы углов. По ним новые окна встают целиком на экран. */
+    @Volatile var viewX = 0.7f; private set
+    @Volatile var viewY = 0.4f; private set
     @Volatile var handsSeen = false; private set
 
     /** Панорама вместо комнаты. */
@@ -82,7 +86,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
     private lateinit var copyLens: Mesh
     val paint get() = painter
     private val interaction = Interaction()
-    private val handTracker = HandTracker()
+    internal val handTracker = HandTracker()
     val scenes = ArrayList<Scene>()
     private var width = 1
     private var height = 1
@@ -110,7 +114,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         var menuFired = false
     }
     private val glides = arrayOf(Glide(), Glide())
-    private var handsAt = 0L
+    private var handsAt = -10_000_000_000L
     private val dwell = Dwell()
     private var dwellPress = false
     private var lastTarget = false
@@ -203,6 +207,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         val moved = if (stereo && prefs.steady) imu?.history?.delta(f.timeNs, now + PREDICT_NS) ?: Quat.IDENTITY else Quat.IDENTITY
         val now6 = Pose((f.pose.rot * moved * roll).normalized(), f.pose.pos)
         head = now6
+        eyeFov(0, f, stereo).let { viewX = minOf(-it.left, it.right); viewY = minOf(-it.bottom, it.top, if (stereo) f.k.cy / f.k.fy else 9f) }
         if (!placed && f.tracking) { placed = true; levelFrame = Layout.level(now6); ui { desk.started() } }
 
         trackHands(t, f, now)

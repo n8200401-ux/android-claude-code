@@ -27,7 +27,7 @@ fun battery(c: Context): Pair<Int, Boolean> {
 }
 
 /** Главное меню: отсюда запускается всё. */
-class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1280, 860, 0.98f) {
+class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1280, 944, 0.98f) {
     private lateinit var time: TextView
     private lateinit var info: TextView
 
@@ -42,7 +42,7 @@ class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1280, 860, 0.98f) {
             tile("Браузер", R.drawable.ic_web, Skin.BLUE, go { d.open(BrowserWindow(d, "")) }),
             tile("YouTube", R.drawable.ic_play, Skin.RED, go { d.open(BrowserWindow(d, "https://m.youtube.com")) }),
             tile("Кино и фото", R.drawable.ic_film, Skin.VIOLET, go { d.single { GalleryWindow(d) } }),
-            tile("Часы, таймер", R.drawable.ic_clock, Skin.GREEN, go { d.single { ClockWindow(d) } }),
+            tile("Часы", R.drawable.ic_clock, Skin.GREEN, go { d.single { ClockWindow(d) } }),
             tile("Заметки", R.drawable.ic_keyboard, Skin.AMBER, go { d.open(NoteWindow(d)) }),
             tile("Мячи", R.drawable.ic_ball, Skin.AMBER, go { d.single { BallsWindow(d) } }),
             tile("Шарики", R.drawable.ic_balloon, Skin.RED, go { d.single { BalloonsWindow(d) } }),
@@ -194,7 +194,7 @@ private object Notes {
 }
 
 /** Короткая памятка с рисунками жестов. */
-class HelpWindow(desk: Desk) : AppWindow(desk, "Как управлять", 1280, 860, 1.0f) {
+class HelpWindow(desk: Desk) : AppWindow(desk, "Как управлять", 1280, if (desk.stage.prefs.stereo) 1140 else 940, 1.0f) {
     override fun build(ui: Ui): View = with(ui) {
         val rows = if (prefs.stereo) listOf(
             Triple(R.drawable.ic_hand, "Наведи и щипни", "Подними руку перед камерой. Из неё выйдет луч. Сомкни большой и указательный пальцы: это нажатие. Не разжимая, веди: прокрутка."),

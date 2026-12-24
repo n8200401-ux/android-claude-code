@@ -110,6 +110,29 @@ class HandsTest {
         assertTrue(shape(Samples["pointing_up"]).palmToFace > 0.6f)
     }
 
+    /** Та же кисть, повёрнутая к камере тыльной стороной. */
+    private fun back(o: HandObservation, side: Side = o.side): HandObservation {
+        val m = o.metric.copyOf()
+        for (i in 0 until Joint.COUNT) { m[i * 3] = -m[i * 3]; m[i * 3 + 2] = -m[i * 3 + 2] }
+        val px = FloatArray(Joint.COUNT * 2) { i -> val j = i / 2; if (i % 2 == 0) k.projectU(Vec3(m[j * 3], -m[j * 3 + 1], -m[j * 3 + 2] - 0.45f)) else k.projectV(Vec3(m[j * 3], -m[j * 3 + 1], -m[j * 3 + 2] - 0.45f)) }
+        return HandObservation(side, o.score, px, m)
+    }
+
+    @Test
+    fun `тыльная сторона не путается с ладонью, даже если модель перепутала руки`() {
+        for (s in Samples.all) {
+            val o = back(s.hand)
+            val right = HandShape(o, assertNotNull(HandSolver.solve(o, k)), k)
+            assertTrue(right.palmToFace < 0f, "${s.name}: ${right.palmToFace}")
+        }
+        // Согнутые пальцы выдают тыльную сторону и при неверной метке.
+        for (name in listOf("fist", "victory", "woman_hands")) {
+            val s = Samples[name]
+            val o = back(s.hand, if (s.hand.side == Side.LEFT) Side.RIGHT else Side.LEFT)
+            assertTrue(HandShape(o, assertNotNull(HandSolver.solve(o, k)), k).palmToFace < 0.35f, name)
+        }
+    }
+
     @Test
     fun `щипок включается и выключается с запасом, без дребезга`() {
         val t = HandTracker()

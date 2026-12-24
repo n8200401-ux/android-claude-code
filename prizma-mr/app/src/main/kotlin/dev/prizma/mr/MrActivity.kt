@@ -67,7 +67,7 @@ class MrActivity : Activity() {
         val root = FrameLayout(this)
         root.addView(view)
         overlay = buildOverlay()
-        root.addView(overlay, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = Ui(this@MrActivity).dp(18) })
+        root.addView(overlay, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
         setContentView(root)
         applyMode()
         fastDisplay()
@@ -93,9 +93,22 @@ class MrActivity : Activity() {
 
     private fun applyMode() {
         overlay.visibility = if (prefs.stereo) View.GONE else View.VISIBLE
+        moveOverlay()
         requestedOrientation = if (prefs.stereo) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         window.attributes = window.attributes.apply { screenBrightness = if (prefs.stereo) 1f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         immersive()
+    }
+
+    /** Телефон боком: кнопки у правого края, под большим пальцем. Стоя: внизу. */
+    private fun moveOverlay() {
+        val wide = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val gap = Ui(this).dp(18)
+        overlay.dividerDrawable = android.graphics.drawable.GradientDrawable().apply { setSize(gap, gap); setColor(0) }
+        overlay.orientation = if (wide) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        overlay.layoutParams = (overlay.layoutParams as FrameLayout.LayoutParams).apply {
+            gravity = if (wide) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            setMargins(gap, gap, gap, gap)
+        }
     }
 
     private fun immersive() {
@@ -132,7 +145,7 @@ class MrActivity : Activity() {
         stage.setGeometry(view.width, view.height, windowManager.defaultDisplay.rotation, sane(m.xdpi), sane(m.ydpi))
     }
 
-    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); view.post(::reportGeometry) }
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); moveOverlay(); view.post(::reportGeometry) }
 
     override fun onResume() {
         super.onResume()

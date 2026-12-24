@@ -101,7 +101,13 @@ class HandShape(o: HandObservation, camJoints: Array<Vec3>, k: Intrinsics) {
         ) * z
         pinchGap = (d3 + d2) / 2 / palm
         val n = (o.m(Joint.INDEX_MCP) - o.m(Joint.WRIST)) cross (o.m(Joint.PINKY_MCP) - o.m(Joint.WRIST))
-        palmToFace = if (n.length < 1e-9f) 0f else -n.z / n.length * o.side.sign
+        var face = if (n.length < 1e-9f) 0f else -n.z / n.length * o.side.sign
+        // Пальцы гнутся только в сторону ладони. Если они уходят от камеры, видна тыльная сторона, даже когда модель перепутала руки.
+        val toCamera = if (n.z < 0) n else n * -1f
+        var bend = 0f
+        for (f in 1..4) bend += (o.m(f * 4 + 4) - o.m(f * 4 + 1)) dot toCamera
+        if (n.length > 1e-9f && face > 0 && -bend / n.length / palm > 0.35f) face = -face
+        palmToFace = face
     }
 
     val isFist get() = curl.all { it < 0.95f }

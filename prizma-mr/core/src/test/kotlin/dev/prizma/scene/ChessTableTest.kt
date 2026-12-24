@@ -207,4 +207,14 @@ class ChessTableTest {
         repeat(60) { table.animate(0.016f) }
         assertTrue(distance(t.pos, at("e7")) < 1e-4f)
     }
+
+    @Test
+    fun `доска целиком встаёт на стол, даже если стол дальше обычного места`() {
+        val head = Pose(Quat.IDENTITY, Vec3(0f, 0f, 0f))
+        val desk = Surface(Pose(Quat.IDENTITY, Vec3(0.1f, -0.45f, -0.95f)), floatArrayOf(-0.7f, -0.45f, 0.7f, -0.45f, 0.7f, 0.45f, -0.7f, 0.45f))
+        val p = ChessTable.place(head, 1, listOf(desk), 0.42f)
+        for (sx in listOf(-0.21f, 0.21f)) for (sz in listOf(-0.21f, 0.21f)) assertNotNull(desk.heightAt(p.transform(Vec3(sx, 0f, sz))), "угол $sx $sz висит в воздухе: $p")
+        assertEquals(-0.45f, p.pos.y, 1e-3f)
+        assertTrue(p.pos.z > -0.85f, "слишком далеко: $p")
+    }
 }

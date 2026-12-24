@@ -56,7 +56,7 @@ class RoomTracker(private val rotation: () -> Int, private val now: () -> Long) 
     override fun update(): CameraFrame {
         val roll = Quat.axisAngle(Vec3(0f, 0f, 1f), (sensorOrientation - rotation() * 90).toFloat().toRad())
         val cam = Pose((head.rot * roll.inverse()).normalized(), head.pos)
-        val key = listOf(cam.rot, cam.pos, hands)
+        val key = listOf(cam.rot, cam.pos, hands.map { it.first.px.contentHashCode() })
         if (key != drawn) { drawn = key; shoot(cam) }
         return CameraFrame(cam, now(), k, floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 1f, 0f), !lost).also { frame = it }
     }
