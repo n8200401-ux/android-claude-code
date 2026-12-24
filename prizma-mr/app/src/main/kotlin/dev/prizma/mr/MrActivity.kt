@@ -159,6 +159,7 @@ class MrActivity : Activity() {
         imu?.start()
         if (stage.hands == null) stage.hands = HandEngine(this)
         view.onResume()
+        stage.ambience.resume()
         desk.resume()
     }
 
@@ -168,6 +169,7 @@ class MrActivity : Activity() {
         tracker?.pause()
         imu?.stop()
         desk.voice.stop()
+        stage.ambience.pause()
         desk.pause()
     }
 
@@ -196,11 +198,13 @@ class MrActivity : Activity() {
         tracker?.close()
         stage.hands?.close()
         stage.sounds.close()
+        stage.ambience.stop()
     }
 
     private fun second() {
         desk.second()
         ClockWindow.check(desk)
+        dev.prizma.mr.ui.NatureWindow.check(desk)
         stage.main.postDelayed(::second, 1000)
     }
 

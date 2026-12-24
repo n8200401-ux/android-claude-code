@@ -126,3 +126,102 @@ class PlanetsWindow(desk: Desk) : ToolWindow<PlanetScene>(desk, "Планеты"
         )
     }
 }
+
+class PortalWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.PortalScene>(desk, "Портал", 1000, 300, 0.58f, dev.prizma.mr.scene.PortalScene::class.java, { dev.prizma.mr.scene.PortalScene(desk.stage) }) {
+    override fun build(ui: Ui): View = with(ui) {
+        val worlds = dev.prizma.mr.scene.PortalScene.World.entries
+        page(
+            row(chips(worlds.map { it.title }, 0) { i -> act { it.world = worlds[i] } }),
+            row(button("Пройти сквозь дверь", R.drawable.ic_portal, primary = true) { act { it.pass() } }, text(if (stage.tracker?.sixDof == true) "Или войди ногами" else "", 14, Skin.MUTED).weight(), gap = 16), gap = 14,
+        )
+    }
+}
+
+/** Дождь, море, костёр: чтобы уснуть, сосредоточиться или заглушить соседей. */
+class NatureWindow(desk: Desk) : AppWindow(desk, "Звуки природы", 1200, 980, 0.8f) {
+    private lateinit var left: TextView
+    private lateinit var list: LinearLayout
+
+    override fun build(ui: Ui): View = with(ui) {
+        val a = stage.ambience
+        left = text("", 14, Skin.MUTED)
+        list = col(gap = 10)
+        fun fill() {
+            list.removeAllViews()
+            for (r in dev.prizma.audio.Ambient.Kind.entries.chunked(2)) list.addView(row(*r.map { k -> slider(k.title, 0f, 1f, a.level(k), { if (it < 0.02f) "выкл" else "${(it * 100).roundToInt()} %" }) { v -> a.set(k, if (v < 0.02f) 0f else v) }.weight() }.toTypedArray(), gap = 12))
+        }
+        fill()
+        page(
+            list,
+            row(text("Стихнуть через", 15), chips(listOf("Не надо", "15 мин", "30 мин", "Час"), if (until == 0L) 0 else -1) { i -> until = if (i == 0) 0 else android.os.SystemClock.elapsedRealtime() + longArrayOf(0, 15, 30, 60)[i] * 60_000 }, left.weight(), button("Тишина", R.drawable.ic_trash) { a.stop(); until = 0; fill() }, gap = 12), gap = 14,
+        )
+    }
+
+    override fun second() { left.text = if (until == 0L) "" else ClockWindow.span(((until - android.os.SystemClock.elapsedRealtime()) / 1000).coerceAtLeast(0)) }
+
+    companion object {
+        private var until = 0L
+        fun check(desk: Desk) { if (until != 0L && android.os.SystemClock.elapsedRealtime() > until) { until = 0; desk.stage.ambience.stop() } }
+    }
+}
+
+class FishWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.FishScene>(desk, "Аквариум", 900, 270, 0.5f, dev.prizma.mr.scene.FishScene::class.java, { dev.prizma.mr.scene.FishScene(desk.stage) }) {
+    override fun build(ui: Ui): View = with(ui) {
+        page(
+            text("Щипни или коснись, и туда упадёт корм. На спокойный палец рыбы приплывают посмотреть.", 14, Skin.MUTED, lines = 2),
+            row(button("Покормить", R.drawable.ic_fish, primary = true) { act { it.feed() } }, chips(listOf("Под водой", "В воздухе"), 0) { i -> act { it.water = i == 0 } }, gap = 14), gap = 12,
+        )
+    }
+}
+
+class HockeyWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.HockeyScene>(desk, "Аэрохоккей", 1060, 380, 0.58f, dev.prizma.mr.scene.HockeyScene::class.java, { dev.prizma.mr.scene.HockeyScene(desk.stage) }) {
+    override fun build(ui: Ui): View = with(ui) {
+        val modes = if (prefs.stereo) listOf("Легко", "Средне", "Сильно") else listOf("Легко", "Средне", "Сильно", "Вдвоём")
+        page(
+            row(chips(modes, 1) { i -> act { it.duo = i == 3; if (i < 3) it.level = i; it.game.restart() } }),
+            row(chips(listOf("Мини", "На стол", "Большой"), 1) { i -> act { it.size = floatArrayOf(0.55f, 0.9f, 1.7f)[i] } }, space(), button("Заново", R.drawable.ic_reload) { act { it.game.restart() } }, gap = 12),
+            text(if (prefs.stereo) "Веди рукой над столом: бита идёт за ней." else "Веди биту пальцем. Вдвоём: каждый со своей стороны стола.", 14, Skin.MUTED), gap = 12,
+        )
+    }
+}
+
+class RhythmWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.RhythmScene>(desk, "Ритм", 1060, 400, 0.58f, dev.prizma.mr.scene.RhythmScene::class.java, { dev.prizma.mr.scene.RhythmScene(desk.stage) }) {
+    private var song = 0
+    private var level = 1
+    private lateinit var body: FrameLayout
+    private var playing = false
+
+    override fun build(ui: Ui): View = with(ui) {
+        body = FrameLayout(context)
+        fill()
+        loop()
+        body
+    }
+
+    private fun fill(): Unit = with(ui) {
+        body.removeAllViews()
+        val songs = dev.prizma.audio.Song.ALL
+        body.addView(
+            if (playing) page(row(text(songs[song].title, 20, bold = true).weight(), button("Закончить", R.drawable.ic_close) { act { it.halt() } }))
+            else page(
+                row(chips(songs.map { "${it.title}, ${it.bpm}" }, song) { song = it }),
+                row(chips(listOf("Спокойно", "Бодро", "Быстро"), level) { level = it }, space(), button("Играть", R.drawable.ic_play, primary = true) { act { it.start(dev.prizma.audio.Song.ALL[song], level) } }, gap = 12),
+                text(if (prefs.stereo) "Отбивай кубики ладонями. Без рук: смотри на кубик, когда он долетит." else "Нажимай на кубики, когда они долетают до кругов.", 14, Skin.MUTED), gap = 12,
+            ),
+        )
+    }
+
+    private fun loop() {
+        act { val p = it.state == dev.prizma.mr.scene.RhythmScene.State.PLAY; if (p != playing) { playing = p; stage.ui { if (this in desk.windows) { fill(); place() } } } }
+        stage.main.postDelayed({ if (this in desk.windows) loop() }, 200)
+    }
+
+    /** Во время песни пульт опускается, чтобы не заслонять кубики. */
+    private fun place() {
+        val h = stage.head
+        if (playing) panel.targetPose = dev.prizma.core.Layout.inFront(h, if (prefs.stereo) 0f else -30f, 1.1f, 0.62f) else panel.targetPose = dev.prizma.core.Layout.inFront(h, 0f, 1.05f, minOf(0.36f, stage.viewY * 1.05f - panel.height / 2))
+    }
+
+    override fun onPause() { act { it.hold(true) } }
+    override fun onResume() { act { it.hold(false) } }
+}

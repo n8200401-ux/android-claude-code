@@ -265,3 +265,40 @@ class Planet(val name: String, val orbitAu: Float, val radiusKm: Float, val peri
         )
     }
 }
+
+/** Проём с аркой. Следит, когда человек проходит сквозь него. Координаты двери: порог в нуле, проём в плоскости XY. */
+class Doorway {
+    var inside = false
+    private var last: Vec3? = null
+
+    fun reset() { last = null }
+
+    /** [at]: голова в координатах двери. Возвращает true в момент перехода. */
+    fun step(at: Vec3): Boolean {
+        val was = last
+        last = at
+        if (was == null || (was.z > 0) == (at.z > 0)) return false
+        val k = was.z / (was.z - at.z)
+        val x = was.x + (at.x - was.x) * k
+        val y = was.y + (at.y - was.y) * k
+        // Пройти мимо двери тоже можно: тогда ничего не меняется.
+        if (kotlin.math.abs(x) > W / 2 || y !in 0f..H) return false
+        inside = !inside
+        return true
+    }
+
+    companion object {
+        const val W = 1.05f
+        const val H = 2.15f
+
+        /** Обход проёма: от левого порога через свод до правого. */
+        fun outline(steps: Int): List<Pair<Float, Float>> {
+            val r = W / 2
+            val out = ArrayList<Pair<Float, Float>>()
+            out += -r to 0f
+            for (i in 0..steps) { val a = Math.PI * (1 - i.toDouble() / steps); out += (r * kotlin.math.cos(a)).toFloat() to (H - r + r * kotlin.math.sin(a)).toFloat() }
+            out += r to 0f
+            return out
+        }
+    }
+}

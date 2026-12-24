@@ -1,6 +1,8 @@
 package dev.prizma.mr.bench
 
 import dev.prizma.chess.square
+import dev.prizma.core.Pose
+import dev.prizma.core.Quat
 import dev.prizma.core.Side
 import dev.prizma.core.Vec3
 import dev.prizma.core.distance
@@ -73,6 +75,98 @@ class TouchPlay : BenchCase() {
             val p = w.panel
             tap(p.pose.transform(Vec3(p.closeX, p.barY, 0f)))
             assertNull(window<SettingsWindow>(), "крестик закрыл окно")
+        }
+    }
+}
+
+/** Каждая плитка меню что-то открывает, а закрытие ничего не оставляет за собой. */
+class MenuPlay : BenchCase() {
+    private val names = listOf(
+        "Браузер", "YouTube", "Кино и фото", "Погода", "Часы", "Заметки", "Настройки", "Шахматы", "Ритм", "Хоккей", "Мячи",
+        "Шарики", "Рисование", "Аквариум", "Портал", "Звёзды", "Планеты", "Звуки", "Лупа", "Субтитры", "Рулетка",
+    )
+
+    private fun all(stereo: Boolean) = bench(stereo = stereo).run {
+        for (n in names) {
+            cmd("clear;home")
+            val at = button(window<HomeWindow>()!!, n)
+            // В очках без рук: посмотреть на плитку и нажать кнопку громкости.
+            if (stereo) { room.head = Pose(Quat.facing(room.head.pos - at), room.head.pos); step(6); stage.button = true; step(4); stage.button = false; step(3); look(0f) } else tap(at)
+            step(12)
+            assertNull(window<HomeWindow>(), "$n: меню осталось")
+            assertTrue(desk.windows.isNotEmpty(), "$n: ничего не открылось")
+            val bad = clipped()
+            assertTrue(bad.isEmpty(), "$n: $bad")
+            for (w in desk.windows.toList()) w.close()
+            step(4)
+            assertTrue(desk.windows.isEmpty() && stage.scenes.size == 0, "$n: после закрытия остались окна ${desk.windows.map { it.title }} и сцен ${stage.scenes.size}")
+        }
+    }
+
+    @Test fun phone() = all(false)
+    @Test fun glasses() = all(true)
+}
+
+/** В новые игры играют пальцем и рукой по-настоящему: судит сама игра. */
+class GamePlay : BenchCase() {
+    @Test fun rhythmByTouch() {
+        bench().run {
+            cmd("clear;rhythm 1", 20)
+            val s = stage.scene(dev.prizma.mr.scene.RhythmScene::class.java)!!
+            for (i in 0..60) { if (s.state == dev.prizma.mr.scene.RhythmScene.State.PLAY) break; Thread.sleep(50); step(1) }
+            val g = s.game!!
+            while (s.now < 8f) {
+                val n = g.notes.firstOrNull { g.ripe(it, s.now, 0.05f) }
+                if (n != null) tap(s.at(n, s.now)) else step(1)
+            }
+            println("попаданий ${g.hits} мимо ${g.missed} очков ${g.score}")
+            assertTrue(g.hits >= 8 && g.missed <= g.hits / 3, "попаданий ${g.hits}, мимо ${g.missed}")
+        }
+    }
+
+    @Test fun rhythmByHand() {
+        bench(stereo = true).run {
+            cmd("clear;rhythm 0", 20)
+            val s = stage.scene(dev.prizma.mr.scene.RhythmScene::class.java)!!
+            for (i in 0..60) { if (s.state == dev.prizma.mr.scene.RhythmScene.State.PLAY) break; Thread.sleep(50); step(1) }
+            val g = s.game!!
+            val hand = FakeHand(Side.RIGHT, Vec3(0.15f, -0.1f, -0.6f)).also { hands.list += it }
+            while (s.now < 9f) {
+                // Рука идёт к ближайшему кубику заранее, как у живого игрока.
+                g.notes.firstOrNull { it.state == 0 && it.beat.time > s.now - 0.1f }?.let { n -> val c = s.at(n, n.beat.time); if (n.beat.time - s.now < 0.35f) hand.center = c - room.head.pos }
+                step(1)
+            }
+            shot("rhythm_hand")
+            assertTrue(g.hits >= 4, "попаданий ${g.hits}, мимо ${g.missed}")
+        }
+    }
+
+    @Test fun hockeyByTouch() {
+        bench().run {
+            look(30f)
+            cmd("clear;hockey", 20)
+            val s = stage.scene(dev.prizma.mr.scene.HockeyScene::class.java)!!
+            val g = s.game
+            var most = 0f
+            for (i in 0 until 240) {
+                val p = g.puck
+                val z = if (p.z > 0.02f) (if (g.mallets[0].z > p.z + 0.05f) p.z else p.z + 0.12f) else 0.33f
+                val (x, y) = onScreen(s.spot(p.x, z))
+                stage.setTouches(listOf(dev.prizma.mr.Stage.Touch(1, x, y))); step(1)
+                most = maxOf(most, p.speed)
+            }
+            stage.setTouches(emptyList()); step(2)
+            shot("hockey_play")
+            assertTrue(most > 0.5f, "шайба почти не двигалась: $most")
+        }
+    }
+
+    @Test fun fishFood() {
+        bench().run {
+            cmd("clear;fish", 10)
+            touch(700f, 200f)
+            step(4)
+            assertTrue(stage.scene(dev.prizma.mr.scene.FishScene::class.java)!!.shoal.crumbs.isNotEmpty())
         }
     }
 }

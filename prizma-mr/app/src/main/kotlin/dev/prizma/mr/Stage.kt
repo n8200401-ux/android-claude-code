@@ -54,6 +54,7 @@ import kotlin.math.exp
 class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer {
     val main = Handler(Looper.getMainLooper())
     val sounds = Sounds(prefs)
+    val ambience = Ambience(prefs)
     lateinit var desk: Desk
 
     @Volatile var tracker: Tracker? = null
@@ -316,7 +317,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
                 return Ray(head.pos, head.rotate(Vec3(x, y, -1f)).normalized())
             }
             // Два пальца на одном окне: сдвиг и масштаб, как на картинке в галерее.
-            val two = list.size >= 2
+            val two = list.size >= 2 && scenes.none { it.twoTouches }
             for (t in list) {
                 val r = ray(t)
                 if (two) inputs += PointerInput(TOUCH2 + t.id, r, false, 0f, true, r.at(1f)) else {
@@ -457,7 +458,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
             painter.begin(eye)
             when {
                 sky != null -> painter.panorama(sky.source.latch(painter), sky.view(i), sky.span, sky.yaw)
-                prefs.scene == "space" -> painter.space()
+                prefs.scene == "space" -> painter.space(scenes.any { it is dev.prizma.mr.scene.StarScene })
                 else -> painter.room(mesh, t.textureId, dim, 1f)
             }
             if (sky == null) for (s in scenes) s.backdrop(painter, eye) { painter.room(mesh, t.textureId, dim, 1f) }

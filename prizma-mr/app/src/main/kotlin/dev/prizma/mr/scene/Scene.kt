@@ -37,6 +37,9 @@ abstract class Scene(protected val stage: Stage) {
     /** Рисует то, что дальше всех предметов: небо, другой мир. [room] показывает комнату. */
     open fun backdrop(p: Painter, eye: Eye, room: () -> Unit) {}
 
+    /** Два пальца это два игрока, а не масштаб окна. */
+    open val twoTouches get() = false
+
     /** Сцене нужно знать, где север. */
     open val wantsNorth get() = false
 

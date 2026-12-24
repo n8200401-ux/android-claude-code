@@ -151,7 +151,7 @@ class StarScene(stage: Stage) : Scene(stage) {
                     p.shape(Painter.SOFT, Pose(Quat.facing(-w.local), at), R * 0.34f, R * 0.34f, 0x70FFC860, R * 0.15f)
                     p.lit(p.sphere, Pose(Quat.IDENTITY, at).model(R * 0.022f), -1, style = Style.SUN, param = p.time)
                 }
-                Astro.Body.MOON -> p.lit(p.sphere, Pose(Quat.facing(-w.local), at).model(R * 0.022f), 0xFFE9E6DA.toInt(), 0xFFB4B0A4.toInt(), Style.PLANET, 0f, lightDir = (sun - w.local).normalized())
+                Astro.Body.MOON -> p.solid { p.lit(p.sphere, Pose(Quat.facing(-w.local), at).model(R * 0.022f), 0xFFE9E6DA.toInt(), 0xFFB4B0A4.toInt(), Style.PLANET, 0f, lightDir = (sun - w.local).normalized()) }
                 else -> {
                     val size = when (w.body) { Astro.Body.VENUS -> 0.017f; Astro.Body.JUPITER -> 0.015f; else -> 0.011f }
                     val c = when (w.body) { Astro.Body.MARS -> 0xFFFF9A6A.toInt(); Astro.Body.SATURN -> 0xFFFFE3A6.toInt(); Astro.Body.JUPITER -> 0xFFFFF0D8.toInt(); else -> -1 }

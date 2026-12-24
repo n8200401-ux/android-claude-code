@@ -27,7 +27,7 @@ fun battery(c: Context): Pair<Int, Boolean> {
 }
 
 /** Главное меню: отсюда запускается всё. */
-class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1280, 944, 0.98f) {
+class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1400, 1130, 1.04f) {
     private lateinit var time: TextView
     private lateinit var info: TextView
 
@@ -37,25 +37,43 @@ class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1280, 944, 0.98f) {
         second()
         val d = desk
         fun go(block: () -> Unit): () -> Unit = { close(); block() }
-        val tiles = listOf(
-            tile("Шахматы", R.drawable.ic_chess, Skin.AMBER, go { d.single { ChessWindow(d) } }),
-            tile("Браузер", R.drawable.ic_web, Skin.BLUE, go { d.open(BrowserWindow(d, "")) }),
-            tile("YouTube", R.drawable.ic_play, Skin.RED, go { d.open(BrowserWindow(d, "https://m.youtube.com")) }),
-            tile("Кино и фото", R.drawable.ic_film, Skin.VIOLET, go { d.single { GalleryWindow(d) } }),
-            tile("Часы", R.drawable.ic_clock, Skin.GREEN, go { d.single { ClockWindow(d) } }),
-            tile("Заметки", R.drawable.ic_keyboard, Skin.AMBER, go { d.open(NoteWindow(d)) }),
-            tile("Мячи", R.drawable.ic_ball, Skin.AMBER, go { d.single { BallsWindow(d) } }),
-            tile("Шарики", R.drawable.ic_balloon, Skin.RED, go { d.single { BalloonsWindow(d) } }),
-            tile("Рисование", R.drawable.ic_brush, Skin.GREEN, go { d.single { SketchWindow(d) } }),
-            tile("Рулетка", R.drawable.ic_ruler, Skin.BLUE, go { d.single { RulerWindow(d) } }),
-            tile("Планеты", R.drawable.ic_planet, Skin.VIOLET, go { d.single { PlanetsWindow(d) } }),
-            tile("Настройки", R.drawable.ic_gear, Skin.MUTED, go { d.single { SettingsWindow(d) } }),
+        fun t(name: String, icon: Int, color: Int, make: () -> Unit) = tile(name, icon, color, go(make)).weight()
+        val grid = listOf(
+            // Каждый день.
+            row(
+                t("Браузер", R.drawable.ic_web, Skin.BLUE) { d.open(BrowserWindow(d, "")) },
+                t("YouTube", R.drawable.ic_play, Skin.RED) { d.open(BrowserWindow(d, "https://m.youtube.com")) },
+                t("Кино и фото", R.drawable.ic_film, Skin.VIOLET) { d.single { GalleryWindow(d) } },
+                t("Погода", R.drawable.ic_rain, Skin.BLUE) { d.single { WeatherWindow(d) } },
+                t("Часы", R.drawable.ic_clock, Skin.GREEN) { d.single { ClockWindow(d) } },
+                t("Заметки", R.drawable.ic_keyboard, Skin.AMBER) { d.open(NoteWindow(d)) },
+                t("Настройки", R.drawable.ic_gear, Skin.MUTED) { d.single { SettingsWindow(d) } }, gap = 4,
+            ),
+            // Игры.
+            row(
+                t("Шахматы", R.drawable.ic_chess, Skin.AMBER) { d.single { ChessWindow(d) } },
+                t("Ритм", R.drawable.ic_drum, Skin.RED) { d.single { RhythmWindow(d) } },
+                t("Хоккей", R.drawable.ic_hockey, Skin.BLUE) { d.single { HockeyWindow(d) } },
+                t("Мячи", R.drawable.ic_ball, Skin.AMBER) { d.single { BallsWindow(d) } },
+                t("Шарики", R.drawable.ic_balloon, Skin.RED) { d.single { BalloonsWindow(d) } },
+                t("Рисование", R.drawable.ic_brush, Skin.GREEN) { d.single { SketchWindow(d) } },
+                t("Аквариум", R.drawable.ic_fish, Skin.VIOLET) { d.single { FishWindow(d) } }, gap = 4,
+            ),
+            // Смотреть и мерить.
+            row(
+                t("Портал", R.drawable.ic_portal, Skin.VIOLET) { d.single { PortalWindow(d) } },
+                t("Звёзды", R.drawable.ic_sky, Skin.BLUE) { d.single { SkyWindow(d) } },
+                t("Планеты", R.drawable.ic_planet, Skin.AMBER) { d.single { PlanetsWindow(d) } },
+                t("Звуки", R.drawable.ic_mic, Skin.GREEN) { d.single { NatureWindow(d) } },
+                t("Лупа", R.drawable.ic_zoom, Skin.BLUE) { LoupeWindow.show(d) },
+                t("Субтитры", R.drawable.ic_captions, Skin.RED) { d.single { CaptionsWindow(d) } },
+                t("Рулетка", R.drawable.ic_ruler, Skin.GREEN) { d.single { RulerWindow(d) } }, gap = 4,
+            ),
         )
-        val grid = tiles.chunked(6).map { r -> row(*r.map { it.weight() }.toTypedArray(), gap = 4) }
         val names = listOf("room" to "Комната", "dim" to "Полумрак", "cinema" to "Темнота", "space" to "Космос")
         page(
             row(col(time, info, gap = 4).weight(), round(R.drawable.ic_volume_down) { d.volume(false) }, round(R.drawable.ic_volume_up) { d.volume(true) }, round(R.drawable.ic_image) { close(); d.activity.photo() }, round(R.drawable.ic_help) { close(); d.single { HelpWindow(d) } }, round(R.drawable.ic_close) { close() }, gap = 10),
-            grid[0], grid[1],
+            grid[0], grid[1], grid[2],
             row(
                 text("Вокруг", 15, Skin.MUTED), chips(names.map { it.second }, names.indexOfFirst { it.first == prefs.scene }.coerceAtLeast(0)) { prefs.scene = names[it].first },
                 space(), button("Ко мне", R.drawable.ic_center) { close(); d.recenter() }, gap = 10,

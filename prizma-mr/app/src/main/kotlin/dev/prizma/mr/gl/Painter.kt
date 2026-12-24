@@ -51,6 +51,7 @@ object Style {
     const val GLASS = 4
     const val BASKETBALL = 5
     const val RING = 6
+    const val FISH = 7
 }
 
 /** Рисует всё виртуальное. Живёт в потоке рендера. */
@@ -67,6 +68,8 @@ class Painter {
     private val copy = Program("копия", Shaders.COPY_VS, Shaders.COPY_EXT_FS)
     private val loupe = Program("лупа", Shaders.LOUPE_VS, Shaders.LOUPE_FS)
     private val dome = Program("купол", Shaders.DOME_VS, Shaders.DOME_FS)
+    private val hole = Program("проём", Shaders.WORLD_VS, Shaders.HOLE_FS)
+    private val world = Program("мир", Shaders.SKY_VS, Shaders.WORLD_FS)
     private val lens = Program("линза", Shaders.LENS_VS, Shaders.LENS_FS)
 
     private val quad = Mesh(floatArrayOf(-.5f, -.5f, 0f, 0f, 1f, .5f, -.5f, 0f, 1f, 1f, .5f, .5f, 0f, 1f, 0f, -.5f, .5f, 0f, 0f, 0f), intArrayOf(3, 2), shortArrayOf(0, 1, 2, 0, 2, 3))
@@ -174,7 +177,7 @@ class Painter {
     /** Точки и линии небесной сферы. [turn]: девять чисел по столбцам. */
     fun dome(mesh: Mesh, turn: FloatArray, points: Boolean, alpha: Float) {
         glDisable(GL_DEPTH_TEST)
-        dome.use().matrix("uViewProj", eye.viewProj)
+        common(dome, 0.1f)
         dome.matrix3("uTurn", turn)
         dome.set("uEyePos", eye.pose.pos)
         dome.set("uPixel", eye.pixels)
@@ -193,10 +196,43 @@ class Painter {
         glDisable(GL_BLEND)
     }
 
-    fun space() {
+    /** [real]: звёзды нарисует карта неба, выдуманные не нужны. */
+    fun space(real: Boolean = false) {
         sky(stars)
+        stars.set("uLayers", if (real) 0 else 2)
         stars.set("uTime", time)
         full.draw()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    /** Нарисованный мир во весь экран или внутри [through]. [from]: глаз относительно земли этого мира. */
+    fun world(kind: Int, from: Vec3, turn: Quat) {
+        sky(world)
+        world.matrix("uRot", Pose((turn * eye.pose.rot).normalized(), Vec3.ZERO).toMatrix())
+        world.set("uKind", kind)
+        world.set("uTime", time)
+        world.set("uFrom", from)
+        full.draw()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    /** Всё, что рисует [block], видно только сквозь проём [mesh]. */
+    fun through(mesh: Mesh, model: FloatArray, block: () -> Unit) {
+        glEnable(GL_STENCIL_TEST)
+        glStencilFunc(GL_ALWAYS, 1, 255)
+        glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE)
+        glColorMask(false, false, false, false)
+        glDepthMask(false)
+        glDisable(GL_DEPTH_TEST)
+        common(hole, 0f)
+        hole.matrix("uModel", model)
+        mesh.draw()
+        glColorMask(true, true, true, true)
+        glStencilFunc(GL_EQUAL, 1, 255)
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP)
+        block()
+        glDisable(GL_STENCIL_TEST)
+        glClear(GL_STENCIL_BUFFER_BIT)
         glEnable(GL_DEPTH_TEST)
     }
 
@@ -218,6 +254,9 @@ class Painter {
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
         glDepthMask(writeDepth)
     }
+
+    /** Сплошной предмет посреди прозрачных. */
+    inline fun solid(block: () -> Unit) { blend(false); block(); blend(true) }
 
     fun panel(pose: Pose, w: Float, h: Float, texture: Int, radius: Float, alpha: Float, view: FloatArray, glow: Float) {
         common(panel, 0.05f)

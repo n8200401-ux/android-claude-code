@@ -21,6 +21,7 @@ import dev.prizma.scene.Hoop
 import dev.prizma.scene.MeshBuilder
 import dev.prizma.scene.Planet
 import dev.prizma.scene.Ruler
+import dev.prizma.scene.Shoal
 import dev.prizma.scene.ScenePointer
 import dev.prizma.scene.Sketch
 import dev.prizma.scene.hit
@@ -381,4 +382,88 @@ class PlanetScene(stage: Stage) : Scene(stage) {
         const val OPAQUE = 0xFF000000.toInt()
         val TILT = Quat.axisAngle(Vec3.RIGHT, 0.12f)
     }
+}
+
+/** Комната под водой: рыбы плавают вокруг, плывут на корм и шарахаются от рук. */
+class FishScene(stage: Stage) : Scene(stage) {
+    internal val shoal = Shoal(home(stage.head))
+    private val body = MeshBuilder().ball(Vec3.ZERO, 1f, 18, 14).build().upload()
+    private val fin = MeshBuilder().apply {
+        // Хвост: два треугольника с обеих сторон.
+        val r = Vec3(0f, 0f, 0f); val a = Vec3(0f, 0.9f, 1f); val b = Vec3(0f, 0.12f, 0.62f); val c = Vec3(0f, -0.9f, 1f)
+        tri(r, a, b); tri(r, b, c); tri(r, b, a); tri(r, c, b)
+    }.build().upload()
+    private val press = HashMap<Int, Boolean>()
+    private var time = 0f
+    private var fed = 0
+    private val palms = arrayOfNulls<Vec3>(2)
+    @Volatile var water = true
+    override val dim get() = if (water) 0.72f else 1f
+
+    init { for (k in Shoal.KINDS) shoal.add(k, if (k.shoal) (if (k.name == "Неон") 14 else 6) else 3) }
+
+    private fun home(h: Pose) = h.pos + flat(h.forward) * 0.9f + Vec3(0f, 0.05f, 0f)
+    override fun recenter(head: Pose) { shoal.center = home(head) }
+
+    fun feed() { val h = stage.head; shoal.feed(h.pos + flat(h.forward) * 0.8f + Vec3.UP * 0.25f) }
+
+    override fun update(t: Tick) {
+        time += t.dt
+        val scare = ArrayList<Pair<Vec3, Float>>()
+        scare += t.head.pos to 0.42f
+        var lure: Vec3? = null
+        for ((i, h) in t.hands.withIndex()) if (h.active) {
+            val speed = palms[i]?.let { distance(it, h.palm) / t.dt.coerceAtLeast(0.005f) } ?: 0f
+            palms[i] = h.palm
+            if (speed > 0.9f) scare += h.palm to 0.32f else lure = h.indexTip
+        } else palms[i] = null
+        for (p in t.free()) {
+            val was = press[p.id] ?: false
+            press[p.id] = p.press
+            if (p.blocked || !p.press || was) continue
+            shoal.feed(p.pinch ?: p.ray.at(0.9f))
+            stage.sounds.play(Sounds.Id.POP, 0.35f, 0.8f)
+        }
+        shoal.step(t.dt, time, scare, lure)
+        if (shoal.eaten != fed) { fed = shoal.eaten; stage.sounds.play(Sounds.Id.TICK, 0.25f, 0.7f) }
+        stage.ambience.world(if (water) dev.prizma.audio.Ambient.Kind.DEEP else null, 0.5f)
+    }
+
+    override fun draw(p: Painter, eye: Eye) {
+        for (f in shoal.fish) {
+            val k = f.kind
+            val v = f.vel
+            val pitch = kotlin.math.asin((v.y / v.length.coerceAtLeast(1e-4f)).coerceIn(-0.6f, 0.6f))
+            val wag = kotlin.math.sin(f.beat)
+            val rot = Quat.axisAngle(Vec3.UP, Shoal.yaw(v) + wag * 0.09f) * Quat.axisAngle(Vec3.RIGHT, pitch)
+            val pose = Pose(rot, f.pos)
+            val l = k.length / 2
+            // Рыбка-клоун и скалярия полосатые, у остальных тёмная спина и светлое брюхо.
+            val stripes = if (k.name == "Клоун") 2.6f else if (k.name == "Скалярия") 3.4f else 0f
+            p.lit(body, pose.model(l * 0.34f, l * k.tall, l), k.top, k.belly, Style.FISH, 0.7f, param = stripes)
+            val tail = Pose(rot * Quat.axisAngle(Vec3.UP, wag * 0.55f + f.bend), pose.transform(Vec3(0f, 0f, l * 0.86f)))
+            p.lit(fin, tail.model(l * 0.6f, l * (0.35f + k.tall * 0.35f), l * 0.62f), k.top, gloss = 0.4f)
+            // Верхний плавник и глаза.
+            val back = Pose(rot * Quat.axisAngle(Vec3.RIGHT, -1.15f), pose.transform(Vec3(0f, l * k.tall * 0.72f, l * 0.15f)))
+            p.lit(fin, back.model(l * 0.5f, l * 0.22f, l * (0.35f + k.tall * 0.45f)), if (stripes > 0) k.top else k.belly, gloss = 0.3f)
+            for (s in floatArrayOf(-1f, 1f)) {
+                val at = pose.transform(Vec3(s * l * 0.20f, l * k.tall * 0.18f, -l * 0.68f))
+                p.lit(p.sphere, Pose(rot, at).model(l * 0.105f), 0xFFF4F4F4.toInt(), gloss = 0.9f)
+                p.lit(p.sphere, Pose(rot, pose.transform(Vec3(s * l * 0.265f, l * k.tall * 0.18f, -l * 0.72f))).model(l * 0.062f), 0xFF0A0A12.toInt(), gloss = 0.9f)
+            }
+        }
+        for (c in shoal.crumbs) p.lit(p.sphere, Pose(Quat.IDENTITY, c.pos).model(0.006f), 0xFFB5713A.toInt())
+        p.blend(true)
+        if (water) for (i in 0 until 26) {
+            // Пузырьки поднимаются от пола к потолку.
+            val s = i * 2.39996f
+            val k = (time * (0.05f + 0.03f * ((i * 0.618f) % 1f)) + i * 0.377f) % 1f
+            val r = 0.5f + 1.5f * ((i * 0.754f) % 1f)
+            val at = shoal.center + Vec3(kotlin.math.cos(s) * r + 0.03f * kotlin.math.sin(time * 2 + s), -1.2f + 2.4f * k, kotlin.math.sin(s) * r)
+            p.lit(p.sphere, Pose(Quat.IDENTITY, at).model(0.008f + 0.010f * ((i * 0.29f) % 1f)), 0xFFCFEFFF.toInt(), style = Style.GLASS, gloss = 0.9f, alpha = 0.10f)
+        }
+        p.blend(false)
+    }
+
+    override fun stop() { body.delete(); fin.delete(); stage.ambience.world(null, 0f) }
 }

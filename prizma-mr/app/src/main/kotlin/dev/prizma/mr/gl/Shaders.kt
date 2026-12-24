@@ -148,6 +148,173 @@ void main() {
 }
 """
 
+    /** Дыра в комнате: рисует только трафарет, руку перед дверью не трогает. */
+    const val HOLE_FS = HEAD + P + HAND + """
+in vec3 vWorld;
+out vec4 o;
+void main() { if (hand(vWorld) > 0.5) discard; o = vec4(0.0); }
+"""
+
+    /** Другие миры: море на закате, чужая планета, сияние над снегом, коралловый риф. Всё считается по лучу взгляда. */
+    const val WORLD_FS = HEAD + P + """
+uniform int uKind;
+uniform float uTime;
+uniform vec3 uFrom;
+in vec3 vDir;
+out vec4 o;
+float h2(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float n2(vec2 x) { vec2 i = floor(x), f = fract(x); f = f*f*(3.0-2.0*f); return mix(mix(h2(i), h2(i+vec2(1,0)), f.x), mix(h2(i+vec2(0,1)), h2(i+vec2(1,1)), f.x), f.y); }
+float f2(vec2 p) { return n2(p) * 0.55 + n2(p * 2.1 + 5.3) * 0.28 + n2(p * 4.3 + 9.1) * 0.17; }
+float h3(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+vec3 stars(vec3 d, float amount) {
+    vec3 p = d * 120.0, i = floor(p);
+    float r = h3(i);
+    return r > 1.0 - 0.012 * amount ? vec3(1.0 - smoothstep(0.0, 0.10 + 0.2 * fract(r * 971.0), length(fract(p) - 0.5))) * (0.7 + 0.3 * sin(uTime * 2.0 + r * 900.0)) : vec3(0.0);
+}
+// ----- море -----
+const vec3 SUN = normalize(vec3(0.12, 0.10, -1.0));
+vec3 dusk(vec3 d) {
+    float y = max(d.y, 0.0);
+    vec3 c = mix(vec3(1.0, 0.52, 0.22), vec3(0.62, 0.30, 0.42), smoothstep(0.0, 0.22, y));
+    c = mix(c, vec3(0.13, 0.17, 0.38), smoothstep(0.12, 0.75, y));
+    float s = max(dot(d, SUN), 0.0);
+    c += vec3(1.0, 0.55, 0.22) * pow(s, 22.0) * 0.55 + vec3(1.0, 0.86, 0.6) * smoothstep(0.9988, 0.9993, s) * 1.4;
+    float cl = f2(d.xz / (y + 0.16) * vec2(0.8, 2.2) + uTime * 0.012);
+    c = mix(c, vec3(1.0, 0.62, 0.45) * (0.65 + 0.5 * pow(s, 4.0)), smoothstep(0.48, 0.78, cl) * smoothstep(0.02, 0.16, y) * 0.7);
+    return c + stars(d, smoothstep(0.4, 0.9, y));
+}
+vec3 sea(vec3 d) {
+    if (d.y > -0.0008) return dusk(d);
+    float t = uFrom.y / -d.y;
+    vec2 p = uFrom.xz + d.xz * t;
+    float far = exp(-t * 0.035);
+    vec2 q = p * 0.9;
+    float e = 0.35;
+    vec2 m = vec2(uTime * 0.35, uTime * 0.22);
+    float a = f2(q + m) + 0.5 * n2(q * 3.1 - m * 1.7);
+    float bx = f2(q + vec2(e, 0.0) + m) + 0.5 * n2((q + vec2(e, 0.0)) * 3.1 - m * 1.7);
+    float bz = f2(q + vec2(0.0, e) + m) + 0.5 * n2((q + vec2(0.0, e)) * 3.1 - m * 1.7);
+    vec3 n = normalize(vec3((a - bx) * 0.55 * (0.15 + far), 1.0, (a - bz) * 0.55 * (0.15 + far)));
+    vec3 r = reflect(d, n); r.y = abs(r.y);
+    float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, -d), 0.0), 5.0);
+    vec3 c = mix(vec3(0.02, 0.09, 0.13), dusk(r) , clamp(fres, 0.0, 1.0));
+    c += vec3(1.0, 0.6, 0.3) * pow(max(dot(r, SUN), 0.0), 160.0) * 1.6;
+    // Берег у ног.
+    float shore = p.y - uFrom.z * 0.0;
+    float edge = -3.2 + 0.35 * sin(uTime * 0.55) + 0.5 * n2(vec2(p.x * 0.6, uTime * 0.05));
+    float sand = smoothstep(edge - 0.1, edge + 0.6, shore);
+    float foam = smoothstep(0.35, 0.0, abs(shore - edge)) * (0.5 + 0.5 * n2(p * 9.0 + uTime * 0.4)) + smoothstep(0.75, 0.9, n2(vec2(p.x * 0.5, shore * 1.5 - uTime * 0.5))) * smoothstep(-9.0, -3.5, shore) * step(shore, edge) * 0.35;
+    vec3 beach = mix(vec3(0.42, 0.30, 0.24), vec3(0.72, 0.52, 0.38), n2(p * 3.0) * 0.4 + n2(p * 60.0) * 0.3) * (0.75 + 0.25 * smoothstep(0.0, 1.2, shore - edge));
+    c = mix(c, beach, sand);
+    return mix(c, vec3(1.0, 0.86, 0.76), clamp(foam, 0.0, 1.0) * 0.8);
+}
+// ----- чужая планета -----
+vec3 alienSky(vec3 d) {
+    float y = max(d.y, 0.0);
+    vec3 c = mix(vec3(0.95, 0.62, 0.50), vec3(0.16, 0.12, 0.34), smoothstep(0.0, 0.6, y)) + stars(d, 1.0) * smoothstep(0.1, 0.5, y);
+    vec3 pc = normalize(vec3(-0.45, 0.42, -1.0));
+    float r = 0.30;
+    float k = dot(d, pc);
+    vec3 off = d - pc * k;
+    float q = length(off) / k;
+    vec3 sun = normalize(vec3(0.8, 0.35, -0.4));
+    // Кольцо планеты: пересечение взгляда с наклонённой плоскостью.
+    vec3 rn = normalize(vec3(0.25, 0.95, 0.35));
+    float tr = dot(pc, rn) / dot(d, rn);
+    vec3 rp = d * tr - pc;
+    float rr = length(rp) / r;
+    float ring = tr > 0.0 ? smoothstep(1.25, 1.32, rr) * (1.0 - smoothstep(2.15, 2.25, rr)) * (0.35 + 0.65 * n2(vec2(rr * 22.0, 3.0))) : 0.0;
+    bool inside = k > 0.0 && q < r;
+    if (inside) {
+        vec3 n = normalize(off / k + pc * -sqrt(max(r * r - q * q, 0.0)));
+        float band = sin(dot(n, rn) * 14.0 + f2(n.xy * 5.0) * 2.0) * 0.5 + 0.5;
+        vec3 g = mix(vec3(0.85, 0.66, 0.46), vec3(0.62, 0.38, 0.34), band) * (0.10 + 0.95 * max(dot(n, sun), 0.0));
+        float edge = smoothstep(r, r * 0.985, q);
+        c = mix(c, g + c * 0.25, edge);
+        if (tr > 1.0) ring = 0.0;
+    }
+    c = mix(c, vec3(0.95, 0.84, 0.70), ring * 0.75);
+    float ridge = 0.05 + 0.10 * f2(vec2(atan(d.x, -d.z) * 5.0, 1.0)) ;
+    float ridge2 = 0.02 + 0.06 * f2(vec2(atan(d.x, -d.z) * 9.0, 7.0));
+    c = mix(c, vec3(0.50, 0.26, 0.30), smoothstep(ridge + 0.004, ridge, d.y));
+    return mix(c, vec3(0.36, 0.17, 0.22), smoothstep(ridge2 + 0.004, ridge2, d.y));
+}
+vec3 alien(vec3 d) {
+    if (d.y > -0.002) return alienSky(d);
+    float t = uFrom.y / -d.y;
+    vec2 p = uFrom.xz + d.xz * t;
+    float w = sin((p.x + f2(p * 0.4) * 5.0) * 5.0 + p.y * 1.5) * 0.5 + 0.5;
+    vec3 c = mix(vec3(0.48, 0.24, 0.20), vec3(0.80, 0.46, 0.32), w * 0.5 + f2(p * 1.3) * 0.5);
+    vec2 cell = floor(p * 0.8);
+    float rock = h2(cell);
+    if (rock > 0.80) { float q = length(fract(p * 0.8) - 0.5 + (rock - 0.9) * 1.5); c = mix(vec3(0.25, 0.42, 0.55) * (0.6 + 1.2 * n2(p * 14.0)), c, smoothstep(0.10, 0.16, q)); c += vec3(0.1, 0.5, 0.6) * smoothstep(0.35, 0.0, q) * (0.5 + 0.5 * sin(uTime + rock * 90.0)) * 0.6; }
+    return mix(alienSky(vec3(d.x, 0.0, d.z)), c, exp(-t * 0.03));
+}
+// ----- север -----
+vec3 northSky(vec3 d) {
+    float y = max(d.y, 0.0);
+    vec3 c = mix(vec3(0.05, 0.10, 0.20), vec3(0.008, 0.015, 0.05), smoothstep(0.0, 0.5, y)) + stars(d, 1.6);
+    vec3 glow = vec3(0.0);
+    for (int i = 0; i < 3; i++) {
+        float k = float(i);
+        vec2 p = d.xz / (d.y + 0.22) * (0.9 + k * 0.22);
+        float x = p.x + 0.7 * sin(p.y * 1.3 + uTime * 0.11 + k * 2.0) + 0.5 * n2(p * 1.6 + uTime * 0.05 + k);
+        float band = exp(-pow((x - 0.6 + k * 0.7) * 2.6, 2.0));
+        float rays = 0.45 + 0.55 * n2(vec2(p.y * 9.0 + x * 3.0, uTime * 0.35 + k * 5.0));
+        glow += band * rays * mix(vec3(0.10, 0.95, 0.50), vec3(0.45, 0.25, 0.95), clamp(y * 1.4 + k * 0.15, 0.0, 1.0));
+    }
+    c += glow * smoothstep(0.03, 0.26, y) * 1.35;
+    float a = atan(d.x, -d.z) * 34.0;
+    float tree = 0.0;
+    for (int i = 0; i < 2; i++) { float s = a * (i == 0 ? 1.0 : 1.7) + float(i) * 13.0; float id = floor(s); float hgt = 0.05 + 0.07 * h2(vec2(id, float(i))); float w = abs(fract(s) - 0.5) * 2.0; tree = max(tree, smoothstep(0.0, 0.01, hgt * (1.0 - w * (0.75 + 0.25 * sin(d.y * 420.0))) - d.y)); }
+    return mix(c, vec3(0.012, 0.022, 0.035), tree);
+}
+vec3 north(vec3 d) {
+    if (d.y > 0.0) return northSky(d);
+    float t = uFrom.y / max(-d.y, 0.001);
+    vec2 p = uFrom.xz + d.xz * t;
+    float b = f2(p * 0.5) + 0.3 * n2(p * 2.0);
+    vec3 c = mix(vec3(0.10, 0.17, 0.27), vec3(0.24, 0.36, 0.46), b) + vec3(0.02, 0.12, 0.08) * (0.6 + 0.4 * sin(uTime * 0.2));
+    c += step(0.985, h2(floor(p * 60.0))) * 0.35 * exp(-t * 0.3);
+    return mix(vec3(0.03, 0.06, 0.11), c, exp(-t * 0.05));
+}
+// ----- риф -----
+vec3 reef(vec3 d) {
+    vec3 water = mix(vec3(0.01, 0.10, 0.22), vec3(0.10, 0.52, 0.66), smoothstep(-0.7, 0.9, d.y));
+    float shaft = n2(vec2(atan(d.x, -d.z) * 6.0 + uTime * 0.05, uTime * 0.12)) * smoothstep(-0.2, 0.9, d.y);
+    vec3 c = water + vec3(0.25, 0.42, 0.40) * shaft * shaft;
+    if (d.y > 0.02) {
+        // Поверхность воды изнутри.
+        vec2 s = d.xz * (5.0 / d.y) + uFrom.xz;
+        float w = f2(s * 0.7 + uTime * 0.25);
+        c += vec3(0.55, 0.75, 0.70) * smoothstep(0.55, 0.85, w) * smoothstep(0.05, 0.7, d.y) * 0.8;
+    } else if (d.y < -0.002) {
+        float t = uFrom.y / -d.y;
+        vec2 p = uFrom.xz + d.xz * t;
+        float ca = pow(1.0 - abs(n2(p * 2.2 + uTime * 0.3) + n2(p * 2.7 - uTime * 0.25) - 1.0), 6.0);
+        vec3 sand = mix(vec3(0.44, 0.46, 0.36), vec3(0.62, 0.62, 0.48), f2(p * 2.0)) + ca * 0.35;
+        vec2 cell = floor(p * 0.9);
+        float id = h2(cell + 4.0);
+        if (id > 0.55) {
+            float q = length(fract(p * 0.9) - 0.5 - (id - 0.77) * 0.6);
+            vec3 coral = 0.5 + 0.5 * cos(vec3(0.0, 1.9, 3.7) + id * 41.0);
+            float bump = n2(p * 16.0);
+            sand = mix(coral * (0.45 + 0.7 * bump), sand, smoothstep(0.16, 0.24, q + bump * 0.06));
+        }
+        c = mix(water, sand * vec3(0.45, 0.85, 0.95), exp(-t * 0.16));
+    }
+    vec2 b = vec2(atan(d.x, -d.z) * 14.0, d.y * 14.0 - uTime * 0.7);
+    float id = h2(floor(b));
+    if (id > 0.93) c += (1.0 - smoothstep(0.03, 0.05 + 0.10 * fract(id * 77.0), length(fract(b) - 0.5))) * 0.22;
+    return c;
+}
+void main() {
+    vec3 d = normalize(vDir);
+    vec3 c = uKind == 0 ? sea(d) : uKind == 1 ? alien(d) : uKind == 2 ? north(d) : reef(d);
+    o = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+"""
+
     /** Небесные точки и линии: направления вместо координат, глубины у них нет. */
     const val DOME_VS = HEAD + """
 layout(location=0) in vec3 aDir;
@@ -159,8 +326,10 @@ uniform vec3 uEyePos;
 uniform float uPixel;
 uniform float uTime;
 out vec4 vColor;
+out vec3 vWorld;
 void main() {
     vec3 d = uTurn * aDir;
+    vWorld = uEyePos + d * 40.0;
     gl_Position = uViewProj * vec4(uEyePos + d * 40.0, 1.0);
     float below = smoothstep(-0.03, 0.02, d.y);
     float twinkle = aSize > 0.0 ? 0.88 + 0.12 * sin(uTime * (2.0 + 3.0 * fract(aDir.x * 91.7)) + aDir.y * 900.0) : 1.0;
@@ -168,13 +337,14 @@ void main() {
     gl_PointSize = max(aSize * uPixel, 1.6);
 }
 """
-    const val DOME_FS = HEAD + P + """
+    const val DOME_FS = HEAD + P + HAND + """
+in vec3 vWorld;
 uniform float uRound;
 uniform float uAlpha;
 in vec4 vColor;
 out vec4 o;
 void main() {
-    float a = vColor.a * uAlpha;
+    float a = vColor.a * uAlpha * (1.0 - hand(vWorld));
     if (uRound > 0.5) { float r = length(gl_PointCoord - 0.5) * 2.0; a *= max(1.0 - smoothstep(0.35, 0.65, r), (1.0 - smoothstep(0.0, 1.0, r)) * 0.55); }
     o = vec4(vColor.rgb * a, a);
 }
@@ -389,6 +559,15 @@ void main() {
         float r = length(vLocal.xz);
         alpha *= smoothstep(1.25, 1.32, r) * (1.0 - smoothstep(2.15, 2.25, r)) * (0.55 + 0.45 * noise(vec3(r * 34.0, 0.0, 0.0)));
         n = v;
+    } else if (uStyle == 7) {
+        if (uParam > 0.0) {
+            // Белые полосы с тёмной каймой, как у рыбки-клоуна.
+            float s = abs(fract(vLocal.z * uParam * 0.5 + 0.18 * vLocal.y * vLocal.y + 0.30) - 0.5);
+            base = mix(vec3(0.05), base, smoothstep(0.17, 0.20, s));
+            base = mix(uColor2.rgb, base, smoothstep(0.10, 0.13, s));
+        } else base = mix(uColor2.rgb, base, smoothstep(-0.35, 0.15, vLocal.y + 0.08 * sin(vLocal.z * 7.0)));
+        base *= 0.97 + 0.05 * sin(vLocal.z * 17.0) * sin(vLocal.y * 15.0);
+        base = mix(base, base * 0.75, smoothstep(0.02, 0.0, abs(vLocal.z + 0.48 - 0.2 * vLocal.y * vLocal.y)));
     }
     float wrap = clamp(dot(n, uLight) * 0.72 + 0.28, 0.0, 1.0);
     float sky = 0.5 + 0.5 * n.y;
@@ -459,6 +638,7 @@ void main() {
 """
     const val STARS_FS = HEAD + P + """
 uniform float uTime;
+uniform int uLayers;
 in vec3 vDir;
 out vec4 o;
 float h(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
@@ -470,7 +650,7 @@ void main() {
     float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.8, 0.2))) * 3.2, 2.0));
     float cloud = n(d * 4.0) * 0.6 + n(d * 9.0) * 0.4;
     c += band * cloud * vec3(0.10, 0.07, 0.17) + band * pow(cloud, 3.0) * vec3(0.22, 0.12, 0.10);
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < uLayers; k++) {
         float s = k == 0 ? 90.0 : 170.0;
         vec3 p = d * s, i = floor(p);
         float r = h(i + float(k) * 71.0);

@@ -10,6 +10,7 @@ import kotlin.math.roundToInt
 /** Настройки. Всё меняется сразу, поэтому линзы можно подогнать, не снимая очков. */
 class SettingsWindow(desk: Desk, private var tab: Int = 0) : AppWindow(desk, "Настройки", 1280, 900, 1.0f) {
     private lateinit var body: FrameLayout
+    private var licenses = false
 
     override fun build(ui: Ui): View = with(ui) {
         body = FrameLayout(context).apply { layoutParams = LinearLayout.LayoutParams(Ui.MATCH, 0, 1f) }
@@ -55,6 +56,8 @@ class SettingsWindow(desk: Desk, private var tab: Int = 0) : AppWindow(desk, "Н
                 row(words("Имя за шахматной доской", "Его увидит соперник").weight(), Field(this, this@SettingsWindow, "Гость", prefs.playerName, 20) { prefs.playerName = it.trim(); stage.toast("Записал", 1.2f) }.apply { changed = { prefs.playerName = it.trim() }; layoutParams = LinearLayout.LayoutParams(dp(240), dp(50)) }),
                 slider("Текст на сайтах", 70f, 200f, prefs.textScale.toFloat(), { "${it.roundToInt()} %" }, done = { prefs.textScale = it.roundToInt(); stage.toast("Применится к новым окнам", 1.6f) }) {},
                 text("Призма MR ${BuildConfig.VERSION_NAME}\nСлежение: ${stage.tracker?.name ?: "нет"}\n${stage.hands?.status ?: "Руки выключены"}, ${stage.hands?.costMs?.roundToInt() ?: 0} мс на кадр", 14, Skin.MUTED),
+                row(button(if (licenses) "Скрыть лицензии" else "Лицензии") { licenses = !licenses; body.post(::fill) }),
+                text(if (licenses) context.assets.open("licenses.txt").bufferedReader().use { it.readText() } else "", 12, Skin.MUTED),
             )
         }
         body.removeAllViews()

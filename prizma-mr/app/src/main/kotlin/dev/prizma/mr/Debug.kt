@@ -39,6 +39,14 @@ object Debug {
             "loupemode" -> desk.find<LoupeWindow>()?.mode = a.toInt()
             "look" -> stage.prefs.look = a.toInt()
             "captions" -> desk.single { CaptionsWindow(desk) }.let { w -> a.split('|').filter { it.isNotEmpty() }.forEach(w::add) }
+            "portal" -> { desk.open(PortalWindow(desk)); a.toIntOrNull()?.let { i -> desk.withScene(dev.prizma.mr.scene.PortalScene::class.java) { it.world = dev.prizma.mr.scene.PortalScene.World.entries[i] } } }
+            "pass" -> desk.withScene(dev.prizma.mr.scene.PortalScene::class.java) { it.pass() }
+            "fish" -> desk.open(FishWindow(desk))
+            "feed" -> desk.withScene(dev.prizma.mr.scene.FishScene::class.java) { it.feed() }
+            "hockey" -> desk.open(HockeyWindow(desk))
+            "rhythm" -> { desk.open(RhythmWindow(desk)); a.toIntOrNull()?.let { l -> desk.withScene(dev.prizma.mr.scene.RhythmScene::class.java) { it.start(dev.prizma.audio.Song.ALL[0], l) } } }
+            "weather" -> { desk.open(WeatherWindow(desk)); a.split(' ').takeIf { it.size > 1 }?.let { (k, m) -> desk.withScene(dev.prizma.mr.scene.WeatherScene::class.java) { it.set(dev.prizma.weather.Sky.entries[k.toInt()], 0.8f, false); it.mode = m.toInt() } } }
+            "nature" -> desk.single { NatureWindow(desk) }
             "sky" -> desk.open(SkyWindow(desk))
             "chesswin" -> desk.open(ChessWindow(desk))
             "chess" -> {

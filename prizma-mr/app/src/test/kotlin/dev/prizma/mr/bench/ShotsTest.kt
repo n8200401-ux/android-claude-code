@@ -62,6 +62,36 @@ class SightShots : BenchCase() {
     @Test fun typing() { bench().run { cmd("clear;browser ya.ru", 20); tap(window<dev.prizma.mr.ui.BrowserWindow>()!!, "ya.ru"); step(20); shot("typing"); whole() } }
 }
 
+/** Дверь в другие миры. */
+class PortalShots : BenchCase() {
+    @Test fun outside() { bench().run { for (i in 0..3) { cmd("clear;portal $i", 25); shot("portal_$i") }; whole() } }
+    @Test fun inside() { bench().run { for (i in 0..3) { cmd("clear;portal $i;wait 500;pass", 100); shot("world_$i"); assertTrue(stage.scene(dev.prizma.mr.scene.PortalScene::class.java)!!.inside) } } }
+    @Test fun fish() { bench().run { cmd("clear;fish", 60); shot("fish"); whole(); cmd("feed", 90); shot("fish_feed") } }
+    @Test fun nature() { bench().run { cmd("clear;nature", 5); shot("nature"); whole() } }
+}
+
+/** Игры под музыку и на столе. */
+class GameShots : BenchCase() {
+    @Test fun hockey() { bench().run { look(30f); cmd("clear;hockey", 40); shot("hockey"); whole() } }
+    @Test fun rhythm() { bench().run { cmd("clear;rhythm", 5); shot("rhythm_menu"); whole(); cmd("clear;rhythm 1", 20); val s = stage.scene(dev.prizma.mr.scene.RhythmScene::class.java)!!; for (i in 0..60) { if (s.state == dev.prizma.mr.scene.RhythmScene.State.PLAY) break; Thread.sleep(50); step(1) }; step(330); shot("rhythm"); step(30); val g = s.game!!; val n = g.notes.filter { it.state == 0 }.minBy { it.beat.time }; println("дальше ${n.beat}"); assertTrue(g.missed > 0) } }
+}
+
+class WeatherShots : BenchCase() {
+    /** Прогноз настоящий: ответ службы сохранён в файл. */
+    @Test fun weather() {
+        bench().run {
+            val city = dev.prizma.mr.scene.StarScene.home(stage)
+            val f = dev.prizma.mr.ui.WeatherSource.parse(javaClass.getResource("/met.json")!!.readText(), java.time.ZoneId.of("Europe/Moscow"))
+            assertTrue(f.hours.size > 60 && f.days(f.hours[0].time).size >= 7)
+            dev.prizma.mr.ui.WeatherSource.keep(city, f)
+            look(12f)
+            for ((i, k) in listOf("0 1", "1 1", "4 1", "6 1", "7 1", "3 1").withIndex()) { cmd("clear;weather $k", 50); shot("weather_$i") }
+            whole()
+            for (k in listOf(4, 6)) { cmd("clear;weather $k 2", 50); shot("weather_room_$k") }
+        }
+    }
+}
+
 class StereoShots : BenchCase() {
     @Test fun home() { bench(stereo = true).run { cmd("clear;home"); hands.list += FakeHand(Side.RIGHT, Vec3(0.1f, -0.1f, -0.45f)); step(20); shot("home_stereo") } }
     @Test fun chess() { bench(stereo = true).run { cmd("clear;chess e2e4 e7e5 g1f3 b8c6", 40); look(30f); hands.list += FakeHand(Side.RIGHT, Vec3(0.06f, -0.08f, -0.4f)); step(20); shot("chess_stereo") } }
