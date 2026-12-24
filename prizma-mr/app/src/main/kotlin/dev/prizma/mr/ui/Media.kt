@@ -247,14 +247,14 @@ class Player(private val desk: Desk, private val item: Item) {
         swapping = false
         if (format.sky) {
             stage.panorama = Stage.Panorama(source, format::view, format.span, -stage.yawOf(stage.head))
-            if (r !in desk.windows) desk.open(r, Layout.inFront(stage.head, 0f, 1.0f, 0.38f)) else r.panel.place(Layout.inFront(stage.head, 0f, 1.0f, 0.38f))
+            if (r !in desk.windows) desk.open(r, Layout.inFront(stage.head, 0f, 1.0f, 0.38f, tilt = stage.tilt)) else r.panel.place(Layout.inFront(stage.head, 0f, 1.0f, 0.38f, tilt = stage.tilt))
             r.panel.movable = true
         } else {
             stage.panorama = null
             val cinema = desk.stage.prefs.scene != "room"
             val s = Screen(if (cinema) 2.2f else 1.4f)
             screen = s
-            desk.open(s, if (pose != null && !cinema) pose else Layout.inFront(stage.head, 0f, if (cinema) 2.4f else 1.5f, 0f))
+            desk.open(s, if (pose != null && !cinema) pose else Layout.inFront(stage.head, 0f, if (cinema) 2.4f else 1.5f, 0f, tilt = stage.tilt))
             val dock = AppWindow.Dock(s, AppWindow.below(0.10f, 0.35f))
             if (r !in desk.windows) desk.open(r, dock = dock) else { r.docked = dock; r.panel.movable = false }
         }

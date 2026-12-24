@@ -165,6 +165,7 @@ class MrActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        inGlasses = 0
         view.onPause()
         tracker?.pause()
         imu?.stop()
@@ -205,7 +206,16 @@ class MrActivity : Activity() {
         desk.second()
         ClockWindow.check(desk)
         dev.prizma.mr.ui.NatureWindow.check(desk)
+        rest()
         stage.main.postDelayed(::second, 1000)
+    }
+
+    private var inGlasses = 0
+
+    /** Двадцать минут в очках: пора посмотреть вдаль. Потом напоминает каждые десять. */
+    private fun rest() {
+        inGlasses = if (prefs.stereo && prefs.breaks) inGlasses + 1 else 0
+        if (inGlasses >= 1200 && (inGlasses - 1200) % 600 == 0) { stage.sounds.play(Sounds.Id.CHIME, 0.6f); stage.toast("${inGlasses / 60} минут в очках.\nСними их и посмотри вдаль", 7f) }
     }
 
     private fun touch(e: MotionEvent) {
@@ -247,6 +257,25 @@ class MrActivity : Activity() {
     fun ask(what: Array<String>, done: (Boolean) -> Unit) {
         asked = done
         requestPermissions(what, 7)
+    }
+
+    private var picked: ((android.net.Uri?) -> Unit)? = null
+
+    /** Системный выбор файла. Приложение видит только тот файл, который выбрали. */
+    fun pickFile(done: (android.net.Uri?) -> Unit) {
+        picked = done
+        val i = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
+        try { @Suppress("DEPRECATION") startActivityForResult(i, 8) } catch (_: android.content.ActivityNotFoundException) { picked = null; stage.toast("В телефоне нет приложения «Файлы»") }
+    }
+
+    @Deprecated("старый вызов")
+    override fun onActivityResult(code: Int, result: Int, data: android.content.Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(code, result, data)
+        if (code != 8) return
+        val u = data?.data?.takeIf { result == RESULT_OK }
+        // Чтобы книга открылась с полки и после перезапуска.
+        if (u != null) try { contentResolver.takePersistableUriPermission(u, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (e: SecurityException) { Log.w("Prizma", "доступ к файлу", e) }
+        val p = picked; picked = null; p?.invoke(u)
     }
 
     /** Примерное место: город, а не дом. Точнее небу и погоде не нужно. */

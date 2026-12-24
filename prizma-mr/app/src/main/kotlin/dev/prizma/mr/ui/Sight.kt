@@ -53,7 +53,7 @@ class LoupeWindow(desk: Desk) : AppWindow(desk, "Лупа", 1120, 700, 0.8f, dis
             // Лупа и пульт стоят друг под другом: вместе они должны помещаться на экран.
             val tall = w.panel.height + 0.42f
             val d = maxOf(w.dist, tall * (if (wide) 0.56f else 0.5f) / stage.viewY, w.panel.width * 0.53f / stage.viewX)
-            desk.open(w, Layout.inFront(stage.head, 0f, d, if (stage.prefs.stereo) 0f else -(tall - w.panel.height) / 2))
+            desk.open(w, Layout.inFront(stage.head, 0f, d, if (stage.prefs.stereo) 0f else -(tall - w.panel.height) / 2, tilt = stage.tilt))
             w.attach()
         }
     }

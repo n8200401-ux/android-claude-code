@@ -50,7 +50,7 @@ class ChessWindow(desk: Desk) : AppWindow(desk, "Шахматы", 1120, 760, 0.7
             if (old != null) { old.session.close(); old.session = s } else stage.scenes += ChessScene(stage, s)
         }
         // Табло уезжает вбок, чтобы не заслонять доску.
-        panel.place(dev.prizma.core.Layout.inFront(stage.head, -34f, 1.25f, -0.02f))
+        panel.place(dev.prizma.core.Layout.inFront(stage.head, -34f, 1.25f, -0.02f, tilt = stage.tilt))
         s.reply()
         go(Page.GAME)
     }

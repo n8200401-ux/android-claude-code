@@ -53,6 +53,7 @@ class SettingsWindow(desk: Desk, private var tab: Int = 0) : AppWindow(desk, "Н
             )
             else -> listOf(
                 toggle("Звуки", "Нажатия, фигуры, мячи", prefs.sounds) { prefs.sounds = it },
+                toggle("Напоминать об отдыхе", "После 20 минут в очках", prefs.breaks) { prefs.breaks = it },
                 row(words("Имя за шахматной доской", "Его увидит соперник").weight(), Field(this, this@SettingsWindow, "Гость", prefs.playerName, 20) { prefs.playerName = it.trim(); stage.toast("Записал", 1.2f) }.apply { changed = { prefs.playerName = it.trim() }; layoutParams = LinearLayout.LayoutParams(dp(240), dp(50)) }),
                 slider("Текст на сайтах", 70f, 200f, prefs.textScale.toFloat(), { "${it.roundToInt()} %" }, done = { prefs.textScale = it.roundToInt(); stage.toast("Применится к новым окнам", 1.6f) }) {},
                 text("Призма MR ${BuildConfig.VERSION_NAME}\nСлежение: ${stage.tracker?.name ?: "нет"}\n${stage.hands?.status ?: "Руки выключены"}, ${stage.hands?.costMs?.roundToInt() ?: 0} мс на кадр", 14, Skin.MUTED),

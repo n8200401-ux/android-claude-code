@@ -444,16 +444,21 @@ object Layout {
         return Pose(Quat.facing(-dir.normalized()), head.pos)
     }
 
-    fun inFront(head: Pose, yawDeg: Float, dist: Float, drop: Float = 0.06f): Pose {
+    /**
+     * Насколько вверх или вниз смотрит человек, в радианах. В очках окна вешают на уровень глаз, а телефон в руке
+     * обычно наклонён вниз: окно на уровне глаз вылезло бы за верх экрана.
+     */
+    fun tilt(head: Pose) = kotlin.math.asin(head.forward.y.coerceIn(-1f, 1f)).coerceIn(-MAX_TILT, MAX_TILT)
+
+    fun inFront(head: Pose, yawDeg: Float, dist: Float, drop: Float = 0.06f, tilt: Float = 0f): Pose {
         val base = level(head)
-        val a = yawDeg.toRad()
-        val dir = Quat.axisAngle(Vec3.UP, a).rotate(base.forward)
-        val pos = base.pos + dir * dist - Vec3.UP * drop
-        return Pose(Quat.facing(head.pos - pos), pos)
+        // Сначала наклон, потом поворот: окно сбоку стоит ровно относительно экрана, а не горизонта.
+        val turn = base.rot * Quat.axisAngle(Vec3.RIGHT, tilt) * Quat.axisAngle(Vec3.UP, yawDeg.toRad())
+        return Pose((turn * Quat.axisAngle(Vec3.RIGHT, -atan2(drop, dist))).normalized(), base.pos + turn.rotate(Vec3(0f, -drop, -dist)))
     }
 
     /** Свободное место рядом с уже открытыми окнами. */
-    fun place(head: Pose, others: List<Panel>, width: Float, dist: Float = 1.35f): Pose {
+    fun place(head: Pose, others: List<Panel>, width: Float, dist: Float = 1.35f, tilt: Float = 0f): Pose {
         val half = atan2(width / 2, dist).toDeg()
         val base = level(head)
         val taken = others.filter { it.visible }.map {
@@ -464,16 +469,16 @@ object Layout {
         var yaw = 0f
         for (step in 0..36) {
             yaw = (if (step % 2 == 0) 1f else -1f) * ((step + 1) / 2) * 6f
-            if (taken.all { (y, h) -> abs(wrap(y - yaw)) >= h + half + 2f }) return inFront(head, yaw, dist)
+            if (taken.all { (y, h) -> abs(wrap(y - yaw)) >= h + half + 2f }) return inFront(head, yaw, dist, tilt = tilt)
         }
-        return inFront(head, 0f, dist * 0.8f)
+        return inFront(head, 0f, dist * 0.8f, tilt = tilt)
     }
 
     /**
      * Место прямо перед глазами, а окна, которые там висели, разъезжаются в стороны.
      * Для телефона в руке: он показывает узкий кусок комнаты, и окно сбоку осталось бы незамеченным.
      */
-    fun makeRoom(head: Pose, others: List<Panel>, width: Float, dist: Float): Pose {
+    fun makeRoom(head: Pose, others: List<Panel>, width: Float, dist: Float, tilt: Float = 0f): Pose {
         val base = level(head)
         val half = atan2(width / 2, dist).toDeg() + 2f
         fun yaw(p: Panel): Float { val l = base.inverse().transform(p.targetPose.pos); return -atan2(l.x, -l.z).toDeg() }
@@ -490,7 +495,7 @@ object Layout {
                 } else edge = y + s
             }
         }
-        return inFront(head, 0f, dist)
+        return inFront(head, 0f, dist, tilt = tilt)
     }
 
     /** Переносит все окна за человеком, сохраняя их расстановку. */
@@ -500,6 +505,24 @@ object Layout {
         for (p in panels) p.place(move * p.targetPose)
         return now
     }
+
+    /** Поворачивает всю расстановку вокруг человека так, чтобы ближайшее к взгляду окно оказалось прямо перед ним. */
+    fun center(head: Pose, panels: List<Panel>, tilt: Float) {
+        val f = head.forward
+        val main = panels.filter { it.visible }.maxByOrNull { (it.targetPose.pos - head.pos).normalized() dot f } ?: return
+        val base = level(head)
+        val l = base.inverse().transform(main.targetPose.pos)
+        val yaw = Quat.axisAngle(Vec3.UP, atan2(l.x, -l.z))
+        val lift = tilt - atan2(l.y, hypot(l.x, l.z))
+        for (p in panels) {
+            val off = yaw.rotate(p.targetPose.pos - head.pos)
+            val side = Vec3(-off.z, 0f, off.x).let { if (it.length < 0.05f) base.rotate(Vec3.RIGHT) else it.normalized() }
+            val turn = Quat.axisAngle(side, lift)
+            p.place(Pose((turn * yaw * p.targetPose.rot).normalized(), head.pos + turn.rotate(off)))
+        }
+    }
+
+    private const val MAX_TILT = 1.4f
 
     private fun wrap(d: Float): Float {
         var a = d % 360f

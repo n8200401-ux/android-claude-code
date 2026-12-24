@@ -23,6 +23,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var ui: Ui
     private lateinit var body: LinearLayout
+    private lateinit var arCard: FrameLayout
     private var wantStereo = false
     private val main = Handler(Looper.getMainLooper())
     private var installAsked = false
@@ -34,7 +35,7 @@ class MainActivity : Activity() {
         fill()
     }
 
-    override fun onResume() { super.onResume(); fill() }
+    override fun onResume() { super.onResume(); checkAr() }
 
     private fun fill(): Unit = with(ui) {
         body = col(gap = 14) { pad(22, 26) }
@@ -44,7 +45,8 @@ class MainActivity : Activity() {
         body.addView(space(6))
         body.addView(choice(R.drawable.ic_headset, "В очках", "Телефон внутри VR-коробки. Управление руками, взглядом или кнопкой", true) { go(true) })
         body.addView(choice(R.drawable.ic_phone, "Без очков", "Телефон в руке, как окно в комнату. Управление касаниями", false) { go(false) })
-        ar()?.let(body::addView)
+        arCard = FrameLayout(context).apply { visibility = View.GONE }
+        body.addView(arCard)
         body.addView(col(
             text("Твоя коробка", 15, Skin.MUTED),
             hscroll(chips(Viewer.PRESETS.map { it.title }, Viewer.PRESETS.indexOfFirst { it.id == prefs.viewerId }) { prefs.viewerId = Viewer.PRESETS[it].id; prefs.lensGap = 0f; prefs.lensDist = 0f; prefs.warpAmount = 1f }), gap = 8,
@@ -68,10 +70,18 @@ class MainActivity : Activity() {
         col(text(a, 21, if (primary) Skin.INK else Skin.TEXT, bold = true), text(b, 14, if (primary) 0xFF4A3414.toInt() else Skin.MUTED), gap = 5).weight(), gap = 18,
     ) { background = if (primary) states(Skin.AMBER, Skin.AMBER_HOT, 22) else states(Skin.CARD, Skin.CARD_HOT, 22); pad(22, 20) }.tap(block)
 
+    /** ARCore отвечает не сразу. Меняется только его карточка: остальной экран не моргает и не теряет прокрутку. */
+    private fun checkAr() {
+        val v = ar()
+        arCard.removeAllViews()
+        if (v != null) arCard.addView(v)
+        arCard.visibility = if (v != null) View.VISIBLE else View.GONE
+    }
+
     /** Состояние ARCore. Без него приложение работает, но не чувствует шагов. */
     private fun ar(): View? {
         val a = try { ArCoreApk.getInstance().checkAvailability(this) } catch (_: Exception) { return null }
-        if (a.isTransient) { main.postDelayed({ if (!isDestroyed) fill() }, 400); return null }
+        if (a.isTransient) { main.postDelayed({ if (!isDestroyed) checkAr() }, 400); return null }
         return with(ui) {
             when (a) {
                 ArCoreApk.Availability.SUPPORTED_INSTALLED -> null

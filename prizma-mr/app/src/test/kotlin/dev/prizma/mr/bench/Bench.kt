@@ -84,6 +84,8 @@ class BenchScreen(context: Context, private val panel: Panel, dpi: Int, content:
         return r.exactCenterX() to r.exactCenterY()
     }
 
+    fun texts(): List<String> { val out = ArrayList<String>(); fun walk(v: View) { if (v is android.widget.TextView) out += v.text.toString(); if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }; layout(); walk(root); return out }
+
     /** Надписи и кнопки, которые не поместились. Внутри прокрутки это нормально. */
     fun clipped(): List<String> {
         layout()

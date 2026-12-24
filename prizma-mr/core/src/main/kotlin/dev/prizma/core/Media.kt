@@ -55,6 +55,11 @@ object Synth {
     }
     fun alert() = render(0.35f) { t, _ -> (sin(TAU * 440f * t) + 0.5f * sin(TAU * 554f * t)) * exp(-t * 9) * 0.4f }
 
+    fun zap() = render(0.14f) { t, r -> (sin(TAU * (1500f - 4600f * t) * t) + 0.35f * sin(TAU * (3000f - 9000f * t) * t)) * exp(-t * 26) * 0.35f + r * exp(-t * 300) * 0.15f }
+
+    /** Взрыв: гул и шипение, которое глохнет. */
+    fun boom(): ShortArray { var low = 0f; return render(0.5f) { t, r -> low += (r - low) * (0.03f + 0.35f * exp(-t * 14)); low * exp(-t * 7) * 1.5f + sin(TAU * (70f - 50f * t) * t) * exp(-t * 9) * 0.55f } }
+
     private const val TAU = 2 * PI.toFloat()
 
     private fun render(seconds: Float, f: (Float, Float) -> Float): ShortArray {

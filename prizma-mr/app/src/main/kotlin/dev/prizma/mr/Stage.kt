@@ -361,9 +361,19 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
     fun recenter() = gl {
         val p = desk.windows.filter { it.docked == null }.map { it.panel }
         levelFrame = Layout.recenter(levelFrame, head, p)
+        val t = tilt
+        if (!prefs.stereo || t != 0f || lying) Layout.center(head, p, t)
+        lying = prefs.stereo && t != 0f
         panorama?.let { it.yaw = 0f; it.yaw = -yawOf(head) }
         for (s in scenes) s.recenter(head)
     }
+
+    /**
+     * Наклон телефона в руке. В очках ноль: там окна висят на уровне глаз. Но если человек лежит и смотрит
+     * в потолок, окна уходят туда же: кино можно смотреть лёжа.
+     */
+    val tilt get() = Layout.tilt(head).let { if (prefs.stereo && kotlin.math.abs(it) < LYING) 0f else it }
+    private var lying = false
 
     fun yawOf(p: Pose): Float { val d = Layout.level(p).forward; return kotlin.math.atan2(d.x, -d.z) }
 
@@ -595,6 +605,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
 
     companion object {
         const val GAZE = 2
+        private const val LYING = 0.75f
         const val TOUCH = 10
         const val TOUCH2 = 40
         const val WHITE = -1

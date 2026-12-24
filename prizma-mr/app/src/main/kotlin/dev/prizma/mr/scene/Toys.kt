@@ -34,7 +34,7 @@ private fun flat(f: Vec3) = Vec3(f.x, 0f, f.z).let { if (it.length < 0.15f) Vec3
 
 /** Мячи: отскакивают от настоящего пола и стола, их ловят, бросают, забрасывают в кольцо. */
 class BallScene(stage: Stage) : Scene(stage) {
-    private val world = BallWorld()
+    internal val world = BallWorld()
     private val kinds = HashMap<Any, Int>()
     private var hoop: Hoop? = null
     private var hoopPose = Pose.IDENTITY
@@ -193,7 +193,7 @@ class BalloonScene(stage: Stage) : Scene(stage) {
 
 /** Рисование в воздухе светящимися лентами. */
 class SketchScene(stage: Stage) : Scene(stage) {
-    private val sketch = Sketch()
+    internal val sketch = Sketch()
     private class Ribbon(val mesh: Mesh, var version: Int)
     private val ribbons = HashMap<Sketch.Stroke, Ribbon>()
     @Volatile var color = PALETTE[3]

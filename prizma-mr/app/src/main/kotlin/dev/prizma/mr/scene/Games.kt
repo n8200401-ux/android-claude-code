@@ -56,7 +56,7 @@ class RhythmScene(stage: Stage) : Scene(stage) {
             stage.gl {
                 if (my != token) return@gl
                 game = RhythmGame(s, level)
-                base = Layout.level(stage.head)
+                base = lane(stage.head)
                 clock = -1.2f
                 tune = Tune(pcm, RATE, if (stage.prefs.sounds) 0.9f else 0f)
                 state = State.PLAY
@@ -67,7 +67,8 @@ class RhythmScene(stage: Stage) : Scene(stage) {
     fun halt() { token++; tune?.stop(); tune = null; state = State.IDLE; game = null; shards.clear() }
     fun hold(on: Boolean) { paused = on; tune?.pause(on) }
 
-    override fun recenter(head: Pose) { base = Layout.level(head) }
+    override fun recenter(head: Pose) { base = lane(head) }
+    private fun lane(h: Pose) = Layout.level(h).let { Pose(it.rot * Quat.axisAngle(Vec3.RIGHT, stage.tilt), it.pos) }
 
     // Кубики проходят там, куда дотягивается рука, а на экране телефона там, где их видно.
     private fun x(lane: Int) = floatArrayOf(-0.42f, -0.15f, 0.15f, 0.42f)[lane] * minOf(1f, stage.viewX * NEAR / 0.52f)

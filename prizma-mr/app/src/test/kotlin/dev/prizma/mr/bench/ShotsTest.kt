@@ -76,6 +76,20 @@ class GameShots : BenchCase() {
     @Test fun rhythm() { bench().run { cmd("clear;rhythm", 5); shot("rhythm_menu"); whole(); cmd("clear;rhythm 1", 20); val s = stage.scene(dev.prizma.mr.scene.RhythmScene::class.java)!!; for (i in 0..60) { if (s.state == dev.prizma.mr.scene.RhythmScene.State.PLAY) break; Thread.sleep(50); step(1) }; step(330); shot("rhythm"); step(30); val g = s.game!!; val n = g.notes.filter { it.state == 0 }.minBy { it.beat.time }; println("дальше ${n.beat}"); assertTrue(g.missed > 0) } }
 }
 
+class InvasionShots : BenchCase() {
+    @Test fun fight() {
+        bench().run {
+            cmd("clear;invasion"); shot("invasion_menu"); whole()
+            cmd("clear;invasion 1", 200); shot("invasion_hole"); step(90); shot("invasion_fight")
+            val s = stage.scene(dev.prizma.mr.scene.InvasionScene::class.java)!!
+            for (i in 0 until 900) { s.game!!.drones.firstOrNull()?.let { d -> val (x, y) = onScreen(d.pos); if (x in 0f..w.toFloat() && y in 0f..h.toFloat()) stage.setTouches(listOf(dev.prizma.mr.Stage.Touch(0, x, y))) }; step(1); if (s.game!!.kills >= 2) break }
+            shot("invasion_boom"); stage.setTouches(emptyList())
+            assertTrue(s.game!!.kills >= 2, "сбито ${s.game!!.kills}")
+        }
+    }
+    @Test fun glasses() { bench(stereo = true).run { cmd("clear;invasion 1", 330); shot("invasion_stereo") } }
+}
+
 class WeatherShots : BenchCase() {
     /** Прогноз настоящий: ответ службы сохранён в файл. */
     @Test fun weather() {

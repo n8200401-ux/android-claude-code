@@ -79,10 +79,154 @@ class TouchPlay : BenchCase() {
     }
 }
 
+/** То, что раньше проверялось только глазами: бросок в кольцо, рисунок, рулетка, бот, превращение пешки, сеть. */
+class ToolPlay : BenchCase() {
+    @Test fun ballThrow() {
+        bench().run {
+            cmd("clear;balls", 60)
+            val s = stage.scene(dev.prizma.mr.scene.BallScene::class.java)!!
+            val b = s.world.balls.first()
+            s.hoop(true); step(2)
+            // Схватить и махнуть пальцем вверх и вперёд.
+            step(60)
+            look(35f)
+            for (k in 0 until 200) if (distance(b.pos, room.head.pos) > 2.2f || b.vel.length > 0.3f) step(1) else break
+            shot("balls_rest")
+            val from = b.pos
+            look(Math.toDegrees(kotlin.math.asin(((room.head.pos.y - from.y) / distance(from, room.head.pos)).toDouble())).toFloat())
+            val (x, y) = onScreen(from)
+            assertTrue(x in 0f..w.toFloat() && y in 0f..h.toFloat(), "мяч виден на экране: $x $y, лежит в $from")
+            stage.setTouches(listOf(dev.prizma.mr.Stage.Touch(0, x, y))); step(6)
+            assertTrue(b.heldBy >= 0, "мяч схвачен")
+            for (k in 1..8) { stage.setTouches(listOf(dev.prizma.mr.Stage.Touch(0, x, y - k * 28f))); step(1) }
+            stage.setTouches(emptyList()); step(1)
+            assertTrue(b.heldBy < 0 && b.vel.length > 1f, "мяч полетел: ${b.vel}")
+            step(20); shot("balls_throw")
+        }
+    }
+
+    @Test fun drawing() {
+        bench().run {
+            cmd("clear;sketch", 30); shot("sketch_empty")
+            val s = stage.scene(dev.prizma.mr.scene.SketchScene::class.java)!!
+            fun stroke(y: Float) { for (k in 0..20) { stage.setTouches(listOf(dev.prizma.mr.Stage.Touch(0, w * (0.62f + k * 0.015f), h * (y + 0.1f * kotlin.math.sin(k * 0.6f))))); step(1) }; stage.setTouches(emptyList()); step(2) }
+            stroke(0.3f); stroke(0.5f)
+            shot("sketch_two")
+            assertEquals(2, s.sketch.strokes.size)
+            s.undo(); step(2)
+            assertEquals(1, s.sketch.strokes.size)
+        }
+    }
+
+    @Test fun ruler() {
+        bench().run {
+            look(30f)
+            cmd("clear;ruler", 5)
+            val s = stage.scene(dev.prizma.mr.scene.RulerScene::class.java)!!
+            // Две точки на столе в 50 см друг от друга.
+            val t = room.surfaces.filter { it.normal.y > 0.9f }.maxBy { it.pose.pos.y }.pose.pos
+            val a = t + Vec3(0.10f, 0f, 0.05f)
+            val b = t + Vec3(0.40f, 0f, -0.35f)
+            tap(a); tap(b); step(3)
+            shot("ruler_50")
+            val l = s.lengths.first()
+            assertTrue(kotlin.math.abs(l - 0.5f) < 0.02f, "50 см, а рулетка показала $l")
+        }
+    }
+
+    @Test fun bot() {
+        bench().run {
+            look(30f)
+            cmd("clear;bot 0", 10)
+            desk.chess!!.play(dev.prizma.chess.Move.parse("e2e4")!!)
+            for (k in 0 until 200) { if (desk.chess!!.read { it.moves.size } >= 2) break; Thread.sleep(20); step(1) }
+            assertEquals(2, desk.chess!!.read { it.moves.size }, "телефон ответил")
+        }
+    }
+
+    @Test fun promotion() {
+        bench().run {
+            look(30f)
+            cmd("clear;chess a2a4 b7b5 a4b5 a7a6 b5a6 c8b7 a6b7 h7h6", 20)
+            val t = stage.scene(ChessScene::class.java)!!.table
+            fun sq(n: String) = t.pose.transform(t.squareCenter(square(n)))
+            tap(sq("b7")); step(5); tap(sq("a8")); step(10)
+            assertNotNull(t.promotion, "предложен выбор фигуры")
+            shot("promotion")
+            // Вторая фигура в списке, а не ферзь по умолчанию.
+            tap(t.pose.transform(t.promotionSpot(1))); step(10)
+            assertNull(t.promotion)
+            assertEquals("b7a8" + "qrbn"[1], desk.chess!!.read { it.moves.last().toString() })
+        }
+    }
+
+    @Test fun friend() {
+        bench().run {
+            look(30f)
+            cmd("clear;host", 5)
+            val host = desk.chess!!
+            val guest = dev.prizma.net.ChessPeer(dev.prizma.net.LanGuest("127.0.0.1", desk.lobby.port), false, "Второй", true)
+            fun wait(what: String, ok: () -> Boolean) { for (k in 0 until 300) { if (ok()) return; Thread.sleep(15); guest.tick(dev.prizma.net.Presence(Pose(Quat.facing(Vec3(0f, 0.2f, -1f)), Vec3(0f, 0.9f, -1.2f)), listOf(Vec3(0.2f, 0.2f, -0.6f)))); step(1) }; error("не дождался: $what") }
+            wait("соперник найден") { host.peer!!.peerOnline && guest.peerOnline }
+            assertEquals("Второй", host.peer!!.peerName)
+            host.play(dev.prizma.chess.Move.parse("e2e4")!!)
+            wait("ход дошёл") { guest.read { it.moves.size } == 1 }
+            guest.play(dev.prizma.chess.Move.parse("e7e5")!!)
+            wait("ответ дошёл") { host.read { it.moves.size } == 2 }
+            step(40)
+            shot("friend")
+            guest.close()
+        }
+    }
+
+    /** Книгу листают касаниями, место запоминается, шрифт меняется без потери места. */
+    @Test fun reading() {
+        bench().run {
+            cmd("clear;reader 200", 20)
+            val w = window<dev.prizma.mr.ui.ReaderWindow>()!!
+            shot("reader"); whole()
+            fun line() = (w.surface as BenchScreen).texts().first { "из" in it && "%" in it }
+            fun page() = line().substringAfter("•").trim().substringBefore(" ").toInt()
+            assertEquals(1, page())
+            fun hit(x: Float) { tap(w.panel.pose.transform(Vec3((x - 0.5f) * w.panel.width, 0.1f, 0f))); step(4) }
+            hit(0.8f); hit(0.8f); assertEquals(3, page(), "две страницы вперёд")
+            hit(0.1f); assertEquals(2, page(), "страница назад")
+            for (k in 0 until 60) { if ("Глава 2" in line()) break; hit(0.8f) }
+            assertTrue("Глава 2" in line(), "дошли до второй главы: ${line()}")
+            hit(0.1f); assertTrue("Глава 1" in line() && line().substringAfter("•").trim().split(" ").let { it[0] == it[2] }, "назад на последнюю страницу первой: ${line()}")
+            val before = line().substringAfterLast("•")
+            tap(w, "А+"); tap(w, "А+"); step(4)
+            println("$before -> ${line()}")
+            shot("reader_big")
+            val at = line()
+            w.close(); step(3)
+            cmd("reader 200", 20)
+            assertEquals(at, (window<dev.prizma.mr.ui.ReaderWindow>()!!.surface as BenchScreen).texts().first { "из" in it && "%" in it }, "место запомнилось")
+        }
+    }
+
+    @Test fun breathing() { bench().run { cmd("clear;breath", 30); shot("breath_in"); whole(); step(220); shot("breath_full") } }
+
+    @Test fun portraitTools() {
+        bench(w = 640, h = 1280, rotation = 0).run {
+            val bad = ArrayList<String>()
+            for (c in listOf("balls", "sketch", "ruler", "planets", "portal 0", "fish", "nature", "hockey", "rhythm", "invasion", "breath", "reader 100", "weather", "captions", "loupe 3", "sky", "chesswin")) {
+                cmd("clear;$c", 25); shot("p_" + c.substringBefore(' '))
+                bad += clipped()
+                for (win in desk.windows) {
+                    val e = room.head.inverse().transform(win.panel.pose.pos)
+                    if (kotlin.math.abs(e.x / -e.z) > stage.viewX || kotlin.math.abs(e.y / -e.z) > stage.viewY) bad += "${win.title}: середина окна за краем экрана"
+                }
+            }
+            assertTrue(bad.isEmpty(), bad.joinToString("\n"))
+        }
+    }
+}
+
 /** Каждая плитка меню что-то открывает, а закрытие ничего не оставляет за собой. */
 class MenuPlay : BenchCase() {
     private val names = listOf(
-        "Браузер", "YouTube", "Кино и фото", "Погода", "Часы", "Заметки", "Настройки", "Шахматы", "Ритм", "Хоккей", "Мячи",
+        "Браузер", "YouTube", "Кино и фото", "Книги", "Вторжение", "Дыхание", "Погода", "Часы", "Заметки", "Настройки", "Шахматы", "Ритм", "Хоккей", "Мячи",
         "Шарики", "Рисование", "Аквариум", "Портал", "Звёзды", "Планеты", "Звуки", "Лупа", "Субтитры", "Рулетка",
     )
 
@@ -101,6 +245,43 @@ class MenuPlay : BenchCase() {
             step(4)
             assertTrue(desk.windows.isEmpty() && stage.scenes.size == 0, "$n: после закрытия остались окна ${desk.windows.map { it.title }} и сцен ${stage.scenes.size}")
         }
+    }
+
+    /** Телефон держат с наклоном: окно должно вставать туда, куда он смотрит, и возвращаться туда же. */
+    @Test fun tilted() {
+        bench().run {
+            for (deg in listOf(28f, -20f)) {
+                look(deg); step(3)
+                for (c in listOf("home", "balls", "weather", "chesswin")) {
+                    cmd("clear;$c", 25)
+                    shot("tilt_${c}_${deg.toInt()}")
+                    val out = desk.windows.filter { !seen(it) }.map { it.title }
+                    assertTrue(out.isEmpty(), "$c при наклоне $deg: за краем экрана $out")
+                    look(deg - 45f, 70f); step(3); cmd("recenter", 25)
+                    assertTrue(desk.windows.all { seen(it) }, "$c: «Ко мне» не вернуло окно")
+                    look(deg); step(3)
+                }
+            }
+        }
+    }
+
+    /** Лёжа: смотришь в потолок, жмёшь «Ко мне», и окна там. Сел: возвращаются на уровень глаз. */
+    @Test fun lying() {
+        bench(stereo = true).run {
+            cmd("clear;clock", 20)
+            val w = desk.windows.first()
+            fun rise() = Math.toDegrees(kotlin.math.asin(((w.panel.pose.pos - room.head.pos).normalized().y).toDouble()))
+            assertTrue(kotlin.math.abs(rise()) < 6, "сидя окно на уровне глаз: ${rise()}")
+            look(-62f); step(3); cmd("recenter", 25); shot("lying")
+            assertTrue(kotlin.math.abs(rise() - 62) < 6, "лёжа окно на потолке: ${rise()}")
+            look(-10f); step(3); cmd("recenter", 25)
+            assertTrue(kotlin.math.abs(rise()) < 6, "сел, и окно вернулось: ${rise()}")
+        }
+    }
+
+    private fun Bench.seen(w: dev.prizma.mr.ui.AppWindow): Boolean {
+        val p = w.panel
+        return listOf(-1, 1).all { x -> listOf(-1, 1).all { y -> val (u, v) = onScreen(p.pose.transform(Vec3(x * p.width / 2, y * p.height / 2, 0f))); u in -8f..this.w + 8f && v in -8f..h + 8f } }
     }
 
     @Test fun phone() = all(false)

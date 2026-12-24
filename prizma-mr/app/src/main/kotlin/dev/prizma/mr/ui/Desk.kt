@@ -48,7 +48,7 @@ class Desk(val activity: MrActivity, val stage: Stage) {
             else -> {
                 val others = windows.filter { it.docked == null }.map { it.panel }
                 val d = fit(w, w.dist)
-                w.panel.place(if (stage.prefs.stereo) Layout.place(stage.head, others, w.panel.width, d) else Layout.makeRoom(stage.head, others, w.panel.width, d))
+                w.panel.place(if (stage.prefs.stereo) Layout.place(stage.head, others, w.panel.width, d, stage.tilt) else Layout.makeRoom(stage.head, others, w.panel.width, d, tilt = stage.tilt))
             }
         }
         windows += w
@@ -85,7 +85,7 @@ class Desk(val activity: MrActivity, val stage: Stage) {
     fun bring(w: AppWindow) {
         val others = windows.filter { it.docked == null && it !== w }.map { it.panel }
         val d = fit(w, w.dist)
-        w.panel.place(if (stage.prefs.stereo) Layout.place(stage.head, others, w.panel.width, d) else Layout.makeRoom(stage.head, others, w.panel.width, d))
+        w.panel.place(if (stage.prefs.stereo) Layout.place(stage.head, others, w.panel.width, d, stage.tilt) else Layout.makeRoom(stage.head, others, w.panel.width, d, tilt = stage.tilt))
     }
 
     /** Телефон в руке: клавиатура занимает низ экрана, окно с текстом целиком видно над ней. */
@@ -111,7 +111,7 @@ class Desk(val activity: MrActivity, val stage: Stage) {
         if (h != null) { close(h); return }
         val w = HomeWindow(this)
         // Меню всегда встаёт прямо перед глазами, чуть ближе остальных окон.
-        home = open(w, Layout.inFront(stage.head, 0f, fit(w, 1.05f), 0.03f))
+        home = open(w, Layout.inFront(stage.head, 0f, fit(w, 1.05f), 0.03f, tilt = stage.tilt))
     }
 
     fun recenter() {

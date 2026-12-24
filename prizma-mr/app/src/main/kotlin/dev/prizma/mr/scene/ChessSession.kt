@@ -163,11 +163,14 @@ class ChessLobby(private val stage: Stage) {
     private var announcing: NsdManager.RegistrationListener? = null
     private val me = java.util.UUID.randomUUID().toString().take(4)
 
+    internal var port = 0; private set
+
     val name get() = prefs.playerName.ifBlank { "Игрок" }
 
     fun host(white: Boolean): ChessSession {
         val code = RoomCode.create()
         val lan = try { LanHost() } catch (_: java.io.IOException) { null }
+        port = lan?.port ?: 0
         if (lan != null) announce(lan.port)
         val seal = Seal(code)
         val links: List<Link> = listOfNotNull(lan) + Broker.PUBLIC.map { MqttLink(it, seal, true) }

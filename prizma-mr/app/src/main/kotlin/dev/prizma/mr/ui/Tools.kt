@@ -23,13 +23,17 @@ abstract class ToolWindow<T : Scene>(desk: Desk, title: String, pxW: Int, pxH: I
         // Пульт ниже взгляда: место перед глазами нужно самой сцене.
         stage.ui {
             if (this !in desk.windows) return@ui
-            val d = maxOf(0.95f, panel.width * 0.55f / stage.viewX)
-            val low = (stage.viewY * d - panel.height / 2 - 0.075f).coerceIn(0.05f, 0.40f)
+            // На экране телефона пульт обязан поместиться целиком вместе с полоской под ним.
+            val d = maxOf(0.95f, panel.width * 0.55f / stage.viewX, if (prefs.stereo) 0f else (panel.height / 2 + 0.09f) / stage.viewY)
+            val low = (stage.viewY * d - panel.height / 2 - 0.075f).coerceIn(if (prefs.stereo) 0.05f else 0f, 0.40f) * if (above && !prefs.stereo && stage.viewY > stage.viewX) -1 else 1
             // На экране телефона боком места снизу мало: пульт уходит влево, середина остаётся сцене.
             val aside = if (!prefs.stereo && stage.viewX > stage.viewY) Math.toDegrees((kotlin.math.atan(stage.viewX) - kotlin.math.atan(panel.width * 0.52f / d)).toDouble()).toFloat() else 0f
-            panel.place(dev.prizma.core.Layout.inFront(stage.head, aside, d, low))
+            panel.place(dev.prizma.core.Layout.inFront(stage.head, aside, d, low, tilt = stage.tilt))
         }
     }
+
+    /** Сцена стоит на столе: если держать телефон прямо, пульт встаёт над ней, а не поверх. */
+    protected open val above get() = false
 
     protected fun act(block: (T) -> Unit) = desk.withScene(scene, block)
     override fun closed() { desk.stopScene(scene) }
@@ -153,7 +157,7 @@ class NatureWindow(desk: Desk) : AppWindow(desk, "Звуки природы", 12
         fill()
         page(
             list,
-            row(text("Стихнуть через", 15), chips(listOf("Не надо", "15 мин", "30 мин", "Час"), if (until == 0L) 0 else -1) { i -> until = if (i == 0) 0 else android.os.SystemClock.elapsedRealtime() + longArrayOf(0, 15, 30, 60)[i] * 60_000 }, left.weight(), button("Тишина", R.drawable.ic_trash) { a.stop(); until = 0; fill() }, gap = 12), gap = 14,
+            row(text("Таймер", 15), chips(listOf("Не надо", "15 мин", "30 мин", "Час"), if (until == 0L) 0 else -1) { i -> until = if (i == 0) 0 else android.os.SystemClock.elapsedRealtime() + longArrayOf(0, 15, 30, 60)[i] * 60_000 }, left.weight(), button("Тишина", R.drawable.ic_trash) { a.stop(); until = 0; fill() }, gap = 12), gap = 14,
         )
     }
 
@@ -175,6 +179,8 @@ class FishWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.FishScene>(desk, "
 }
 
 class HockeyWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.HockeyScene>(desk, "Аэрохоккей", 1060, 380, 0.58f, dev.prizma.mr.scene.HockeyScene::class.java, { dev.prizma.mr.scene.HockeyScene(desk.stage) }) {
+    override val above get() = true
+
     override fun build(ui: Ui): View = with(ui) {
         val modes = if (prefs.stereo) listOf("Легко", "Средне", "Сильно") else listOf("Легко", "Средне", "Сильно", "Вдвоём")
         page(
@@ -219,9 +225,56 @@ class RhythmWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.RhythmScene>(des
     /** Во время песни пульт опускается, чтобы не заслонять кубики. */
     private fun place() {
         val h = stage.head
-        if (playing) panel.targetPose = dev.prizma.core.Layout.inFront(h, if (prefs.stereo) 0f else -30f, 1.1f, 0.62f) else panel.targetPose = dev.prizma.core.Layout.inFront(h, 0f, 1.05f, minOf(0.36f, stage.viewY * 1.05f - panel.height / 2))
+        if (playing) panel.targetPose = dev.prizma.core.Layout.inFront(h, if (prefs.stereo) 0f else -30f, 1.1f, 0.62f, tilt = stage.tilt) else panel.targetPose = dev.prizma.core.Layout.inFront(h, 0f, 1.05f, minOf(0.36f, stage.viewY * 1.05f - panel.height / 2), tilt = stage.tilt)
     }
 
     override fun onPause() { act { it.hold(true) } }
     override fun onResume() { act { it.hold(false) } }
+}
+
+class InvasionWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.InvasionScene>(desk, "Вторжение", 1000, 340, 0.56f, dev.prizma.mr.scene.InvasionScene::class.java, { dev.prizma.mr.scene.InvasionScene(desk.stage) }) {
+    private lateinit var body: FrameLayout
+    private var playing = false
+    private var best = prefs.invasion
+
+    override fun build(ui: Ui): View = with(ui) {
+        body = FrameLayout(context)
+        fill()
+        loop()
+        body
+    }
+
+    private fun fill(): Unit = with(ui) {
+        body.removeAllViews()
+        body.addView(
+            if (playing) page(row(text("Идёт бой", 20, bold = true).weight(), button("Сдаться", R.drawable.ic_flag) { act { it.halt() } }))
+            else page(
+                row(button("В бой", R.drawable.ic_target, primary = true) { act { it.start() } }, text(if (best > 0) "Рекорд $best" else "Дроны лезут из стен", 18, Skin.AMBER, bold = true).weight(), gap = 18),
+                text(if (prefs.stereo) "Смотри на дрона или наведи руку: огонь откроется сам. Красные шары сбивай или уклоняйся." else "Наведи перекрестие на дрона, и огонь откроется сам. Или стреляй касанием. Красные шары сбивай.", 14, Skin.MUTED, lines = 3), gap = 14,
+            ),
+        )
+    }
+
+    private fun loop() {
+        act { val p = it.playing; val b = it.record; if (p != playing || b != best) { playing = p; best = b; stage.ui { if (this in desk.windows) { fill(); place() } } } }
+        stage.main.postDelayed({ if (this in desk.windows) loop() }, 200)
+    }
+
+    private fun place() {
+        val h = stage.head
+        panel.targetPose = if (playing) dev.prizma.core.Layout.inFront(h, if (prefs.stereo) 0f else -30f, 1.1f, 0.72f, tilt = stage.tilt) else dev.prizma.core.Layout.inFront(h, 0f, 1.05f, minOf(0.36f, stage.viewY * 1.05f - panel.height / 2), tilt = stage.tilt)
+    }
+
+    override fun onPause() { act { it.hold(true) } }
+    override fun onResume() { act { it.hold(false) } }
+}
+
+class BreathWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.BreathScene>(desk, "Дыхание", 1080, 330, 0.56f, dev.prizma.mr.scene.BreathScene::class.java, { dev.prizma.mr.scene.BreathScene(desk.stage) }) {
+    override fun build(ui: Ui): View = with(ui) {
+        val all = dev.prizma.scene.Breath.entries
+        page(
+            row(chips(all.map { it.title }, 0) { i -> act { it.mode = all[i] } }),
+            row(chips(listOf("1 мин", "3 мин", "5 мин", "Долго"), 1) { i -> act { it.minutes = intArrayOf(1, 3, 5, 0)[i] } }, text("Дыши вместе с цветком", 14, Skin.MUTED).weight(), gap = 16), gap = 14,
+        )
+    }
 }

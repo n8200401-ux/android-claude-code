@@ -27,7 +27,7 @@ fun battery(c: Context): Pair<Int, Boolean> {
 }
 
 /** Главное меню: отсюда запускается всё. */
-class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1400, 1130, 1.04f) {
+class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1560, 1130, 1.12f) {
     private lateinit var time: TextView
     private lateinit var info: TextView
 
@@ -44,6 +44,7 @@ class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1400, 1130, 1.04f) {
                 t("Браузер", R.drawable.ic_web, Skin.BLUE) { d.open(BrowserWindow(d, "")) },
                 t("YouTube", R.drawable.ic_play, Skin.RED) { d.open(BrowserWindow(d, "https://m.youtube.com")) },
                 t("Кино и фото", R.drawable.ic_film, Skin.VIOLET) { d.single { GalleryWindow(d) } },
+                t("Книги", R.drawable.ic_book, Skin.AMBER) { d.single { ReaderWindow(d) } },
                 t("Погода", R.drawable.ic_rain, Skin.BLUE) { d.single { WeatherWindow(d) } },
                 t("Часы", R.drawable.ic_clock, Skin.GREEN) { d.single { ClockWindow(d) } },
                 t("Заметки", R.drawable.ic_keyboard, Skin.AMBER) { d.open(NoteWindow(d)) },
@@ -52,6 +53,7 @@ class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1400, 1130, 1.04f) {
             // Игры.
             row(
                 t("Шахматы", R.drawable.ic_chess, Skin.AMBER) { d.single { ChessWindow(d) } },
+                t("Вторжение", R.drawable.ic_target, Skin.GREEN) { d.single { InvasionWindow(d) } },
                 t("Ритм", R.drawable.ic_drum, Skin.RED) { d.single { RhythmWindow(d) } },
                 t("Хоккей", R.drawable.ic_hockey, Skin.BLUE) { d.single { HockeyWindow(d) } },
                 t("Мячи", R.drawable.ic_ball, Skin.AMBER) { d.single { BallsWindow(d) } },
@@ -64,7 +66,8 @@ class HomeWindow(desk: Desk) : AppWindow(desk, "Меню", 1400, 1130, 1.04f) {
                 t("Портал", R.drawable.ic_portal, Skin.VIOLET) { d.single { PortalWindow(d) } },
                 t("Звёзды", R.drawable.ic_sky, Skin.BLUE) { d.single { SkyWindow(d) } },
                 t("Планеты", R.drawable.ic_planet, Skin.AMBER) { d.single { PlanetsWindow(d) } },
-                t("Звуки", R.drawable.ic_mic, Skin.GREEN) { d.single { NatureWindow(d) } },
+                t("Дыхание", R.drawable.ic_breath, Skin.GREEN) { d.single { BreathWindow(d) } },
+                t("Звуки", R.drawable.ic_volume_up, Skin.VIOLET) { d.single { NatureWindow(d) } },
                 t("Лупа", R.drawable.ic_zoom, Skin.BLUE) { LoupeWindow.show(d) },
                 t("Субтитры", R.drawable.ic_captions, Skin.RED) { d.single { CaptionsWindow(d) } },
                 t("Рулетка", R.drawable.ic_ruler, Skin.GREEN) { d.single { RulerWindow(d) } }, gap = 4,

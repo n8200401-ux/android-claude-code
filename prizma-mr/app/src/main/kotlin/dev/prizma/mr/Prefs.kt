@@ -68,6 +68,17 @@ class Prefs(context: Context) {
     /** Как показывать комнату: 0 как есть, дальше фильтры [dev.prizma.mr.gl.Look]. */
     var look by I("look", 0)
     var city by S("city", "")
+
+    /** Книжная полка с местом, где остановились, и вид страницы. */
+    var books by S("books", "[]")
+    var bookSize by F("bookSize", 22f)
+    var paper by I("paper", 0)
+
+    /** Напоминать про отдых после двадцати минут в очках. */
+    var breaks by B("breaks", true)
+
+    /** Рекорд в игре «Вторжение». */
+    var invasion by I("invasion", 0)
     var playerName by S("name", "")
     /** На каком языке говорят в микрофон. */
     var speech by S("speech", "ru-RU")
