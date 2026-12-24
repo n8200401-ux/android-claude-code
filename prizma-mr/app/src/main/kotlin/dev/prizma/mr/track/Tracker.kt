@@ -60,6 +60,9 @@ interface Tracker {
     val hint: String? get() = null
     val light: Float get() = 1f
 
+    /** Фонарик телефона. Камерой уже владеет слежение, поэтому включать его может только оно. */
+    fun torch(on: Boolean) {}
+
     /** Измеренное расстояние вдоль взгляда по точке кадра (доли 0..1), 0 если неизвестно. null: телефон не умеет. */
     val depth: ((Float, Float) -> Float)? get() = null
 }

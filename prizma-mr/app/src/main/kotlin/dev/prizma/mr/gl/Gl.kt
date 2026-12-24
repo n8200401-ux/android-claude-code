@@ -111,6 +111,7 @@ class Program(name: String, vs: String, fs: String) {
     fun set(n: String, x: Float, y: Float, z: Float, w: Float) = glUniform4f(loc(n), x, y, z, w)
     fun uvec2(n: String, x: Int, y: Int) = glUniform2ui(loc(n), x, y)
     fun matrix(n: String, m: FloatArray) = glUniformMatrix4fv(loc(n), 1, false, m, 0)
+    fun matrix3(n: String, m: FloatArray) = glUniformMatrix3fv(loc(n), 1, false, m, 0)
     fun color(n: String, argb: Int, alpha: Float = (argb ushr 24) / 255f) =
         glUniform4f(loc(n), (argb shr 16 and 255) / 255f, (argb shr 8 and 255) / 255f, (argb and 255) / 255f, alpha)
 

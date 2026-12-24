@@ -35,6 +35,11 @@ object Debug {
             "sketch" -> desk.open(SketchWindow(desk))
             "ruler" -> desk.open(RulerWindow(desk))
             "planets" -> desk.open(PlanetsWindow(desk))
+            "loupe" -> { LoupeWindow.show(desk); a.toFloatOrNull()?.let { desk.find<LoupeWindow>()?.zoom = it } }
+            "loupemode" -> desk.find<LoupeWindow>()?.mode = a.toInt()
+            "look" -> stage.prefs.look = a.toInt()
+            "captions" -> desk.single { CaptionsWindow(desk) }.let { w -> a.split('|').filter { it.isNotEmpty() }.forEach(w::add) }
+            "sky" -> desk.open(SkyWindow(desk))
             "chesswin" -> desk.open(ChessWindow(desk))
             "chess" -> {
                 val s = ChessSession(stage, ChessSession.Mode.SAME, 1)

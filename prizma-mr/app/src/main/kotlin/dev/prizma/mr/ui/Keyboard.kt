@@ -98,8 +98,19 @@ class KeyboardHost(private val desk: Desk) {
         window?.let(desk::close)
         owner = near
         target = t
-        window = desk.open(KeyboardWindow(desk) { target }, dock = AppWindow.Dock(near, AppWindow.below(0.09f, 0.5f)))
+        if (desk.stage.prefs.stereo || near.docked != null) {
+            window = desk.open(KeyboardWindow(desk) { target }, dock = AppWindow.Dock(near, AppWindow.below(0.09f, 0.5f)))
+        } else {
+            val was = near.panel.targetPose
+            restore = { near.panel.targetPose = was }
+            val k = desk.open(KeyboardWindow(desk) { target }, near.panel.pose)
+            window = k
+            desk.typing(near, k)
+        }
     }
+
+    /** Вернуть окно туда, где оно висело до набора текста. */
+    private var restore: (() -> Unit)? = null
 
     fun hide() {
         (target as? Field)?.stopped()
@@ -107,10 +118,14 @@ class KeyboardHost(private val desk: Desk) {
         owner = null
         val w = window ?: return
         window = null
+        desk.voice.stop()
+        restore?.invoke()
+        restore = null
         desk.close(w)
     }
 
     fun gone(w: AppWindow) {
+        if (w === window || w === owner) restore = null
         if (w === window) { window = null; owner = null; (target as? Field)?.stopped(); target = null } else if (w === owner) hide()
     }
 
@@ -165,6 +180,8 @@ class KeyboardWindow(desk: Desk, private val target: () -> TextTarget?) : AppWin
         val b = strip()
         b.addView(key(if (page == Page.NUM) "АБВ" else "123", w = 1.5f) { page = if (page == Page.NUM) last else Page.NUM; fill() })
         b.addView(key(if (last == Page.RU) "EN" else "РУ", w = 1.2f) { last = if (last == Page.RU) Page.EN else Page.RU; page = last; fill() })
+        mic = key("", R.drawable.ic_mic, 1.1f, active = desk.voice.active) { speak() }
+        b.addView(mic)
         b.addView(key(",") { target()?.insert(",") })
         b.addView(key("пробел", w = 4.2f) { target()?.insert(" ") })
         b.addView(key(".") { target()?.insert(".") })
@@ -173,6 +190,14 @@ class KeyboardWindow(desk: Desk, private val target: () -> TextTarget?) : AppWin
         b.addView(key("", R.drawable.ic_enter, 1.7f, active = true) { target()?.enter() })
         b.addView(key("", R.drawable.ic_close, 1.1f) { desk.keyboard.hide() })
         rows.addView(b)
+    }
+
+    private var mic: View? = null
+
+    /** Сказать вместо того, чтобы печатать: в очках это втрое быстрее. */
+    private fun speak() {
+        if (desk.voice.active) { desk.voice.stop(); fill(); return }
+        desk.voice.listen(once = true, partial = { stage.toast(it, 1.5f) }, state = { if (surface != null) fill() }) { target()?.insert(it) }
     }
 
     private fun strip() = ui.row(gap = 7) { layoutParams = LinearLayout.LayoutParams(Ui.MATCH, 0, 1f) }

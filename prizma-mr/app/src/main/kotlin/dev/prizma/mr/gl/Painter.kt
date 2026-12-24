@@ -16,7 +16,9 @@ import dev.prizma.scene.MeshBuilder
 import dev.prizma.scene.Shape
 
 /** Один глаз (или весь экран без очков) в текущем кадре. */
-class Eye(val index: Int, val pose: Pose, val fov: EyeFov) {
+class Eye(val index: Int, val pose: Pose, val fov: EyeFov, height: Int = 1000) {
+    /** Сколько точек экрана приходится на один градус в середине взгляда. */
+    val pixels = height / (fov.top - fov.bottom) * 0.01745f
     val view: FloatArray = pose.inverse().toMatrix()
     val projection = Mat4.frustum(fov.left, fov.right, fov.bottom, fov.top, NEAR, FAR)
     val viewProj = Mat4.multiply(projection, view)
@@ -36,6 +38,9 @@ fun Pose.model(sx: Float = 1f, sy: Float = sx, sz: Float = sx): FloatArray {
 fun Shape.upload() = Mesh(vertices, intArrayOf(3, 3), indices)
 
 class Label(val texture: Int, val aspect: Float)
+
+/** Фильтры комнаты. Номера совпадают с PASS_FS. */
+object Look { val NAMES = listOf("Как есть", "Ночь", "Неон", "Комикс", "Без цвета") }
 
 /** Стиль поверхности предмета. */
 object Style {
@@ -60,6 +65,8 @@ class Painter {
     private val stars = Program("звёзды", Shaders.SKY_VS, Shaders.STARS_FS)
     private val panorama = Program("панорама", Shaders.SKY_VS, Shaders.PANORAMA_FS)
     private val copy = Program("копия", Shaders.COPY_VS, Shaders.COPY_EXT_FS)
+    private val loupe = Program("лупа", Shaders.LOUPE_VS, Shaders.LOUPE_FS)
+    private val dome = Program("купол", Shaders.DOME_VS, Shaders.DOME_FS)
     private val lens = Program("линза", Shaders.LENS_VS, Shaders.LENS_FS)
 
     private val quad = Mesh(floatArrayOf(-.5f, -.5f, 0f, 0f, 1f, .5f, -.5f, 0f, 1f, 1f, .5f, .5f, 0f, 1f, 0f, -.5f, .5f, 0f, 0f, 0f), intArrayOf(3, 2), shortArrayOf(0, 1, 2, 0, 2, 3))
@@ -71,6 +78,12 @@ class Painter {
     val light = Vec3(0.38f, 0.88f, 0.28f).normalized()
     var ambient = 1f
     var time = 0f
+
+    /** Фильтр комнаты, номер из [Look]. */
+    var look = 0
+
+    /** На сколько картинка камеры повёрнута относительно взгляда. */
+    var roll = 0f
     private lateinit var eye: Eye
 
     private val k4 = FloatArray(4)
@@ -121,6 +134,8 @@ class Painter {
         cameraUniforms(pass, texture)
         pass.set("uDim", dim)
         pass.set("uEdge", fade)
+        pass.set("uLook", look)
+        pass.set("uTexel", 1f / 1280f, 1f / 720f)
         pass.set("uMaskOn", if (handZ[0] > 0 || handZ[1] > 0) 1f else 0f)
         mesh.draw()
         glEnable(GL_DEPTH_TEST)
@@ -132,6 +147,40 @@ class Painter {
         glEnable(GL_BLEND)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
         cameraUniforms(handsOnly, texture)
+        mesh.draw()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    /** Увеличенная середина кадра в отдельную картинку. */
+    fun loupe(to: Target, texture: Int, zoom: Float, mode: Int, gain: Float) {
+        val f = frame ?: return
+        to.bind()
+        glDisable(GL_DEPTH_TEST)
+        glDisable(GL_BLEND)
+        loupe.use().set("uK", k4[0], k4[1], k4[2], k4[3])
+        loupe.set("uTexU", f.texU[0], f.texU[1], f.texU[2])
+        loupe.set("uTexV", f.texV[0], f.texV[1], f.texV[2])
+        loupe.set("uRoll", kotlin.math.cos(roll), kotlin.math.sin(roll))
+        val h = 0.34f / zoom
+        loupe.set("uHalf", h * to.width / to.height, h)
+        loupe.set("uMode", mode)
+        loupe.set("uGain", gain)
+        loupe.texture("uTex", 0, texture, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+        full.draw()
+        to.refreshMips()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    /** Точки и линии небесной сферы. [turn]: девять чисел по столбцам. */
+    fun dome(mesh: Mesh, turn: FloatArray, points: Boolean, alpha: Float) {
+        glDisable(GL_DEPTH_TEST)
+        dome.use().matrix("uViewProj", eye.viewProj)
+        dome.matrix3("uTurn", turn)
+        dome.set("uEyePos", eye.pose.pos)
+        dome.set("uPixel", eye.pixels)
+        dome.set("uTime", time)
+        dome.set("uRound", if (points) 1f else 0f)
+        dome.set("uAlpha", alpha)
         mesh.draw()
         glEnable(GL_DEPTH_TEST)
     }

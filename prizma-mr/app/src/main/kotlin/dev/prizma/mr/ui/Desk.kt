@@ -19,6 +19,7 @@ class Desk(val activity: MrActivity, val stage: Stage) {
     var screens: (Context, dev.prizma.core.Panel, Int, (Context) -> android.view.View) -> PanelScreen = ::PanelSurface
     fun nextId() = ids++
     val keyboard = KeyboardHost(this)
+    val voice by lazy { dev.prizma.mr.Voice(activity) }
 
     // Партия живёт дольше окна с табло: его можно закрыть и открыть снова.
     val lobby by lazy { dev.prizma.mr.scene.ChessLobby(stage) }
@@ -46,7 +47,8 @@ class Desk(val activity: MrActivity, val stage: Stage) {
             pose != null -> w.panel.place(pose)
             else -> {
                 val others = windows.filter { it.docked == null }.map { it.panel }
-                w.panel.place(Layout.place(stage.head, others, w.panel.width, fit(w, w.dist)))
+                val d = fit(w, w.dist)
+                w.panel.place(if (stage.prefs.stereo) Layout.place(stage.head, others, w.panel.width, d) else Layout.makeRoom(stage.head, others, w.panel.width, d))
             }
         }
         windows += w
@@ -80,7 +82,29 @@ class Desk(val activity: MrActivity, val stage: Stage) {
         return open(make())
     }
 
-    fun bring(w: AppWindow) = w.panel.place(Layout.place(stage.head, windows.filter { it.docked == null && it !== w }.map { it.panel }, w.panel.width, fit(w, w.dist)))
+    fun bring(w: AppWindow) {
+        val others = windows.filter { it.docked == null && it !== w }.map { it.panel }
+        val d = fit(w, w.dist)
+        w.panel.place(if (stage.prefs.stereo) Layout.place(stage.head, others, w.panel.width, d) else Layout.makeRoom(stage.head, others, w.panel.width, d))
+    }
+
+    /** Телефон в руке: клавиатура занимает низ экрана, окно с текстом целиком видно над ней. */
+    fun typing(w: AppWindow, keys: AppWindow) {
+        val f = stage.head.forward
+        val base = Pose(dev.prizma.core.Quat.facing(-f), stage.head.pos)
+        val wide = stage.viewX > stage.viewY
+        val k = keys.panel
+        val d = k.width / (2 * stage.viewX * if (wide) 0.58f else 0.98f)
+        val y = -stage.viewY * d * 0.97f + k.height / 2
+        k.movable = false; k.resizable = false; k.closable = false
+        fun put(p: dev.prizma.core.Panel, y: Float, d: Float) = p.place(Pose(base.rot, base.transform(dev.prizma.core.Vec3(0f, y, -d))))
+        put(k, y, d)
+        val floor = (y + k.height / 2) / d + 0.01f
+        val room = stage.viewY - floor
+        val p = w.panel
+        val far = maxOf(p.height * 1.06f / room, p.width * 0.52f / stage.viewX)
+        put(p, far * (stage.viewY + floor) / 2, far)
+    }
 
     fun toggleHome() {
         val h = home

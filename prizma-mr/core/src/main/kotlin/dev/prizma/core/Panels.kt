@@ -469,6 +469,30 @@ object Layout {
         return inFront(head, 0f, dist * 0.8f)
     }
 
+    /**
+     * Место прямо перед глазами, а окна, которые там висели, разъезжаются в стороны.
+     * Для телефона в руке: он показывает узкий кусок комнаты, и окно сбоку осталось бы незамеченным.
+     */
+    fun makeRoom(head: Pose, others: List<Panel>, width: Float, dist: Float): Pose {
+        val base = level(head)
+        val half = atan2(width / 2, dist).toDeg() + 2f
+        fun yaw(p: Panel): Float { val l = base.inverse().transform(p.targetPose.pos); return -atan2(l.x, -l.z).toDeg() }
+        fun size(p: Panel): Float { val l = base.inverse().transform(p.targetPose.pos); return atan2(p.targetWidth / 2, hypot(l.x, l.z).coerceAtLeast(0.3f)).toDeg() + 1f }
+        for (side in floatArrayOf(1f, -1f)) {
+            var edge = half
+            for (p in others.filter { it.visible && (if (side > 0) yaw(it) >= 0 else yaw(it) < 0) }.sortedBy { abs(yaw(it)) }) {
+                val y = abs(yaw(p))
+                val s = size(p)
+                if (y - s < edge) {
+                    val turn = Quat.axisAngle(Vec3.UP, (side * (edge + s - y)).toRad())
+                    p.targetPose = Pose((turn * p.targetPose.rot).normalized(), head.pos + turn.rotate(p.targetPose.pos - head.pos))
+                    edge += 2 * s
+                } else edge = y + s
+            }
+        }
+        return inFront(head, 0f, dist)
+    }
+
     /** Переносит все окна за человеком, сохраняя их расстановку. */
     fun recenter(oldFrame: Pose, head: Pose, panels: List<Panel>): Pose {
         val now = level(head)

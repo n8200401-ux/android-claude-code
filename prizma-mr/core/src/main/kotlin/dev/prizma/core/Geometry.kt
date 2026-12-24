@@ -140,6 +140,7 @@ data class Pose(val rot: Quat, val pos: Vec3) {
 
     val forward get() = rot.rotate(Vec3.FORWARD)
     val right get() = rot.rotate(Vec3.RIGHT)
+    val up get() = rot.rotate(Vec3.UP)
     val normal get() = rot.rotate(Vec3(0f, 0f, 1f))
 
     /** Матрица 4x4 по столбцам, как её ждёт OpenGL. */

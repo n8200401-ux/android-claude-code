@@ -17,6 +17,33 @@ class ImuSource(context: Context, sensorOrientation: Int) : SensorEventListener 
     val history = ImuHistory()
     private val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val rotation = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+    private val magnetic = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+
+    /** Поворот камеры по магнитному компасу: -Z смотрит на север. null, пока компаса нет. */
+    @Volatile var compass: Quat? = null; private set
+
+    /** Компас нужен только карте неба: лишний датчик ест батарею. */
+    @Volatile var wantCompass = false
+        set(v) {
+            if (field == v) return
+            field = v
+            handler?.let { listen(it) }
+        }
+    private var handler: Handler? = null
+    private val north = object : SensorEventListener {
+        private val r = FloatArray(4)
+        override fun onSensorChanged(e: SensorEvent) {
+            SensorManager.getQuaternionFromVector(r, e.values)
+            compass = (worldFromSensor * Quat(r[1], r[2], r[3], r[0]) * deviceFromCamera).normalized()
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
+
+    private fun listen(h: Handler) {
+        sm.unregisterListener(north)
+        if (wantCompass) magnetic?.let { sm.registerListener(north, it, 20000, h) } else compass = null
+    }
+
     private val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     val available get() = rotation != null
@@ -35,6 +62,8 @@ class ImuSource(context: Context, sensorOrientation: Int) : SensorEventListener 
         val t = HandlerThread("imu").also { it.start() }
         thread = t
         val h = Handler(t.looper)
+        handler = h
+        listen(h)
         rotation?.let { sm.registerListener(this, it, 5000, h) }
         gyro?.let { sm.registerListener(this, it, 5000, h) }
         // Телефоны без гироскопа: хотя бы наклон.
@@ -43,6 +72,8 @@ class ImuSource(context: Context, sensorOrientation: Int) : SensorEventListener 
 
     fun stop() {
         sm.unregisterListener(this)
+        sm.unregisterListener(north)
+        handler = null
         thread?.quitSafely()
         thread = null
     }

@@ -89,6 +89,18 @@ class ArTracker(private val context: Context) : Tracker {
         if (best != null) session.cameraConfig = best
     }
 
+    private val hasFlash = m0(context)
+    private fun m0(c: Context) = (c.getSystemService(Context.CAMERA_SERVICE) as CameraManager).getCameraCharacteristics(session.cameraConfig.cameraId).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+
+    override fun torch(on: Boolean) {
+        if (!hasFlash) return
+        try {
+            session.configure(session.config.apply { flashMode = if (on) Config.FlashMode.TORCH else Config.FlashMode.OFF })
+        } catch (e: Exception) {
+            Log.w("Prizma", "фонарик", e)
+        }
+    }
+
     override fun createGl() {
         textureId = Gl.externalTexture()
         session.setCameraTextureName(textureId)

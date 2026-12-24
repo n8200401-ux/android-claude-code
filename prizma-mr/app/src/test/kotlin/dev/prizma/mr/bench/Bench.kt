@@ -235,7 +235,7 @@ class Bench(val w: Int = 1280, val h: Int = 640, stereo: Boolean = false, privat
         step(frames)
     }
 
-    fun clipped() = desk.windows.flatMap { w -> (w.surface as BenchScreen).clipped().map { "${w.title}: $it" } }
+    fun clipped() = desk.windows.flatMap { w -> (w.surface as? BenchScreen)?.clipped().orEmpty().map { "${w.title}: $it" } }
 
     inline fun <reified T : dev.prizma.mr.ui.AppWindow> window() = desk.windows.firstOrNull { it is T } as T?
 

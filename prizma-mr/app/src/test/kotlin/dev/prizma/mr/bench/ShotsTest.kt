@@ -53,6 +53,15 @@ class SceneShots : BenchCase() {
     @Test fun chess() { bench().run { cmd("clear;chess e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5c6 d7c6", 40); look(30f); step(20); shot("chess") } }
 }
 
+/** Лупа, субтитры и небо. */
+class SightShots : BenchCase() {
+    @Test fun loupe() { bench().run { cmd("clear;loupe 4", 20); shot("loupe"); whole(); cmd("loupemode 1", 5); shot("loupe_sharp"); cmd("loupemode 3", 5); shot("loupe_yellow") } }
+    @Test fun looks() { bench().run { cmd("clear", 5); for (i in 1..4) { cmd("look $i", 5); shot("look_$i") } } }
+    @Test fun captions() { bench().run { cmd("clear;captions привет, как дела|сегодня вечером идём смотреть на звёзды|возьми тёплую куртку", 20); shot("captions"); whole() } }
+    @Test fun sky() { bench().run { room.head = Pose(Quat.axisAngle(Vec3.RIGHT, 0.45f), room.head.pos); cmd("clear;sky", 60); shot("sky"); whole(); look(0f); step(10); shot("sky_panel"); look(-50f, 60f); shot("sky_up"); cmd("scene space;clear;sky", 20); shot("sky_space") } }
+    @Test fun typing() { bench().run { cmd("clear;browser ya.ru", 20); tap(window<dev.prizma.mr.ui.BrowserWindow>()!!, "ya.ru"); step(20); shot("typing"); whole() } }
+}
+
 class StereoShots : BenchCase() {
     @Test fun home() { bench(stereo = true).run { cmd("clear;home"); hands.list += FakeHand(Side.RIGHT, Vec3(0.1f, -0.1f, -0.45f)); step(20); shot("home_stereo") } }
     @Test fun chess() { bench(stereo = true).run { cmd("clear;chess e2e4 e7e5 g1f3 b8c6", 40); look(30f); hands.list += FakeHand(Side.RIGHT, Vec3(0.06f, -0.08f, -0.4f)); step(20); shot("chess_stereo") } }

@@ -135,6 +135,7 @@ public final class BenchGL {
         @Implementation protected static void glUniform3f(int l, float a, float b, float c) { org.lwjgl.opengles.GLES20.glUniform3f(l, a, b, c); }
         @Implementation protected static void glUniform4f(int l, float a, float b, float c, float d) { org.lwjgl.opengles.GLES20.glUniform4f(l, a, b, c, d); }
         @Implementation protected static void glUniformMatrix4fv(int l, int n, boolean t, float[] m, int o) { org.lwjgl.opengles.GLES20.glUniformMatrix4fv(l, t, m); }
+        @Implementation protected static void glUniformMatrix3fv(int l, int n, boolean t, float[] m, int o) { org.lwjgl.opengles.GLES20.glUniformMatrix3fv(l, t, m); }
         @Implementation protected static void glUseProgram(int a) { org.lwjgl.opengles.GLES20.glUseProgram(a); }
         @Implementation protected static void glVertexAttribPointer(int a, int b, int c, boolean d, int e, int f) { org.lwjgl.opengles.GLES20.glVertexAttribPointer(a, b, c, d, e, (long) f); }
         @Implementation protected static void glViewport(int a, int b, int c, int d) { org.lwjgl.opengles.GLES20.glViewport(a, b, c, d); }

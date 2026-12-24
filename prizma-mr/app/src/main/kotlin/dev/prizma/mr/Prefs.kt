@@ -64,7 +64,13 @@ class Prefs(context: Context) {
     var sounds by B("sounds", true)
     var showFps by B("fps", false)
     var scene by S("scene", "room")
+
+    /** Как показывать комнату: 0 как есть, дальше фильтры [dev.prizma.mr.gl.Look]. */
+    var look by I("look", 0)
+    var city by S("city", "")
     var playerName by S("name", "")
+    /** На каком языке говорят в микрофон. */
+    var speech by S("speech", "ru-RU")
     var tutorialDone by B("tutorial", false)
 
     var browserHome by S("home", "https://duckduckgo.com")

@@ -203,7 +203,13 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         }
         val f = hold(raw)
         val stereo = prefs.stereo
-        val roll = Quat.axisAngle(Vec3(0f, 0f, 1f), (t.sensorOrientation - rotation * 90).toFloat().toRad())
+        val turn = (t.sensorOrientation - rotation * 90).toFloat().toRad()
+        val roll = Quat.axisAngle(Vec3(0f, 0f, 1f), turn)
+        painter.roll = turn
+        painter.look = prefs.look
+        val lamp = desk.windows.any { it is dev.prizma.mr.ui.LoupeWindow && it.torch }
+        if (lamp != lampOn) { lampOn = lamp; t.torch(lamp) }
+        compass(f, dt)
         val moved = if (stereo && prefs.steady) imu?.history?.delta(f.timeNs, now + PREDICT_NS) ?: Quat.IDENTITY else Quat.IDENTITY
         val now6 = Pose((f.pose.rot * moved * roll).normalized(), f.pose.pos)
         head = now6
@@ -266,6 +272,15 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
     }
 
     private val cuts = arrayOfNulls<HandCut>(2)
+    private var lampOn = false
+
+    /** Где север. Считается, только пока он кому-то нужен. */
+    val north = dev.prizma.sky.North()
+    private fun compass(f: CameraFrame, dt: Float) {
+        val i = imu ?: return
+        i.wantCompass = scenes.any { it.wantsNorth }
+        i.compass?.let { north.add(it, f.pose.rot, dt) }
+    }
 
     private class Raw(val id: Int, val ray: Ray, val press: Boolean, val pinch: Vec3? = null, val tip: Vec3? = null)
 
@@ -423,13 +438,14 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         painter.mask = mask.texture
         painter.camera(f)
         val mesh = if (stereo) room.shaped(f.pose, f.k, t.surfaces, t.depth, cuts.filterNotNull(), dt) else room.flat(f.k)
-        val virtual = sky != null || prefs.scene == "space"
-        dim = lerp(dim, when (prefs.scene) { "dim" -> 0.35f; "cinema" -> 0.06f; else -> 1f }, (dt * 4).coerceAtMost(1f))
+        val virtual = sky != null || prefs.scene == "space" || scenes.any { it.away }
+        val shade = scenes.minOfOrNull { it.dim } ?: 1f
+        dim = lerp(dim, minOf(shade, when (prefs.scene) { "dim" -> 0.35f; "cinema" -> 0.06f; else -> 1f }), (dt * 4).coerceAtMost(1f))
         painter.handsCut = !virtual
 
         for (i in 0..(if (stereo) 1 else 0)) {
             val shift = if (stereo) prefs.ipd / 1000f * (i - 0.5f) else 0f
-            val eye = Eye(i, Pose(head.rot, head.pos + head.right * shift), eyeFov(i, f, stereo))
+            val eye = Eye(i, Pose(head.rot, head.pos + head.right * shift), eyeFov(i, f, stereo), eyes[i]!!.height)
             val target = eyes[i]!!
             target.bind()
             glClearColor(0f, 0f, 0f, 1f)
@@ -441,9 +457,10 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
             painter.begin(eye)
             when {
                 sky != null -> painter.panorama(sky.source.latch(painter), sky.view(i), sky.span, sky.yaw)
-                virtual -> painter.space()
+                prefs.scene == "space" -> painter.space()
                 else -> painter.room(mesh, t.textureId, dim, 1f)
             }
+            if (sky == null) for (s in scenes) s.backdrop(painter, eye) { painter.room(mesh, t.textureId, dim, 1f) }
             painter.blend(false)
             for (s in scenes) s.draw(painter, eye)
             painter.blend(true)

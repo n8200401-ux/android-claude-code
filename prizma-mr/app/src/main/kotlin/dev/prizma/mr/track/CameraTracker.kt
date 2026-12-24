@@ -133,6 +133,9 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
                     q.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
                     // Стабилизация двигает картинку сама и спорит с датчиками поворота.
                     q.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                    request = q
+                    capture = s
+                    flash(q)
                     s.setRepeatingRequest(q.build(), null, h)
                 } catch (e: Exception) {
                     Log.w("Prizma", "камера закрылась раньше", e)
@@ -148,9 +151,28 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
         }
     }
 
+    private var request: CaptureRequest.Builder? = null
+    private var capture: CameraCaptureSession? = null
+    @Volatile private var lit = false
+
+    private fun flash(q: CaptureRequest.Builder) = q.set(CaptureRequest.FLASH_MODE, if (lit) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+
+    override fun torch(on: Boolean) {
+        lit = on
+        val q = request ?: return
+        try {
+            flash(q)
+            capture?.setRepeatingRequest(q.build(), null, Handler(thread?.looper ?: return))
+        } catch (e: Exception) {
+            Log.w("Prizma", "фонарик", e)
+        }
+    }
+
     @Synchronized
     override fun pause() {
         running = false
+        request = null
+        capture = null
         device?.close()
         device = null
         reader?.close()

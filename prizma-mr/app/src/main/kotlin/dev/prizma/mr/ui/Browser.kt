@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -49,7 +50,15 @@ class BrowserWindow(desk: Desk, private val start: String) : AppWindow(desk, "Б
         }
         web.setBackgroundColor(Skin.INK)
         web.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) { address.value = pretty(url); links.visibility = View.GONE }
+            override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) { if (url.startsWith("http")) address.value = pretty(url); links.visibility = View.GONE }
+            // Без фона страницы рисуют чёрный текст на том, что под ними.
+            override fun onPageCommitVisible(v: WebView, url: String) = v.setBackgroundColor(if (url.startsWith("http")) -1 else Skin.INK)
+            override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) {
+                if (!r.isForMainFrame) return
+                val why = when (e.errorCode) { ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_IO -> "Нет связи с сайтом. Проверь интернет или адрес."; ERROR_TIMEOUT -> "Сайт не отвечает."; else -> "Страница не открылась." }
+                address.value = pretty(r.url.toString())
+                v.loadDataWithBaseURL(r.url.toString(), "<meta name=viewport content='width=device-width'><body style='background:#12172A;color:#F2EFE8;font:20px sans-serif;display:grid;place-content:center;height:90vh;text-align:center'><p>$why<p><a style='color:#FFB454' href='${r.url}'>Попробовать ещё раз</a>", "text/html", "utf-8", null)
+            }
             override fun doUpdateVisitedHistory(v: WebView, url: String, reload: Boolean) { address.value = pretty(url) }
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 val s = r.url.scheme

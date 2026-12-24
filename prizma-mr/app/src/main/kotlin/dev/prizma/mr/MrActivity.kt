@@ -44,7 +44,6 @@ class MrActivity : Activity() {
     private lateinit var overlay: LinearLayout
     private var tracker: Tracker? = null
     private var imu: ImuSource? = null
-    private var mediaAsked: (() -> Unit)? = null
     private var downSince = 0L
     private var downHandled = false
 
@@ -168,6 +167,7 @@ class MrActivity : Activity() {
         view.onPause()
         tracker?.pause()
         imu?.stop()
+        desk.voice.stop()
         desk.pause()
     }
 
@@ -235,14 +235,36 @@ class MrActivity : Activity() {
         return super.dispatchKeyEvent(e)
     }
 
-    fun askMedia(done: () -> Unit) {
-        mediaAsked = done
-        requestPermissions(MediaAccess.permissions(), 7)
+    fun askMedia(done: () -> Unit) = ask(MediaAccess.permissions()) { done() }
+
+    private var asked: ((Boolean) -> Unit)? = null
+
+    /** Спрашивает разрешение. Системное окно появится на экране телефона, поверх картинки. */
+    fun ask(what: Array<String>, done: (Boolean) -> Unit) {
+        asked = done
+        requestPermissions(what, 7)
+    }
+
+    /** Примерное место: город, а не дом. Точнее небу и погоде не нужно. */
+    @SuppressLint("MissingPermission")
+    fun locate(done: (Double, Double) -> Unit) {
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            stage.toast("Разреши место на экране телефона")
+            ask(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION)) { if (it) locate(done) else stage.toast("Тогда выбери город из списка") }
+            return
+        }
+        val m = getSystemService(LOCATION_SERVICE) as android.location.LocationManager
+        val known = m.getProviders(true).mapNotNull { try { m.getLastKnownLocation(it) } catch (_: SecurityException) { null } }.maxByOrNull { it.time }
+        if (known != null) { done(known.latitude, known.longitude); return }
+        val p = m.getProviders(true).firstOrNull { it == android.location.LocationManager.NETWORK_PROVIDER } ?: run { stage.toast("Место неизвестно, выбери город"); return }
+        stage.toast("Ищу место")
+        @Suppress("DEPRECATION")
+        m.requestSingleUpdate(p, { done(it.latitude, it.longitude) }, mainLooper)
     }
 
     override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(code, p, r)
-        if (code == 7) { mediaAsked?.invoke(); mediaAsked = null }
+        if (code == 7) { val a = asked; asked = null; a?.invoke(r.isNotEmpty() && r.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) }
     }
 
     /** Снимок комнаты вместе с окнами и сценами в галерею. */

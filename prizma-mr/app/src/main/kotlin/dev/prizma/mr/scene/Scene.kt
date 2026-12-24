@@ -31,6 +31,18 @@ abstract class Scene(protected val stage: Stage) {
     open fun draw(p: Painter, eye: Eye) {}
     open fun stop() {}
 
+    /** Во сколько раз темнее становится комната, пока сцена открыта. */
+    open val dim get() = 1f
+
+    /** Рисует то, что дальше всех предметов: небо, другой мир. [room] показывает комнату. */
+    open fun backdrop(p: Painter, eye: Eye, room: () -> Unit) {}
+
+    /** Сцене нужно знать, где север. */
+    open val wantsNorth get() = false
+
+    /** Человек внутри нарисованного мира: комнаты вокруг не видно. */
+    open val away get() = false
+
     /** Человек нажал «вернуть всё ко мне». */
     open fun recenter(head: Pose) {}
 }

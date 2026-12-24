@@ -72,13 +72,34 @@ uniform vec3 uTexU;
 uniform vec3 uTexV;
 uniform float uDim;
 uniform float uEdge;
+uniform int uLook;
+uniform vec2 uTexel;
 in vec2 vTan;
 out vec4 o;
+float grey(vec3 c) { return dot(c, vec3(0.30, 0.59, 0.11)); }
+vec3 look(vec3 c, vec2 uv) {
+    if (uLook == 1) {
+        // Ночь: тёмные места вытягиваются сильнее светлых.
+        float l = grey(c);
+        return mix(vec3(l), c, 0.6) * (1.0 + 3.2 * exp(-l * 4.0)) * vec3(0.92, 1.05, 0.92);
+    }
+    if (uLook == 4) return vec3(grey(c));
+    vec2 e = uTexel * 1.6;
+    float a = grey(texture(uTex, uv + vec2(e.x, 0.0)).rgb) - grey(texture(uTex, uv - vec2(e.x, 0.0)).rgb);
+    float b = grey(texture(uTex, uv + vec2(0.0, e.y)).rgb) - grey(texture(uTex, uv - vec2(0.0, e.y)).rgb);
+    float edge = length(vec2(a, b));
+    if (uLook == 2) return c * 0.12 + smoothstep(0.03, 0.28, edge) * (0.55 + 0.45 * cos(vec3(0.0, 2.1, 4.2) + atan(b, a) + uv.xyx * 3.0)) * 1.3;
+    // Комикс: краски ступенями и чёрный контур.
+    float l = grey(c);
+    vec3 flat_ = clamp(mix(vec3(l), c, 1.7), 0.0, 1.0) * (floor(l * 5.0 + 0.5) / 5.0 + 0.12) / max(l, 0.08);
+    return clamp(flat_, 0.0, 1.0) * (1.0 - smoothstep(0.10, 0.22, edge));
+}
 void main() {
     vec2 img = vec2(uK.x * vTan.x + uK.z, -uK.y * vTan.y + uK.w);
     vec2 uv = vec2(dot(uTexU, vec3(img, 1.0)), dot(uTexV, vec3(img, 1.0)));
     vec2 c = clamp(uv, 0.002, 0.998);
     vec3 rgb = texture(uTex, c).rgb;
+    if (uLook > 0) rgb = look(rgb, c);
     vec2 off = abs(uv - c);
     float out_ = length(off * vec2(1.6, 1.0));
     float dim = uDim;
@@ -87,6 +108,78 @@ void main() {
     o = vec4(rgb, 1.0);
 }
 """
+    /** Лупа: увеличенная середина кадра. Режимы помогают прочитать мелкий текст при плохом свете и слабом зрении. */
+    const val LOUPE_VS = HEAD + """
+layout(location=0) in vec2 aPos;
+out vec2 vPos;
+void main() { vPos = aPos; gl_Position = vec4(aPos.x, -aPos.y, 0.0, 1.0); }
+"""
+    const val LOUPE_FS = EXT + P + """
+uniform samplerExternalOES uTex;
+uniform vec4 uK;
+uniform vec3 uTexU;
+uniform vec3 uTexV;
+uniform vec2 uRoll;
+uniform vec2 uHalf;
+uniform int uMode;
+uniform float uGain;
+in vec2 vPos;
+out vec4 o;
+vec3 at(vec2 p) {
+    vec2 t = p * uHalf;
+    t = vec2(uRoll.x * t.x - uRoll.y * t.y, uRoll.y * t.x + uRoll.x * t.y);
+    vec2 img = vec2(uK.x * t.x + uK.z, -uK.y * t.y + uK.w);
+    return texture(uTex, clamp(vec2(dot(uTexU, vec3(img, 1.0)), dot(uTexV, vec3(img, 1.0))), 0.002, 0.998)).rgb;
+}
+float grey(vec3 c) { return dot(c, vec3(0.30, 0.59, 0.11)); }
+void main() {
+    vec3 c = at(vPos);
+    vec3 near = (at(vPos + vec2(0.006, 0.0)) + at(vPos - vec2(0.006, 0.0)) + at(vPos + vec2(0.0, 0.009)) + at(vPos - vec2(0.0, 0.009))) * 0.25;
+    c += (c - near) * 0.9;
+    if (uMode == 0) { o = vec4(clamp(c * uGain, 0.0, 1.0), 1.0); return; }
+    // Яркость вокруг точки: буквы отделяются от бумаги даже там, где легла тень.
+    float mean = 0.0;
+    for (int i = 0; i < 12; i++) { float a = float(i) * 0.5236; mean += grey(at(vPos + vec2(cos(a), sin(a) * 1.6) * (i % 2 == 0 ? 0.10 : 0.22))); }
+    mean /= 12.0;
+    float k = clamp((grey(c) - mean) * 4.0 * uGain + 0.62, 0.0, 1.0);
+    if (uMode == 1) o = vec4(clamp(mix(vec3(k), c * uGain * k / max(grey(c), 0.1), 0.35), 0.0, 1.0), 1.0);
+    else if (uMode == 2) o = vec4(vec3(1.0 - k), 1.0);
+    else o = vec4(vec3(1.0, 0.86, 0.1) * (1.0 - k), 1.0);
+}
+"""
+
+    /** Небесные точки и линии: направления вместо координат, глубины у них нет. */
+    const val DOME_VS = HEAD + """
+layout(location=0) in vec3 aDir;
+layout(location=1) in vec4 aColor;
+layout(location=2) in float aSize;
+uniform mat4 uViewProj;
+uniform mat3 uTurn;
+uniform vec3 uEyePos;
+uniform float uPixel;
+uniform float uTime;
+out vec4 vColor;
+void main() {
+    vec3 d = uTurn * aDir;
+    gl_Position = uViewProj * vec4(uEyePos + d * 40.0, 1.0);
+    float below = smoothstep(-0.03, 0.02, d.y);
+    float twinkle = aSize > 0.0 ? 0.88 + 0.12 * sin(uTime * (2.0 + 3.0 * fract(aDir.x * 91.7)) + aDir.y * 900.0) : 1.0;
+    vColor = vec4(aColor.rgb, aColor.a * mix(0.16, 1.0, below) * twinkle);
+    gl_PointSize = max(aSize * uPixel, 1.6);
+}
+"""
+    const val DOME_FS = HEAD + P + """
+uniform float uRound;
+uniform float uAlpha;
+in vec4 vColor;
+out vec4 o;
+void main() {
+    float a = vColor.a * uAlpha;
+    if (uRound > 0.5) { float r = length(gl_PointCoord - 0.5) * 2.0; a *= max(1.0 - smoothstep(0.35, 0.65, r), (1.0 - smoothstep(0.0, 1.0, r)) * 0.55); }
+    o = vec4(vColor.rgb * a, a);
+}
+"""
+
     /** Кисть поверх виртуальной сцены, где видео с камеры выключено. */
     const val HANDS_ONLY_FS = EXT + P + """
 uniform samplerExternalOES uTex;
