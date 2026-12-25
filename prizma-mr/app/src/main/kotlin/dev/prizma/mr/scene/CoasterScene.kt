@@ -46,8 +46,9 @@ class CoasterScene(stage: Stage) : Scene(stage) {
     private var zoom = 0f
     private val span = if (stage.prefs.stereo) 0.74f else if (sideways) 0.60f else 0.54f
     private var table = onTable(stage.head, span)
-    private var home = level(beside(stage.head))
+    private var home = level(stage.head)
     private var wait = 1.5f
+    private var wish = false
     private var closed = false
     private var says = ""
     private var said = 0f
@@ -62,7 +63,15 @@ class CoasterScene(stage: Stage) : Scene(stage) {
     init { load(kind) }
 
     private fun TintedMesh.load() = Mesh(vertices, intArrayOf(3, 3, 4), indices)
-    private fun level(h: Pose): Pose { val f = Vec3(h.forward.x, 0f, h.forward.z); return Pose(Quat.facing(-(if (f.length < 0.2f) Vec3.FORWARD else f.normalized())), h.pos) }
+    /** Куда ехать. В очках ровно вперёд, а телефон в руках держат чуть вниз: горки наклоняются вместе с ним. */
+    private fun level(h: Pose): Pose {
+        val f = Vec3(h.forward.x, 0f, h.forward.z)
+        val yaw = Quat.facing(-(if (f.length < 0.2f) Vec3.FORWARD else f.normalized()))
+        val down = if (stage.prefs.stereo) 0f else kotlin.math.asin(h.forward.y.coerceIn(-1f, 1f)).coerceIn(-0.75f, 0.35f)
+        // Слева во весь экран стоит пульт, поэтому рельсы уходят в правую половину, а горизонт остаётся ровным.
+        val aside = if (sideways) -kotlin.math.atan(0.34f * stage.viewX) else 0f
+        return Pose(yaw * Quat.axisAngle(Vec3.RIGHT, down) * Quat.axisAngle(Vec3.UP, aside), h.pos)
+    }
 
     fun load(k: Coaster.Kind) {
         kind = k; stage.prefs.coaster = k.ordinal
@@ -75,21 +84,22 @@ class CoasterScene(stage: Stage) : Scene(stage) {
                 park = Park(t, thin.map { it.load() }, fat.map { it.load() }, trees.load())
                 sparks.sparks.clear(); wait = 1.5f
                 if (aboard && zoom >= 1f) wait = 1f
-                changed?.invoke()
+                if (wish) { wish = false; sit() } else changed?.invoke()
             }
         }.start()
     }
 
     /** Сесть в вагон или поехать ещё раз. */
     fun sit() {
-        val p = park ?: return
-        if (!aboard) { home = level(beside(stage.head)); p.ride.stop(); p.ride.start(); p.ride.stop(); stage.sounds.play(Sounds.Id.CHIME, 0.6f, 0.7f) }
+        // Горки ещё строятся: человек поедет, как только они будут готовы.
+        val p = park ?: run { wish = true; return }
+        if (!aboard) { home = level(stage.head); p.ride.stop(); p.ride.start(); p.ride.stop(); stage.sounds.play(Sounds.Id.CHIME, 0.6f, 0.7f) }
         aboard = true; wait = 1f; says = ""; said = 0f
         changed?.invoke()
     }
 
     fun leave() {
-        aboard = false; wait = 1.5f; said = 0f
+        aboard = false; wish = false; wait = 1.5f; said = 0f
         park?.ride?.stop()
         changed?.invoke()
     }
@@ -115,7 +125,7 @@ class CoasterScene(stage: Stage) : Scene(stage) {
     override val focus get() = if (aboard || zoom > 0f) null else table.pos
     override val away get() = zoom > BIG
     override val dim get() = if (aboard) 0.6f else 0.9f
-    override fun recenter(head: Pose) { if (aboard) home = level(beside(head)) else table = onTable(head, span) }
+    override fun recenter(head: Pose) { if (aboard) home = level(head) else table = onTable(head, span) }
 
     override fun update(t: Tick) {
         val p = park ?: return
@@ -217,7 +227,7 @@ class CoasterScene(stage: Stage) : Scene(stage) {
             fun put(t: String, v: Vec3, h: Float, a: Float = 1f, c: Int = -1) { val at = home.transform(v); val e = eye.pose.pos - at; p.label(p.text(t, c, size = 72f), Pose(Quat.facing(e), at), h, a) }
             // Прицел: какой шар лопнет.
             q.ride.balloons.firstOrNull { !it.popped && it.hot > 0f }?.let { b -> val at = pose.transform(b.at * scale); p.shape(Painter.CURSOR, Pose(Quat.facing(eye.pose.pos - at), at), 2.2f, 2.2f, 0xFFFFB454.toInt()) }
-            if (q.ride.going) put("${(q.ride.speed * 3.6f).toInt()} км/ч   ●  ${q.ride.score}", Vec3(0f, 0.72f, -2.4f), if (stage.prefs.stereo) 0.15f else 0.10f, 0.9f)
+            if (q.ride.going) put("${(q.ride.speed * 3.6f).toInt()} км/ч   ●  ${q.ride.score}", Vec3(0f, if (stage.prefs.stereo) 0.72f else minOf(0.72f, stage.viewY * 2f), -2.4f), if (stage.prefs.stereo) 0.15f else 0.10f, 0.9f)
             if (said > 0) put(says, Vec3(0f, 0.22f, -1.9f), 0.17f, minOf(1f, said * 2), 0xFFFFC73A.toInt())
         }
         p.blend(false)

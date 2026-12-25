@@ -220,13 +220,17 @@ class ToolPlay : BenchCase() {
     /** Горки: сесть, поймать шар взглядом и пальцем, доехать, прокатиться ещё, выйти к столу. */
     @Test fun coaster() {
         bench().run {
+            // Нажали раньше, чем горки достроились.
+            cmd("clear;coaster 0sit", 1); val early = stage.scene(dev.prizma.mr.scene.CoasterScene::class.java)!!
+            repeat(400) { if (!early.ready) { Thread.sleep(20); step(1) } }; step(3); assertTrue(early.aboard)
             cmd("clear;coaster 0", 5)
             val s = stage.scene(dev.prizma.mr.scene.CoasterScene::class.java)!!
             repeat(400) { if (!s.ready) { Thread.sleep(20); step(1) } }
             val w = window<dev.prizma.mr.ui.CoasterWindow>()!!; val r = s.ride!!
+            look(down = 25f)
             step(120); assertTrue(r.going && r.s > 0f, "поезд ездит по столу сам"); assertTrue(!s.away)
             tap(w, "Сесть в вагон"); step(20); assertTrue(s.aboard); step(200)
-            assertTrue(s.away && r.going, "поехали")
+            assertTrue(s.away && r.going, "поехали"); shot("coaster_down")
             fun to(b: dev.prizma.scene.Ride.Balloon) { while (r.s < b.s - 14f) r.step(1 / 60f); step(1) }
             fun place(b: dev.prizma.scene.Ride.Balloon) = s.place(b.at)
             // Повернуть голову к шару.
