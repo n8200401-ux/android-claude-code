@@ -84,7 +84,8 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     implementation(libs.arcore)
-    implementation(libs.mediapipe.vision)
+    // Загрузчик моделей из Google Play не нужен, а с ним пришли бы автозапуск и фоновая служба.
+    implementation(libs.mediapipe.vision) { exclude(group = "com.google.android.play") }
 
     // Стенд: приложение целиком рисует кадры на обычном компьютере, без телефона и эмулятора.
     testImplementation(kotlin("test-junit"))

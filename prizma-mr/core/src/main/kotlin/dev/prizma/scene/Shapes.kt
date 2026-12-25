@@ -125,30 +125,67 @@ class MeshBuilder {
         }
     }
 
+    /** Сшивает треугольники в сетку. Всё на простых массивах: сцены собирают сетки на ходу, и задержка была бы видна рывком. */
     fun build(creaseDeg: Float = 38f): Shape {
         val limit = cos(creaseDeg * PI.toFloat() / 180f)
-        fun key(v: Vec3) = Triple((v.x * 20000).toInt(), (v.y * 20000).toInt(), (v.z * 20000).toInt())
-        val faces = List(tris.size / 3) { (tris[it * 3 + 1] - tris[it * 3]) cross (tris[it * 3 + 2] - tris[it * 3]) }
-        val byPoint = HashMap<Triple<Int, Int, Int>, ArrayList<Int>>()
-        for (i in tris.indices) byPoint.getOrPut(key(tris[i])) { ArrayList(6) } += i / 3
-        val out = ArrayList<Float>()
-        val idx = ShortArray(tris.size)
-        val known = HashMap<Pair<Triple<Int, Int, Int>, Triple<Int, Int, Int>>, Int>()
-        for (i in tris.indices) {
-            val k = key(tris[i])
-            val own = faces[i / 3].normalized()
-            var n = Vec3.ZERO
-            for (f in byPoint[k]!!) if ((faces[f].normalized() dot own) > limit) n += faces[f]
-            n = n.normalized()
-            idx[i] = known.getOrPut(k to key(n * 0.05f)) {
-                val p = tris[i]
-                out += p.x; out += p.y; out += p.z; out += n.x; out += n.y; out += n.z
-                out.size / 6 - 1
-            }.toShort()
+        val n = tris.size
+        // Грани: нормаль по площади и она же единичной длины.
+        val f = FloatArray(n); val u = FloatArray(n)
+        for (i in 0 until n step 3) {
+            val c = (tris[i + 1] - tris[i]) cross (tris[i + 2] - tris[i]); val e = c.normalized()
+            f[i] = c.x; f[i + 1] = c.y; f[i + 2] = c.z; u[i] = e.x; u[i + 1] = e.y; u[i + 2] = e.z
         }
-        check(out.size / 6 < 65536)
-        return Shape(out.toFloatArray(), idx)
+        // Одинаковые точки получают общий номер.
+        var size = 64
+        while (size < n * 2) size *= 2
+        val table = IntArray(size) { -1 }
+        val at = IntArray(n * 3); var points = 0
+        val id = IntArray(n)
+        for (i in 0 until n) {
+            val x = (tris[i].x * 20000).toInt(); val y = (tris[i].y * 20000).toInt(); val z = (tris[i].z * 20000).toInt()
+            var h = x * 73856093 xor y * 19349663 xor z * 83492791
+            h = (h xor (h ushr 15)) and size - 1
+            while (true) {
+                val q = table[h]
+                if (q < 0) { table[h] = points; at[points * 3] = x; at[points * 3 + 1] = y; at[points * 3 + 2] = z; id[i] = points++; break }
+                if (at[q * 3] == x && at[q * 3 + 1] == y && at[q * 3 + 2] == z) { id[i] = q; break }
+                h = h + 1 and size - 1
+            }
+        }
+        // Какие грани сходятся в каждой точке.
+        val first = IntArray(points + 1)
+        for (q in id) first[q + 1]++
+        for (q in 0 until points) first[q + 1] += first[q]
+        val fill = first.copyOf(); val around = IntArray(n)
+        for (i in 0 until n) around[fill[id[i]]++] = i / 3 * 3
+
+        val out = FloatArray(n * 6); var count = 0
+        val head = IntArray(points) { -1 }; val next = IntArray(n); val turn = LongArray(n)
+        val idx = ShortArray(n)
+        for (i in 0 until n) {
+            val o = i / 3 * 3; val q = id[i]
+            var sum = Vec3.ZERO
+            for (k in first[q] until first[q + 1]) {
+                val g = around[k]
+                if (u[g] * u[o] + u[g + 1] * u[o + 1] + u[g + 2] * u[o + 2] > limit) sum += Vec3(f[g], f[g + 1], f[g + 2])
+            }
+            sum = sum.normalized()
+            val key = side(sum.x) shl 42 or (side(sum.y) shl 21) or side(sum.z)
+            var v = head[q]
+            while (v >= 0 && turn[v] != key) v = next[v]
+            if (v < 0) {
+                v = count++
+                turn[v] = key; next[v] = head[q]; head[q] = v
+                val p = tris[i]
+                out[v * 6] = p.x; out[v * 6 + 1] = p.y; out[v * 6 + 2] = p.z; out[v * 6 + 3] = sum.x; out[v * 6 + 4] = sum.y; out[v * 6 + 5] = sum.z
+            }
+            idx[i] = v.toShort()
+        }
+        check(count < 65536)
+        return Shape(out.copyOf(count * 6), idx)
     }
+
+    private fun side(v: Float) = (v * 0.05f * 20000).toInt().toLong() and 0x1FFFFF
 
     companion object {
         /** Отрезание ушей: многоугольник без самопересечений, обход против часовой стрелки. */
@@ -249,22 +286,28 @@ object ChessShapes {
 
 /** Сетка из разноцветных кусков: 10 чисел на вершину (место, нормаль, цвет, яркость; больше 1.5 светится). */
 class TintedMesh {
-    private val v = ArrayList<Float>()
-    private val idx = ArrayList<Short>()
+    private var v = FloatArray(4096)
+    private var idx = ShortArray(2048)
+    private var used = 0
+    private var corners = 0
 
     fun add(s: Shape, rgb: Int, light: Float = 1f) = apply {
-        val base = v.size / 10
-        for (i in s.vertices.indices step 6) {
-            for (q in 0..5) v += s.vertices[i + q]
-            v += (rgb shr 16 and 255) / 255f; v += (rgb shr 8 and 255) / 255f; v += (rgb and 255) / 255f; v += light
+        val base = used / 10; val more = s.vertices.size / 6
+        check(base + more < 65536)
+        if (used + more * 10 > v.size) v = v.copyOf(maxOf(v.size * 2, used + more * 10))
+        if (corners + s.indices.size > idx.size) idx = idx.copyOf(maxOf(idx.size * 2, corners + s.indices.size))
+        val r = (rgb shr 16 and 255) / 255f; val g = (rgb shr 8 and 255) / 255f; val b = (rgb and 255) / 255f
+        for (i in 0 until more) {
+            s.vertices.copyInto(v, used, i * 6, i * 6 + 6)
+            v[used + 6] = r; v[used + 7] = g; v[used + 8] = b; v[used + 9] = light
+            used += 10
         }
-        for (i in s.indices) idx += (base + (i.toInt() and 0xFFFF)).toShort()
-        check(v.size / 10 < 65536)
+        for (i in s.indices) idx[corners++] = (base + (i.toInt() and 0xFFFF)).toShort()
     }
 
     /** Цвет каждой вершины решает [paint] по её месту: так рисуются полоски и пятна. */
     fun add(s: Shape, light: Float = 1f, paint: (Vec3) -> Int) = apply {
-        val at = v.size + 6
+        val at = used + 6
         add(s, 0, light)
         for (i in 0 until s.vertices.size / 6) {
             val c = paint(Vec3(s.vertices[i * 6], s.vertices[i * 6 + 1], s.vertices[i * 6 + 2]))
@@ -272,6 +315,6 @@ class TintedMesh {
         }
     }
 
-    val vertices get() = v.toFloatArray()
-    val indices get() = idx.toShortArray()
+    val vertices get() = v.copyOf(used)
+    val indices get() = idx.copyOf(corners)
 }

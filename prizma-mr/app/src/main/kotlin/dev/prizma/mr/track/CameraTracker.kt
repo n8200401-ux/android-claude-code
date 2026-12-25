@@ -8,17 +8,22 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import android.util.Range
 import android.util.Size
 import android.view.Surface as AndroidSurface
 import dev.prizma.core.Intrinsics
+import dev.prizma.core.Pace
 import dev.prizma.core.Pose
 import dev.prizma.core.Quat
 import dev.prizma.core.Ray
@@ -46,7 +51,9 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
 
     private var texture: SurfaceTexture? = null
     private var reader: ImageReader? = null
+    private var screen: AndroidSurface? = null
     private var thread: HandlerThread? = null
+    @Volatile private var handler: Handler? = null
     private var device: CameraDevice? = null
     @Volatile private var fresh = false
     @Volatile private var running = false
@@ -101,15 +108,16 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
         val t = HandlerThread("camera").also { it.start() }
         thread = t
         val h = Handler(t.looper)
+        handler = h
         val r = ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 4)
         // Кадры забираются всегда, даже если руки выключены или распознавание занято: полная очередь останавливает
         // камеру целиком, и комната на экране замирает.
         r.setOnImageAvailableListener({ src ->
             val i = try { src.acquireLatestImage() } catch (_: IllegalStateException) { null }
-            if (i != null) { if (running) newest.getAndSet(i)?.close() else i.close() }
+            if (i != null) { arrived(i.timestamp); if (running) newest.getAndSet(i)?.close() else i.close() }
         }, h)
         reader = r
-        val target = AndroidSurface(texture)
+        val target = AndroidSurface(texture).also { screen = it }
         try {
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(d: CameraDevice) {
@@ -142,7 +150,8 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
                     request = q
                     capture = s
                     flash(q)
-                    s.setRepeatingRequest(q.build(), null, h)
+                    pace = Pace()
+                    stream(h)
                 } catch (e: Exception) {
                     Log.w("Prizma", "камера закрылась раньше", e)
                 }
@@ -162,6 +171,64 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
     private var capture: CameraCaptureSession? = null
     @Volatile private var lit = false
 
+    // Темп камеры. Всё это живёт в потоке камеры.
+    private var pace = Pace()
+    private var beat = 0L
+
+    private val progress = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(s: CameraCaptureSession, q: CaptureRequest, result: TotalCaptureResult) {
+            if (!running || s !== capture) return
+            val now = SystemClock.elapsedRealtimeNanos()
+            beat = now
+            val back = pace.done(result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return, now)
+            if (back) handler?.let(::stream) else if (q.tag === SINGLE && pace.slow) single()
+        }
+
+        override fun onCaptureFailed(s: CameraCaptureSession, q: CaptureRequest, failure: CaptureFailure) {
+            if (running && s === capture && q.tag === SINGLE && pace.slow) handler?.postDelayed(::single, 50)
+        }
+    }
+
+    /** Обычный поток: камера сама снимает кадр за кадром. */
+    private fun stream(h: Handler) {
+        val q = request ?: return
+        try {
+            q.setTag(null)
+            capture?.setRepeatingRequest(q.build(), progress, h)
+        } catch (e: Exception) {
+            Log.w("Prizma", "поток камеры", e)
+        }
+    }
+
+    /** Один кадр. Следующий закажет сам, когда этот будет готов. */
+    private fun single() {
+        val q = request ?: return
+        try {
+            q.setTag(SINGLE)
+            capture?.capture(q.build(), progress, handler)
+        } catch (e: Exception) {
+            Log.w("Prizma", "кадр камеры", e)
+        }
+    }
+
+    private fun arrived(taken: Long) {
+        val now = SystemClock.elapsedRealtimeNanos()
+        if (!running || !pace.frame(taken, now)) return
+        Log.w("Prizma", "Телефон не успевает за камерой, кадры по одному")
+        try { capture?.stopRepeating() } catch (e: Exception) { Log.w("Prizma", "остановка потока", e) }
+        beat = now
+        repeat(AHEAD) { single() }
+        handler?.postDelayed(::watch, 2000)
+    }
+
+    /** Если сообщение о готовом кадре всё же потерялось, цепочка начинается заново. */
+    private fun watch() {
+        if (!running || !pace.slow) return
+        val now = SystemClock.elapsedRealtimeNanos()
+        if (now - beat > 2_000_000_000L) { beat = now; single() }
+        handler?.postDelayed(::watch, 2000)
+    }
+
     private fun flash(q: CaptureRequest.Builder) = q.set(CaptureRequest.FLASH_MODE, if (lit) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
 
     override fun torch(on: Boolean) {
@@ -169,7 +236,8 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
         val q = request ?: return
         try {
             flash(q)
-            capture?.setRepeatingRequest(q.build(), null, Handler(thread?.looper ?: return))
+            // Кадры по одному возьмут новую вспышку сами.
+            if (!pace.slow) capture?.setRepeatingRequest(q.build(), progress, handler ?: return)
         } catch (e: Exception) {
             Log.w("Prizma", "фонарик", e)
         }
@@ -179,12 +247,17 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
     override fun pause() {
         running = false
         request = null
+        val old = capture
         capture = null
+        try { old?.close() } catch (e: Exception) { Log.w("Prizma", "закрытие камеры", e) }
         device?.close()
         device = null
         newest.getAndSet(null)?.close()
         reader?.close()
         reader = null
+        screen?.release()
+        screen = null
+        handler = null
         thread?.quitSafely()
         thread = null
     }
@@ -205,7 +278,7 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
             val time = Frames.toSensorClock(t.timestamp)
             last = CameraFrame(neck(imu().history.at(time) ?: Quat.IDENTITY), time, k, U, V, true)
         }
-        return last ?: CameraFrame(neck(imu().history.at(android.os.SystemClock.elapsedRealtimeNanos()) ?: Quat.IDENTITY), android.os.SystemClock.elapsedRealtimeNanos(), k, U, V, false)
+        return last ?: CameraFrame(neck(imu().history.at(SystemClock.elapsedRealtimeNanos()) ?: Quat.IDENTITY), SystemClock.elapsedRealtimeNanos(), k, U, V, false)
     }
 
     /** Глаза впереди шеи, поэтому при повороте головы немного смещаются. Мелочь, но комната выглядит объёмнее. */
@@ -230,5 +303,9 @@ class CameraTracker(private val context: Context, private val imu: () -> ImuSour
         val U = floatArrayOf(1f, 0f, 0f)
         val V = floatArrayOf(0f, 1f, 0f)
         val EYES = Vec3(0f, 0.09f, -0.09f)
+
+        /** Метка кадра, заказанного отдельно, и сколько таких кадров в пути. */
+        val SINGLE = Any()
+        const val AHEAD = 3
     }
 }

@@ -18,7 +18,7 @@ import java.util.Date
 import java.util.Locale
 
 fun clockText(): String = SimpleDateFormat("HH:mm", Locale("ru")).format(Date())
-fun dateText(): String = SimpleDateFormat("EEEE, d MMMM", Locale("ru")).format(Date())
+fun dateText(short: Boolean = false): String = SimpleDateFormat(if (short) "EE, d MMMM" else "EEEE, d MMMM", Locale("ru")).format(Date())
 
 fun battery(c: Context): Pair<Int, Boolean> {
     val i = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return 0 to false
@@ -41,7 +41,7 @@ class HomeWindow(desk: Desk, private val wide: Boolean = desk.side) : AppWindow(
 
     override fun build(ui: Ui): View = with(ui) {
         time = text(clockText(), 34, bold = true)
-        info = text("", 14, Skin.MUTED)
+        info = text("", 14, Skin.MUTED, lines = 1)
         second()
         val d = desk
         grid = col(gap = 10) { layoutParams = LinearLayout.LayoutParams(Ui.MATCH, dp(268)) }
@@ -122,7 +122,7 @@ class HomeWindow(desk: Desk, private val wide: Boolean = desk.side) : AppWindow(
         if (!::time.isInitialized) return
         time.text = clockText()
         val (b, plug) = battery(time.context)
-        info.text = "${dateText()}  •  заряд $b %${if (plug) ", заряжается" else ""}"
+        info.text = "${dateText(wide)}  •  ${if (plug) "зарядка" else "заряд"} $b %"
     }
 }
 
