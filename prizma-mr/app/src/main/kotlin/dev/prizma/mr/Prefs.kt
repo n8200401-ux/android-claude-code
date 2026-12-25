@@ -106,6 +106,9 @@ class Prefs(context: Context) {
     var browserHome by S("home", "https://duckduckgo.com")
     /** Примерка мебели: расстановка относительно человека. */
     var fitting by S("fitting", "")
+    /** Возвращать окна прошлого раза, и сами эти окна. */
+    var keepWindows by B("keepWindows", true)
+    var windows by S("windows", "")
     /** Меню: открытая вкладка и последние запуски. */
     var menuTab by I("menuTab", 0)
     var recent by S("recent", "Браузер|Шахматы|Питомец|Портал|Кино и фото")

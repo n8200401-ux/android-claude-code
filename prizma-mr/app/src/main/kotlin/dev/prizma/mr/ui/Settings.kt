@@ -47,7 +47,7 @@ class SettingsWindow(desk: Desk, private var tab: Int = 0) : AppWindow(desk, "Н
                 toggle("Показывать частоту кадров", "", prefs.showFps) { prefs.showFps = it },
             )
             2 -> listOf(
-                toggle("Распознавать руки", "Луч и щипок. Без них телефон меньше греется", prefs.hands) { prefs.hands = it },
+                toggle("Распознавать руки", "Луч и щипок. Без них телефон меньше греется", prefs.hands) { prefs.hands = it; desk.activity.useHands(it) },
                 slider("Лёгкость щипка", 0.7f, 1.5f, prefs.pinchEase, ::pct) { prefs.pinchEase = it },
                 slider("Наклон луча", -20f, 20f, prefs.rayPitch, { "${it.roundToInt()}°" }) { prefs.rayPitch = it },
                 toggle("Нажатие взглядом", "Задержи взгляд на кнопке на секунду. Работает, когда рук не видно", prefs.dwell) { prefs.dwell = it },
@@ -55,6 +55,7 @@ class SettingsWindow(desk: Desk, private var tab: Int = 0) : AppWindow(desk, "Н
             )
             else -> listOf(
                 toggle("Звуки", "Нажатия, фигуры, мячи", prefs.sounds) { prefs.sounds = it },
+                toggle("Помнить окна", "При следующем запуске они встанут на свои места", prefs.keepWindows) { prefs.keepWindows = it },
                 toggle("Напоминать об отдыхе", "После 20 минут в очках", prefs.breaks) { prefs.breaks = it },
                 row(words("Имя за шахматной доской", "Его увидит соперник").weight(), Field(this, this@SettingsWindow, "Гость", prefs.playerName, 20) { prefs.playerName = it.trim(); stage.toast("Записал", 1.2f) }.apply { changed = { prefs.playerName = it.trim() }; layoutParams = LinearLayout.LayoutParams(dp(240), dp(50)) }),
                 slider("Текст на сайтах", 70f, 200f, prefs.textScale.toFloat(), { "${it.roundToInt()} %" }, done = { prefs.textScale = it.roundToInt(); stage.toast("Применится к новым окнам", 1.6f) }) {},

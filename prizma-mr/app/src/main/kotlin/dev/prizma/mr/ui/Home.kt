@@ -128,6 +128,7 @@ class HomeWindow(desk: Desk, private val wide: Boolean = desk.side) : AppWindow(
 
 /** Часы, секундомер и таймер. Удобно повесить над плитой или рядом с фильмом. */
 class ClockWindow(desk: Desk) : AppWindow(desk, "Часы", 900, 620, 0.6f) {
+    override val memo get() = "clock" to ""
     private lateinit var big: TextView
     private lateinit var small: TextView
     private lateinit var body: LinearLayout
@@ -225,6 +226,8 @@ class NoteWindow(desk: Desk, private var at: Int = -1) : AppWindow(desk, "Зам
         count.text = "${at + 1} из ${all.size}"
     }
 
+    // Пустые заметки не хранятся, поэтому номер считается без них.
+    override val memo get() = if (all.getOrNull(at).isNullOrBlank()) null else "note" to "${all.take(at).count { it.isNotBlank() }}"
     override fun closed() = Notes.save(prefs)
 
     private companion object {

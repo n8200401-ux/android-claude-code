@@ -1,5 +1,8 @@
 package dev.prizma.scene
 
+import dev.prizma.core.Layout
+import dev.prizma.core.Pose
+import dev.prizma.core.Quat
 import dev.prizma.core.Ray
 import dev.prizma.core.Vec3
 import dev.prizma.core.distance
@@ -8,6 +11,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -52,6 +56,48 @@ class Sketch {
     fun clear() { strokes.clear(); active.clear() }
 
     private fun trim() { while (strokes.size > MAX_STROKES) strokes.removeAt(0) }
+
+    /**
+     * Рисунок строкой, с точностью до миллиметра. Хранится относительно своей середины и того, с какой стороны на него
+     * смотрели: потом его можно поставить перед человеком где угодно.
+     */
+    fun save(head: Pose): String {
+        val done = strokes.filter { it.points.size > 1 }
+        if (done.isEmpty()) return ""
+        val from = frame(head, middle(done)).inverse()
+        return done.joinToString("\n") { s ->
+            "${s.color} ${(s.radius * 100000).roundToInt()} " + s.points.joinToString(" ") { val p = from.transform(it); "${(p.x * 1000).roundToInt()} ${(p.y * 1000).roundToInt()} ${(p.z * 1000).roundToInt()}" }
+        }
+    }
+
+    /** Ставит сохранённый рисунок перед человеком: чем он больше, тем дальше. */
+    fun load(text: String, head: Pose) {
+        clear()
+        for (line in text.split('\n')) {
+            val n = line.split(' ').map { it.toIntOrNull() ?: Int.MAX_VALUE }
+            if (n.size < 8 || (n.size - 2) % 3 != 0 || n.any { it == Int.MAX_VALUE }) continue
+            val s = Stroke(n[0], (n[1] / 100000f).coerceIn(0.001f, 0.05f))
+            for (i in 2 until minOf(n.size, 2 + MAX_POINTS * 3) step 3) s.points += Vec3(n[i] / 1000f, n[i + 1] / 1000f, n[i + 2] / 1000f)
+            s.closed = true
+            strokes += s
+        }
+        trim()
+        if (strokes.isEmpty()) return
+        val size = strokes.maxOf { s -> s.points.maxOf { it.length } }
+        val l = Layout.level(head)
+        val to = Pose(l.rot, l.pos + l.forward * (size * 1.5f + 0.35f).coerceIn(0.75f, 2.5f) - Vec3.UP * 0.05f)
+        for (s in strokes) for (i in s.points.indices) s.points[i] = to.transform(s.points[i])
+    }
+
+    private fun middle(list: List<Stroke>): Vec3 {
+        val all = list.flatMap { it.points }
+        return Vec3((all.minOf { it.x } + all.maxOf { it.x }) / 2, (all.minOf { it.y } + all.maxOf { it.y }) / 2, (all.minOf { it.z } + all.maxOf { it.z }) / 2)
+    }
+
+    private fun frame(head: Pose, at: Vec3): Pose {
+        val d = Vec3(at.x - head.pos.x, 0f, at.z - head.pos.z)
+        return Pose(if (d.length > 0.1f) Quat.facing(-d.normalized()) else Layout.level(head).rot, at)
+    }
 
     companion object {
         const val STEP = 0.005f

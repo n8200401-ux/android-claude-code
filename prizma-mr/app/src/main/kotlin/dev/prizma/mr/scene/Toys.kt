@@ -199,10 +199,33 @@ class SketchScene(stage: Stage) : Scene(stage) {
     @Volatile var color = PALETTE[3]
     @Volatile var radius = 0.005f
 
+    private val album = Album(java.io.File(stage.activity.filesDir, "sketches"))
+    private var saved = 0
+    private var idle = 0f
+    val page get() = album.number
+    val pages get() = album.count
+
+    init { show() }
+
+    private fun show() { sketch.load(album.read(), stage.head); saved = mark(); idle = 0f }
+
+    /** По этому числу видно, менялся ли рисунок. */
+    private fun mark() = sketch.strokes.fold(sketch.strokes.size) { h, s -> h * 31 + s.points.size * 7 + s.color }
+
+    private fun store() { val m = mark(); if (m != saved) { saved = m; album.write(sketch.save(stage.head)) } }
+
     fun undo() = sketch.undo()
     fun clear() = sketch.clear()
 
+    /** Соседний рисунок альбома. */
+    fun turn(d: Int) { store(); album.turn(d); show() }
+
+    /** Чистый лист. */
+    fun fresh() { store(); album.fresh(); show() }
+
     override fun update(t: Tick) {
+        // Приложение могут закрыть в любой миг, поэтому рисунок сохраняется сам, как только рука остановилась.
+        if (t.pointers.any { it.press }) idle = 0f else { idle += t.dt; if (idle > 1.5f) { idle = 0f; store() } }
         for (p in t.pointers) {
             val busy = p.blocked || p.id in t.taken
             // Рукой рисуют там, где пальцы, касанием и взглядом на расстоянии вытянутой руки.
@@ -214,9 +237,12 @@ class SketchScene(stage: Stage) : Scene(stage) {
         active = t.pointers.map { it.id }.toSet()
         val live = sketch.strokes.toSet()
         for ((s, r) in ribbons.toList()) if (s !in live) { r.mesh.delete(); ribbons.remove(s) }
+        var fresh = 0
         for (s in sketch.strokes) {
             val r = ribbons[s]
             if (r?.version == s.version || s.points.size < 2) continue
+            // Рисунок из альбома появляется линия за линией, будто его рисуют заново.
+            if (r == null && ++fresh > 2) break
             val (v, i) = Sketch.tube(s.points, s.radius)
             if (r == null) ribbons[s] = Ribbon(Mesh(v, intArrayOf(3, 3), i), s.version) else { r.mesh.update(v, i); r.version = s.version }
         }
@@ -228,7 +254,7 @@ class SketchScene(stage: Stage) : Scene(stage) {
         for ((s, r) in ribbons) p.lit(r.mesh, IDENTITY, s.color, gloss = 0.5f, emit = 0.45f)
     }
 
-    override fun stop() { for (r in ribbons.values) r.mesh.delete() }
+    override fun stop() { store(); for (r in ribbons.values) r.mesh.delete() }
 
     private companion object { val IDENTITY = Pose.IDENTITY.toMatrix() }
 }

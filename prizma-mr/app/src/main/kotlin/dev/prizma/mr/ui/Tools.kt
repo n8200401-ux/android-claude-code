@@ -103,16 +103,22 @@ class BalloonsWindow(desk: Desk) : ToolWindow<BalloonScene>(desk, "Лопни ш
     init { check(Balloons.ROUND > 0) }
 }
 
-class SketchWindow(desk: Desk) : ToolWindow<SketchScene>(desk, "Рисование", 1060, 430, 0.64f, SketchScene::class.java, { SketchScene(desk.stage) }) {
+class SketchWindow(desk: Desk) : ToolWindow<SketchScene>(desk, "Рисование", 1060, 500, 0.64f, SketchScene::class.java, { SketchScene(desk.stage) }) {
     private val colors = intArrayOf(0xFFFFFFFF.toInt(), Skin.RED, Skin.AMBER, 0xFFFFE066.toInt(), Skin.GREEN, Skin.BLUE, Skin.VIOLET, 0xFFFF8AD8.toInt())
     private val at = 4
+    private lateinit var count: TextView
+
+    private fun number() = act { s -> val t = "${s.page} из ${s.pages}"; stage.ui { count.text = t } }
+    override fun second() = number()
+    override fun open(context: android.content.Context) { super.open(context); number() }
 
     override fun build(ui: Ui): View = with(ui) {
         val dots = swatches(colors, at) { act { s -> s.color = colors[it] } }
+        count = text("1 из 1", 17, bold = true)
         page(
             dots,
             row(chips(listOf("Тонко", "Средне", "Толсто"), 1) { i -> act { it.radius = floatArrayOf(0.0025f, 0.005f, 0.012f)[i] } }, space(), button("", R.drawable.ic_undo) { act { it.undo() } }, button("", R.drawable.ic_trash) { act { it.clear() } }),
-            text("Сомкни пальцы и веди рукой. Без очков рисуй пальцем и ходи вокруг рисунка.", 14, Skin.MUTED), gap = 12,
+            row(round(R.drawable.ic_back, 46) { act { it.turn(-1) }; number() }, count, round(R.drawable.ic_forward, 46) { act { it.turn(1) }; number() }, button("Новый", R.drawable.ic_plus) { act { it.fresh() }; number() }, text("Сомкни пальцы и веди рукой. Рисунки остаются в альбоме.", 14, Skin.MUTED).weight(), gap = 10), gap = 12,
         )
     }
 

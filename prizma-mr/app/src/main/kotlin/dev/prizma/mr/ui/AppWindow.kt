@@ -52,6 +52,9 @@ abstract class AppWindow(
     /** Раз в секунду, пока окно открыто. */
     open fun second() {}
 
+    /** Что запомнить, чтобы открыть это окно в следующий раз: вид и подробность. null: окно не возвращается. */
+    open val memo: Pair<String, String>? get() = null
+
     fun close() = desk.close(this)
 
     fun close(block: () -> Unit) { close(); block() }

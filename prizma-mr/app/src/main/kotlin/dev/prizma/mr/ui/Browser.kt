@@ -169,6 +169,7 @@ class BrowserWindow(desk: Desk, private val start: String) : AppWindow(desk, "Б
 
     private fun hideIfLeft() { if (surface != null) web.evaluateJavascript("(function(){${ACTIVE}return e&&('value' in e||e.isContentEditable)?1:0})()") { if (it != "1") desk.keyboard.hide() } }
 
+    override val memo get() = "web" to if (links.visibility == View.VISIBLE) "" else web.url?.takeIf { it.startsWith("http") }.orEmpty()
     override fun onPause() = web.onPause()
     override fun onResume() = web.onResume()
     override fun closed() { web.stopLoading(); web.loadUrl("about:blank"); web.destroy() }

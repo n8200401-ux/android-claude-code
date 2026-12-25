@@ -159,10 +159,15 @@ class MrActivity : Activity() {
             stage.toast("Камера занята другим приложением")
         }
         imu?.start()
-        if (stage.hands == null) stage.hands = HandEngine(this)
+        useHands(prefs.hands)
         view.onResume()
         stage.ambience.resume()
         desk.resume()
+    }
+
+    /** Распознавание рук занимает много памяти, поэтому выключенное не загружается вовсе. */
+    fun useHands(on: Boolean) {
+        if (on) { if (stage.hands == null) stage.hands = HandEngine(this) } else { stage.hands?.close(); stage.hands = null }
     }
 
     override fun onPause() {

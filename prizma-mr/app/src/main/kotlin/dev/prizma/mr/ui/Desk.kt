@@ -5,6 +5,7 @@ import android.media.AudioManager
 import dev.prizma.core.Layout
 import dev.prizma.core.Pose
 import dev.prizma.core.UiEvent
+import dev.prizma.core.Workspace
 import dev.prizma.mr.MrActivity
 import dev.prizma.mr.Stage
 import dev.prizma.mr.scene.Scene
@@ -40,7 +41,41 @@ class Desk(val activity: MrActivity, val stage: Stage) {
         ready = true
         waiting.forEach { it() }
         waiting.clear()
-        if (windows.isEmpty()) toggleHome()
+        if (windows.isEmpty() && !restore()) toggleHome()
+    }
+
+    /** Очки, телефон боком или прямо: места окон у каждого способа свои. */
+    private val way get() = if (stage.prefs.stereo) "g" else if (side) "s" else "p"
+
+    /** Запоминает открытые окна и где они висят. */
+    fun remember() {
+        if (!ready) return
+        val list = if (stage.prefs.keepWindows) windows.filter { it.docked == null }.mapNotNull { w -> w.memo?.let { Workspace.Spot(it.first, it.second, w.panel.targetPose, w.panel.targetWidth) } } else emptyList()
+        stage.prefs.windows = if (list.isEmpty()) "" else way + "\n" + Workspace.save(stage.head, list, last = !stage.prefs.stereo)
+    }
+
+    /** Возвращает окна прошлого раза. False, если возвращать нечего. */
+    fun restore(): Boolean {
+        val text = stage.prefs.windows
+        if (!stage.prefs.keepWindows || text.isEmpty()) return false
+        val same = text.substringBefore('\n') == way
+        val back = ArrayList<() -> Unit>()
+        for (s in Workspace.load(stage.head, text.substringAfter('\n', ""))) {
+            val w = when (s.kind) {
+                "web" -> BrowserWindow(this, s.arg)
+                "clock" -> ClockWindow(this)
+                "note" -> NoteWindow(this, s.arg.toIntOrNull() ?: 0)
+                "gallery" -> GalleryWindow(this)
+                "book" -> ReaderWindow(this, s.arg)
+                else -> null
+            } ?: continue
+            open(w)
+            back += { w.panel.place(s.pose, s.width) }
+        }
+        // Новое окно раздвигает соседей, поэтому на свои места они встают, когда открыты уже все.
+        if (same) back.forEach { it() }
+        if (back.isNotEmpty() && !stage.prefs.stereo) stage.toast("Окна вернулись на свои места", 2.4f)
+        return back.isNotEmpty()
     }
 
     fun whenReady(block: () -> Unit) { if (ready) block() else waiting += block }
@@ -144,7 +179,7 @@ class Desk(val activity: MrActivity, val stage: Stage) {
     }
 
     fun second() = windows.forEach { it.second() }
-    fun pause() = windows.forEach { it.onPause() }
+    fun pause() { remember(); windows.forEach { it.onPause() } }
     fun resume() = windows.forEach { it.onResume() }
 
     /** Поставить сцену, если её ещё нет. */

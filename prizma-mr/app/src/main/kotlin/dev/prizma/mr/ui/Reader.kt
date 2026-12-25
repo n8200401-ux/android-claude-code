@@ -133,7 +133,7 @@ class PageView(c: Context, private val turn: (Int) -> Unit) : View(c) {
 }
 
 /** Читалка: txt, fb2 и epub на большой странице перед глазами. Умеет читать вслух. */
-class ReaderWindow(desk: Desk) : AppWindow(desk, "Книга", 1100, 1300, 0.72f, dist = 1.05f) {
+class ReaderWindow(desk: Desk, private val first: String = "") : AppWindow(desk, "Книга", 1100, 1300, 0.72f, dist = 1.05f) {
     private lateinit var root: FrameLayout
     private var pageView: PageView? = null
     private var info: TextView? = null
@@ -149,8 +149,11 @@ class ReaderWindow(desk: Desk) : AppWindow(desk, "Книга", 1100, 1300, 0.72f
     override fun build(ui: Ui): View {
         root = FrameLayout(ui.context)
         shelf()
+        if (first.isNotEmpty()) open(Uri.parse(first))
         return root
     }
+
+    override val memo get() = "book" to if (book != null) now?.uri.orEmpty() else ""
 
     private fun put(v: View) { root.removeAllViews(); root.addView(v, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH)) }
 

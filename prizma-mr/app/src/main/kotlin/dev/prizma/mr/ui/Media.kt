@@ -68,6 +68,7 @@ enum class Format(val title: String) {
 
 /** Видео и фотографии с телефона. */
 class GalleryWindow(desk: Desk) : AppWindow(desk, "Кино и фото", 1400, 900, 1.15f) {
+    override val memo get() = "gallery" to ""
     private var items: List<Item> = emptyList()
     private var videos = true
     private lateinit var body: FrameLayout

@@ -15,6 +15,7 @@ import dev.prizma.mr.ui.NoteWindow
 import dev.prizma.mr.ui.SettingsWindow
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -115,6 +116,56 @@ class ToolPlay : BenchCase() {
             assertEquals(2, s.sketch.strokes.size)
             s.undo(); step(2)
             assertEquals(1, s.sketch.strokes.size)
+
+            // Альбом: рисунок остаётся, даже если уйти на чистый лист или закрыть рисование.
+            stroke(0.4f); step(110)
+            val win = window<dev.prizma.mr.ui.SketchWindow>()!!
+            assertEquals("1 из 1", s.let { "${it.page} из ${it.pages}" })
+            tap(win, "Новый"); step(4)
+            assertEquals(0, s.sketch.strokes.size); assertEquals(2, s.page); assertEquals(2, s.pages)
+            stroke(0.35f)
+            stage.gl { s.turn(-1) }; step(6)
+            assertEquals(2, s.sketch.strokes.size); assertEquals(1, s.page); assertEquals(2, s.pages)
+            step(60); shot("sketch_album")
+            cmd("clear;sketch", 30)
+            val again = stage.scene(dev.prizma.mr.scene.SketchScene::class.java)!!
+            assertTrue(again !== s)
+            assertEquals(2, again.pages); assertEquals(2, again.page); assertEquals(1, again.sketch.strokes.size)
+            assertTrue("2 из 2" in (window<dev.prizma.mr.ui.SketchWindow>()!!.surface as BenchScreen).texts())
+            shot("sketch_again")
+            // Стёртый лист из альбома пропадает.
+            stage.gl { again.clear(); again.turn(-1) }; step(4)
+            assertEquals(1, again.pages); assertEquals(2, again.sketch.strokes.size)
+        }
+    }
+
+    @Test fun workspace() {
+        bench().run {
+            cmd("clear;browser https://ya.ru;clock", 40)
+            fun places() = desk.windows.associate { it.title to desk.stage.head.let { h -> dev.prizma.core.Layout.level(h).inverse().transform(it.panel.targetPose.pos) } }
+            val clock = window<dev.prizma.mr.ui.ClockWindow>()!!
+            clock.panel.place(clock.panel.targetPose, 0.8f)
+            val was = places()
+            stage.ui { desk.pause(); desk.closeAll() }; step(5)
+            assertTrue(desk.windows.isEmpty())
+            look(0f, 120f); step(5)
+            var ok = false
+            stage.ui { ok = desk.restore() }; step(30)
+            assertTrue(ok)
+            assertEquals(was.keys, places().keys)
+            assertEquals(0.8f, window<dev.prizma.mr.ui.ClockWindow>()!!.panel.width, 0.01f)
+            shot("workspace_back")
+            val now = places()
+            // Между собой окна стоят так же, как стояли.
+            assertEquals(dev.prizma.core.distance(was["Браузер"]!!, was["Часы"]!!), dev.prizma.core.distance(now["Браузер"]!!, now["Часы"]!!), 0.02f)
+            assertTrue(now.values.all { it.z < 0 }, "окна впереди: $now")
+
+            // Всё убрали: в следующий раз пусто. Выключили память: тоже.
+            stage.ui { desk.clear(); desk.pause(); ok = desk.restore() }; step(3)
+            assertFalse(ok)
+            cmd("clock", 10)
+            stage.ui { stage.prefs.keepWindows = false; desk.pause(); desk.closeAll(); ok = desk.restore() }; step(3)
+            assertFalse(ok)
         }
     }
 
