@@ -220,6 +220,9 @@ class Target(val width: Int, val height: Int, depth: Boolean = false, private va
         glViewport(0, 0, width, height)
     }
 
+    /** Прозрачная пустота. */
+    fun wipe() { bind(); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT); glBindFramebuffer(GL_FRAMEBUFFER, 0) }
+
     /** Рисование закончено: сглаженные точки сводятся в текстуру, глубина выбрасывается, не попадая в память. */
     fun finish() {
         if (samples > 1) {

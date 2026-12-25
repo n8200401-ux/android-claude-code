@@ -98,6 +98,7 @@ class HomeWindow(desk: Desk, private val wide: Boolean = desk.side) : AppWindow(
             ),
             "Чудеса" to listOf(
                 a("Портал", R.drawable.ic_portal, Skin.VIOLET) { d -> d.single { PortalWindow(d) } },
+                a("Сфера", R.drawable.ic_sphere, Skin.GREEN) { d -> d.single { SphereWindow(d) } },
                 a("Звёзды", R.drawable.ic_sky, Skin.AMBER) { d -> d.single { SkyWindow(d) } },
                 a("Планеты", R.drawable.ic_planet, Skin.RED) { d -> d.single { PlanetsWindow(d) } },
                 a("Аквариум", R.drawable.ic_fish, Skin.BLUE) { d -> d.single { FishWindow(d) } },

@@ -18,8 +18,9 @@ import kotlin.math.roundToInt
 /** Небольшой пульт рядом со сценой. Закрыли пульт, убралась и сцена. */
 abstract class ToolWindow<T : Scene>(desk: Desk, title: String, pxW: Int, pxH: Int, width: Float, private val scene: Class<T>, private val make: () -> T) : AppWindow(desk, title, pxW, pxH, width, dist = 1.05f) {
     override fun open(context: android.content.Context) {
-        super.open(context)
+        // Сцена раньше окна: пульт, пока строится, уже может к ней обратиться.
         desk.startScene(scene, make)
+        super.open(context)
         // Пульт ниже взгляда: место перед глазами нужно самой сцене.
         stage.ui {
             if (this !in desk.windows) return@ui
@@ -154,11 +155,14 @@ class PlanetsWindow(desk: Desk) : ToolWindow<PlanetScene>(desk, "Планеты"
     }
 }
 
-class PortalWindow(desk: Desk) : ToolWindow<dev.prizma.mr.scene.PortalScene>(desk, "Портал", 1000, 300, 0.58f, dev.prizma.mr.scene.PortalScene::class.java, { dev.prizma.mr.scene.PortalScene(desk.stage) }) {
+class PortalWindow(desk: Desk, private val place: java.io.File? = null) : ToolWindow<dev.prizma.mr.scene.PortalScene>(desk, "Портал", 1000, 300, 0.58f, dev.prizma.mr.scene.PortalScene::class.java, { dev.prizma.mr.scene.PortalScene(desk.stage) }) {
     override fun build(ui: Ui): View = with(ui) {
         val worlds = dev.prizma.mr.scene.PortalScene.World.entries
+        // За дверью может быть и место с кругового снимка.
+        val mine = place ?: dev.prizma.mr.scene.SphereScene.all(stage).firstOrNull()
+        if (place != null) act { it.photo(place) }
         page(
-            row(chips(worlds.map { it.title }, 0) { i -> act { it.world = worlds[i] } }),
+            row(chips(worlds.map { if (it.ordinal == 1 && mine != null) "Планета" else it.title } + if (mine != null) listOf("Моё место") else emptyList(), if (place != null) worlds.size else 0) { i -> act { if (i < worlds.size) it.go(worlds[i]) else it.photo(mine!!) } }),
             row(button("Пройти сквозь дверь", R.drawable.ic_portal, primary = true) { act { it.pass() } }, text(if (stage.tracker?.sixDof == true) "Или войди ногами" else "", 14, Skin.MUTED).weight(), gap = 16), gap = 14,
         )
     }
@@ -515,5 +519,58 @@ class PuzzleWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWi
             sizes.removeAllViews()
             sizes.addView(ui.chips(all.map { "$it" }, all.indexOf(n)) { i -> shown = -1; fresh { it.restart(all[i]) } })
         }
+    }
+}
+
+class SphereWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindow<dev.prizma.mr.scene.SphereScene>(desk, "Сфера", if (narrow) 720 else 1240, if (narrow) 760 else 470, if (narrow) 0.44f else 0.66f, dev.prizma.mr.scene.SphereScene::class.java, { dev.prizma.mr.scene.SphereScene(desk.stage) }) {
+    private lateinit var root: FrameLayout
+    private lateinit var note: TextView
+    private var shown: Any? = null
+
+    override fun build(ui: Ui): View = with(ui) {
+        note = text("", 15, Skin.MUTED)
+        root = FrameLayout(context)
+        fill(dev.prizma.mr.scene.SphereScene.State.IDLE, null)
+        act { s -> s.changed = { show(s) }; show(s) }
+        page(root)
+    }
+
+    private fun fill(state: dev.prizma.mr.scene.SphereScene.State, open: java.io.File?) = with(ui) {
+        val all = dev.prizma.mr.scene.SphereScene.all(stage)
+        val key = listOf(state, open, all.size)
+        if (key == shown) return@with
+        shown = key
+        (note.parent as? android.view.ViewGroup)?.removeView(note)
+        root.removeAllViews()
+        fun line(vararg v: View) = if (narrow) col(*v, gap = 9) else row(*v, gap = 10)
+        val top = when (state) {
+            dev.prizma.mr.scene.SphereScene.State.SHOOT -> line(button("Хватит, собрать", primary = true) { go { it.finish() } }, button("Отмена") { go { it.cancel() } })
+            dev.prizma.mr.scene.SphereScene.State.LOOK -> line(button("Выйти", R.drawable.ic_exit, primary = true) { go { it.leave() } }, button("Дверь сюда", R.drawable.ic_portal) { open?.let { f -> close(); desk.single { PortalWindow(desk, f) } } }, button("Удалить", color = Skin.RED) { open?.delete(); go { it.leave() } })
+            else -> line(button("Снять", R.drawable.ic_eye, primary = true) { go { it.start() } })
+        }
+        val shelf = row(gap = 12)
+        if (state != dev.prizma.mr.scene.SphereScene.State.SHOOT) for (f in all.take(12)) {
+            val pic = android.widget.ImageView(context).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = states(Skin.CARD, Skin.CARD_HOT, 14, if (f == open) Skin.AMBER else 0); clipToOutline = true }.size(if (narrow) 150 else 190, if (narrow) 75 else 95)
+            shelf.addView(pic.tap { go { it.open(f) } })
+            Thread {
+                val b = android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 })
+                stage.ui { pic.setImageBitmap(b) }
+            }.start()
+        }
+        root.addView(col(top, hscroll(shelf), note, gap = 14))
+    }
+
+    private fun go(block: (dev.prizma.mr.scene.SphereScene) -> Unit) = act { block(it); show(it) }
+    override fun second() = act { show(it) }
+
+    private fun show(s: dev.prizma.mr.scene.SphereScene) {
+        val state = s.state; val open = s.file
+        val say = when (state) {
+            dev.prizma.mr.scene.SphereScene.State.SHOOT -> "Осталось точек: ${s.left} из ${s.total}. Стой на месте и наводи круг на точки, поворачивайся плавно."
+            dev.prizma.mr.scene.SphereScene.State.WAIT -> "Собираю снимок…"
+            dev.prizma.mr.scene.SphereScene.State.LOOK -> "Ты внутри снимка. Оглянись вокруг."
+            else -> "Круговой снимок места: в очках можно вернуться сюда когда угодно."
+        }
+        stage.ui { if (::root.isInitialized) { fill(state, open); note.text = say } }
     }
 }

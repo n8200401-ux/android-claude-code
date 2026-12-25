@@ -8,6 +8,7 @@ import dev.prizma.core.lerp
 import dev.prizma.mr.Sounds
 import dev.prizma.mr.Stage
 import dev.prizma.mr.gl.Eye
+import dev.prizma.mr.gl.Gl
 import dev.prizma.mr.gl.Mesh
 import dev.prizma.mr.gl.Painter
 import dev.prizma.mr.gl.model
@@ -25,7 +26,24 @@ class PortalScene(stage: Stage) : Scene(stage) {
     private var pose = Pose.IDENTITY
     private val hole: Mesh
     private val frame = MeshBuilder().apply { doorFrame(this) }.build().upload()
-    @Volatile var world = World.SEA
+    var world = World.SEA; private set
+    /** Круговой снимок вместо нарисованного мира. */
+    private var photo = 0
+    private var closed = false
+
+    fun go(w: World) { Gl.deleteTexture(photo); photo = 0; world = w }
+
+    fun photo(f: java.io.File) = Thread {
+        val b = try { android.graphics.BitmapFactory.decodeFile(f.path) } catch (_: OutOfMemoryError) { null }
+        stage.gl { if (!closed) { if (b == null) stage.toast("Снимок не открылся") else { Gl.deleteTexture(photo); photo = Gl.bitmapTexture(b) } } }
+    }.start()
+
+    /** Мир за дверью. Середина снимка видна сразу, как только дверь открылась. */
+    private fun beyond(p: Painter, from: Vec3, turn: Quat) {
+        if (photo == 0) { p.world(world.ordinal, from, turn); return }
+        val f = -base.normal
+        p.panorama(photo, Painter.FULL, 2 * kotlin.math.PI.toFloat(), -kotlin.math.atan2(f.x, -f.z))
+    }
     private var open = 0f
 
     /** Как мир повёрнут относительно комнаты: закат виден сразу, как только открылась дверь. */
@@ -105,7 +123,7 @@ class PortalScene(stage: Stage) : Scene(stage) {
         }
         if (door.step(pose.inverse().transform(t.head.pos))) stage.sounds.play(Sounds.Id.CHIME, 0.5f, if (door.inside) 1.2f else 0.8f)
         val near = (t.head.pos - pose.transform(Vec3(0f, 1.2f, 0f))).length
-        stage.ambience.world(world.sound, if (door.inside) 0.9f else (0.9f / (1 + near * near)).coerceIn(0f, 0.6f))
+        stage.ambience.world(if (photo != 0) null else world.sound, if (door.inside) 0.9f else (0.9f / (1 + near * near)).coerceIn(0f, 0.6f))
     }
 
     private val shape get() = Pose(pose.rot, pose.pos).model(open.coerceAtLeast(0.02f), 1f, 1f)
@@ -115,7 +133,7 @@ class PortalScene(stage: Stage) : Scene(stage) {
         val turn = base.rot.inverse()
         val at = turn.rotate(eye.pose.pos - base.pos)
         val from = Vec3(at.x, at.y.coerceAtLeast(0.2f), at.z)
-        if (door.inside) { p.world(world.ordinal, from, turn); p.through(hole, shape, room) } else p.through(hole, shape) { p.world(world.ordinal, from, turn) }
+        if (door.inside) { beyond(p, from, turn); p.through(hole, shape, room) } else p.through(hole, shape) { beyond(p, from, turn) }
     }
 
     override fun draw(p: Painter, eye: Eye) {
@@ -131,7 +149,7 @@ class PortalScene(stage: Stage) : Scene(stage) {
         p.blend(false)
     }
 
-    override fun stop() { hole.delete(); frame.delete(); stage.ambience.world(null, 0f) }
+    override fun stop() { closed = true; Gl.deleteTexture(photo); hole.delete(); frame.delete(); stage.ambience.world(null, 0f) }
 
     private companion object { val FRAME = intArrayOf(0xFFFFB066.toInt(), 0xFFFF7D8A.toInt(), 0xFF62F0B0.toInt(), 0xFF5CD0FF.toInt()) }
 }

@@ -347,14 +347,17 @@ class MrActivity : Activity() {
         }, 500)
     }
 
-    private fun save(b: Bitmap): Boolean = try {
+    private fun save(b: Bitmap) = export("Prizma_${System.currentTimeMillis()}.jpg") { b.compress(Bitmap.CompressFormat.JPEG, 93, it) }
+
+    /** Кладёт снимок в галерею телефона. */
+    fun export(name: String, write: (java.io.OutputStream) -> Unit): Boolean = try {
         val v = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "Prizma_${System.currentTimeMillis()}.jpg")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
             if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Prizma")
         }
         val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v)!!
-        contentResolver.openOutputStream(uri)!!.use { b.compress(Bitmap.CompressFormat.JPEG, 93, it) }
+        contentResolver.openOutputStream(uri)!!.use(write)
         true
     } catch (e: Exception) {
         Log.w("Prizma", "снимок", e)

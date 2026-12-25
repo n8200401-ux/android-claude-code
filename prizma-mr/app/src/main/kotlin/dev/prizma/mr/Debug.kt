@@ -39,7 +39,7 @@ object Debug {
             "loupemode" -> desk.find<LoupeWindow>()?.mode = a.toInt()
             "look" -> stage.prefs.look = a.toInt()
             "captions" -> desk.single { CaptionsWindow(desk) }.let { w -> a.split('|').filter { it.isNotEmpty() }.forEach(w::add) }
-            "portal" -> { desk.open(PortalWindow(desk)); a.toIntOrNull()?.let { i -> desk.withScene(dev.prizma.mr.scene.PortalScene::class.java) { it.world = dev.prizma.mr.scene.PortalScene.World.entries[i] } } }
+            "portal" -> { desk.open(PortalWindow(desk)); a.toIntOrNull()?.let { i -> desk.withScene(dev.prizma.mr.scene.PortalScene::class.java) { it.go(dev.prizma.mr.scene.PortalScene.World.entries[i]) } } }
             "pass" -> desk.withScene(dev.prizma.mr.scene.PortalScene::class.java) { it.pass() }
             "fish" -> desk.open(FishWindow(desk))
             "feed" -> desk.withScene(dev.prizma.mr.scene.FishScene::class.java) { it.feed() }
@@ -57,6 +57,7 @@ object Debug {
             "fit" -> desk.open(FittingWindow(desk)).also { w -> if (a.isNotEmpty()) w.act { s -> s.clear(); for (n in a.split(",")) s.add(dev.prizma.scene.Piece.entries.first { it.name.equals(n, true) }) } }
             "pet" -> desk.open(PetWindow(desk)).also { w -> w.act { s -> a.toIntOrNull()?.let { s.dress(dev.prizma.scene.Coat.entries[it % 5]); s.kitten = it >= 5 } } }
             "puzzle" -> desk.open(PuzzleWindow(desk)).also { w -> a.takeIf { it.isNotEmpty() }?.split(",")?.let { q -> w.act { s -> s.restart(q[0].toInt()); s.draw(dev.prizma.mr.scene.PuzzleScene.Picture.entries[q.getOrNull(1)?.toInt() ?: 0]) } } }
+            "sphere" -> desk.open(SphereWindow(desk)).also { w -> if (a == "1") w.act { it.start() } }
             "breath" -> desk.open(BreathWindow(desk))
             "reader" -> desk.open(ReaderWindow(desk)).let { w -> if (a.isNotEmpty()) w.show(dev.prizma.book.Book.read("Проба.txt", (0 until a.toInt()).joinToString("\n") { if (it % 40 == 0) "Глава ${it / 40 + 1}" else "Это абзац номер $it. " + "Утро было ясным, и лес просыпался медленно, словно не хотел отпускать ночь. ".repeat(it % 4 + 1) }.toByteArray()), "проба") }
             "nature" -> desk.single { NatureWindow(desk) }

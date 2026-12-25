@@ -77,6 +77,7 @@ class RoomTracker(private val rotation: () -> Int, private val now: () -> Long) 
         far[(v * h).toInt().coerceIn(0, h - 1) * w + (u * w).toInt().coerceIn(0, w - 1)]
     }
 
+    fun color(r: Ray) = cast(r).rgb
     private class Hit(val t: Float, val rgb: Vec3)
 
     private fun cast(r: Ray): Hit {

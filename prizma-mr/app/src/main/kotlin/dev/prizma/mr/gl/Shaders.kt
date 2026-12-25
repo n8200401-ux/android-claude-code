@@ -772,6 +772,67 @@ void main() {
 }
 """
 
+    /** Клеточка на экран: координаты от левого нижнего угла. */
+    const val FLAT_VS = HEAD + """
+layout(location=0) in vec2 aPos;
+out vec2 vUv;
+void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }
+"""
+    /**
+     * Круговой снимок складывается из кадров камеры. В прозрачности хранится качество точки: насколько близко к
+     * середине кадра её видели. Лучший кадр вытесняет худший, поэтому картинка резкая, а швы идут посередине.
+     */
+    const val STITCH_FS = EXT + P + """
+uniform sampler2D uOld;
+uniform samplerExternalOES uTex;
+uniform sampler2D uMask;
+uniform mat4 uCam;
+uniform float uYaw;
+uniform vec4 uK;
+uniform vec3 uTexU;
+uniform vec3 uTexV;
+in vec2 vUv;
+out vec4 o;
+void main() {
+    vec4 old = textureLod(uOld, vUv, 0.0);
+    o = old;
+    float lon = (vUv.x - 0.5) * 6.2831853 + uYaw;
+    float lat = (0.5 - vUv.y) * 3.14159265;
+    vec3 c = mat3(uCam) * vec3(sin(lon) * cos(lat), sin(lat), -cos(lon) * cos(lat));
+    if (c.z > -0.1) return;
+    vec2 t = c.xy / -c.z;
+    vec2 img = vec2(uK.x * t.x + uK.z, -uK.y * t.y + uK.w);
+    vec2 uv = vec2(dot(uTexU, vec3(img, 1.0)), dot(uTexV, vec3(img, 1.0)));
+    vec2 e = min(uv, 1.0 - uv);
+    float w = 2.0 * min(e.x, e.y);
+    if (w <= 0.01) return;
+    // Свои руки в снимок не попадают.
+    vec2 m = textureLod(uMask, clamp(img, 0.0, 1.0), 0.0).rg;
+    w = max(w * (1.0 - max(m.r, m.g)), 0.012);
+    float k = old.a < 0.008 ? 1.0 : smoothstep(-0.05, 0.05, w - old.a);
+    o = vec4(mix(old.rgb, textureLod(uTex, uv, 0.0).rgb, k), max(old.a, w));
+}
+"""
+    /** Снятое непрозрачно, остальное пусто: из этого делаются уменьшенные копии для заливки дыр. */
+    const val MARKS_FS = HEAD + P + """
+uniform sampler2D uTex;
+in vec2 vUv;
+out vec4 o;
+void main() { vec4 c = textureLod(uTex, vUv, 0.0); float a = step(0.008, c.a); o = vec4(c.rgb * a, a); }
+"""
+    /** Дыры заливаются красками соседей: чем дальше от снятого, тем мягче. Картинка заодно встаёт на ноги. */
+    const val SEAL_FS = HEAD + P + """
+uniform sampler2D uTex;
+in vec2 vUv;
+out vec4 o;
+void main() {
+    vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
+    vec4 s = vec4(0.0);
+    for (int i = 0; i < 12; i++) { s += (1.0 - s.a) * textureLod(uTex, uv, float(i)); if (s.a > 0.995) break; }
+    o = vec4(s.rgb / max(s.a, 0.001), 1.0);
+}
+"""
+
     /** Маска кистей: набор капсул в координатах кадра. Красный канал для одной руки, зелёный для другой. */
     const val MASK_VS = HEAD + """
 layout(location=0) in vec2 aPos;

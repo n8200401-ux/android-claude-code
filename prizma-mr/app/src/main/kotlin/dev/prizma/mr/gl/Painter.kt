@@ -75,6 +75,9 @@ class Painter {
     private val hole = Program("проём", Shaders.WORLD_VS, Shaders.HOLE_FS)
     private val world = Program("мир", Shaders.SKY_VS, Shaders.WORLD_FS)
     private val picture = Program("деталь", Shaders.LIT_VS, Shaders.PICTURE_FS)
+    private val stitch = Program("сшивка", Shaders.FLAT_VS, Shaders.STITCH_FS)
+    private val marks = Program("снятое", Shaders.FLAT_VS, Shaders.MARKS_FS)
+    private val seal = Program("заливка", Shaders.FLAT_VS, Shaders.SEAL_FS)
     private val lens = Program("линза", Shaders.LENS_VS, Shaders.LENS_FS)
 
     private val quad = Mesh(floatArrayOf(-.5f, -.5f, 0f, 0f, 1f, .5f, -.5f, 0f, 1f, 1f, .5f, .5f, 0f, 1f, 0f, -.5f, .5f, 0f, 0f, 0f), intArrayOf(3, 2), shortArrayOf(0, 1, 2, 0, 2, 3))
@@ -400,6 +403,39 @@ class Painter {
         copy.texture("uTex", 0, texture, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
         full.draw()
         to.refreshMips()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    /** Добавляет кадр камеры в круговой снимок: из [old] и кадра получается [to]. */
+    fun stitch(old: Int, to: Target, f: CameraFrame, camera: Int, yaw: Float) {
+        to.bind()
+        glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND)
+        stitch.use().matrix("uCam", Pose(f.pose.rot.inverse(), Vec3.ZERO).toMatrix())
+        stitch.set("uYaw", yaw)
+        stitch.set("uK", f.k.fx / f.k.width, f.k.fy / f.k.height, f.k.cx / f.k.width, f.k.cy / f.k.height)
+        stitch.set("uTexU", f.texU[0], f.texU[1], f.texU[2])
+        stitch.set("uTexV", f.texV[0], f.texV[1], f.texV[2])
+        stitch.texture("uTex", 0, camera, GLES11Ext.GL_TEXTURE_EXTERNAL_OES)
+        stitch.texture("uMask", 1, mask)
+        stitch.texture("uOld", 2, old)
+        full.draw()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    fun marks(from: Int, to: Target) {
+        to.bind()
+        glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND)
+        marks.use().texture("uTex", 0, from)
+        full.draw()
+        to.refreshMips()
+        glEnable(GL_DEPTH_TEST)
+    }
+
+    /** Рисует готовый круговой снимок туда, куда сейчас идёт рисование. */
+    fun seal(marks: Int) {
+        glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND)
+        seal.use().texture("uTex", 0, marks)
+        full.draw()
         glEnable(GL_DEPTH_TEST)
     }
 

@@ -176,6 +176,47 @@ class ToolPlay : BenchCase() {
         }
     }
 
+    /** Круговой снимок сверяется с нарисованной комнатой: каждая точка должна лежать на своём месте. */
+    @Test fun sphere() {
+        bench().run {
+            room.measured = false
+            cmd("clear;sphere 1", 6)
+            val s = stage.scene(dev.prizma.mr.scene.SphereScene::class.java)!!
+            val plan = dev.prizma.scene.Sphere(0f)
+            shot("sphere_start")
+            var from = Vec3.FORWARD
+            for ((n, d) in plan.dots.sortedBy { -kotlin.math.round(it.dir.y * 10) * 100 + kotlin.math.atan2(it.dir.x, -it.dir.z) }.withIndex()) {
+                val up = if (kotlin.math.abs(d.dir.y) > 0.99f) Vec3(d.dir.x + 0.3f, d.dir.y, d.dir.z - 0.2f).normalized() else d.dir
+                // Голова поворачивается плавно и замирает на точке.
+                for (i in 1..14) { room.head = Pose(Quat.facing(-dev.prizma.core.lerp(from, up, i / 14f).normalized()), room.head.pos); step() }
+                from = up
+                step(30)
+                if (n == 9) shot("sphere_half")
+                if (s.state != dev.prizma.mr.scene.SphereScene.State.SHOOT) break
+            }
+            assertTrue(s.state != dev.prizma.mr.scene.SphereScene.State.SHOOT, "осталось точек ${s.left}")
+            repeat(200) { if (s.state != dev.prizma.mr.scene.SphereScene.State.LOOK) { Thread.sleep(20); step() } }
+            assertEquals(dev.prizma.mr.scene.SphereScene.State.LOOK, s.state)
+            val b = android.graphics.BitmapFactory.decodeFile(s.file!!.path)
+            java.io.File(System.getProperty("shots") ?: "build/shots", "sphere_map.png").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            assertEquals(3200, b.width)
+            var bad = 0; var all = 0
+            for (x in 50 until 3200 step 100) for (y in 50 until 1600 step 50) {
+                val lon = (x / 3200f - 0.5f) * 6.2831853f; val lat = (0.5f - y / 1600f) * 3.1415927f
+                val dir = Vec3(kotlin.math.sin(lon) * kotlin.math.cos(lat), kotlin.math.sin(lat), -kotlin.math.cos(lon) * kotlin.math.cos(lat))
+                val want = room.color(dev.prizma.core.Ray(room.head.pos, dir)); val c = b.getPixel(x, y)
+                val off = kotlin.math.abs(android.graphics.Color.red(c) / 255f - want.x) + kotlin.math.abs(android.graphics.Color.green(c) / 255f - want.y) + kotlin.math.abs(android.graphics.Color.blue(c) / 255f - want.z)
+                all++; if (off > 0.35f) bad++
+            }
+            println("не совпало $bad из $all")
+            assertTrue(bad < all * 0.04f, "не совпало $bad из $all")
+            look(0f, 40f); step(130); shot("sphere_inside")
+            // Дверь открывается на полке: в комнате висит кусочек того же места.
+            tap(window<dev.prizma.mr.ui.SphereWindow>()!!, "Дверь сюда"); step(5); look(0f, 40f); repeat(40) { Thread.sleep(15); step(4) }; look(0f, 75f)
+            assertNotNull(stage.scene(dev.prizma.mr.scene.PortalScene::class.java)); shot("sphere_door")
+        }
+    }
+
     /** Взглядом: нажал коротко, взял деталь, посмотрел на место, нажал ещё раз. */
     @Test fun puzzleByGaze() {
         bench(stereo = true).run {

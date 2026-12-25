@@ -247,6 +247,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
 
         aims.clear()
         val tick = Tick(now6, sceneInputs.map { ScenePointer(it.id, it.ray, it.press, it.pinch, it.tip, interaction.cursor(it.id) != null || interaction.busy(it.id)) }, handTracker.hands, t.surfaces, dt, now, HashSet(), aims)
+        view = f
         for (s in scenes.toList()) s.update(tick)
         for (s in scenes) s.guide.step(now6, s.focus, viewX, viewY, dt)
         stickScroll(dt)
@@ -656,6 +657,9 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         snap = null
         read(t, done)
     }
+
+    /** Последний кадр камеры. Только в потоке рендера. */
+    var view: CameraFrame? = null; private set
 
     /** Снимок одной комнаты, без окон и сцен. */
     @Volatile var shot: ((Bitmap) -> Unit)? = null

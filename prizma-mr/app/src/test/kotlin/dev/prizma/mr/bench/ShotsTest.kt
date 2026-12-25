@@ -65,6 +65,24 @@ class SightShots : BenchCase() {
         bench(w = 720, h = 1440, rotation = 0).run { cmd("clear;puzzle 24,3", 10); wait(); shot("puzzle_tall"); whole() }
         bench(stereo = true).run { cmd("clear;puzzle 24,1", 10); wait(); shot("puzzle_glasses") }
     }
+    @Test fun sphere() {
+        // На полке лежит один снимок: небо и земля.
+        fun Bench.shelf() {
+            val f = java.io.File(activity.filesDir, "spheres").apply { mkdirs() }
+            val b = android.graphics.Bitmap.createBitmap(800, 400, android.graphics.Bitmap.Config.ARGB_8888)
+            for (y in 0 until 400) for (x in 0 until 800) b.setPixel(x, y, if (y < 200) 0xFF000000.toInt() or (x / 4 shl 16) or 0x90FF else 0xFF408030.toInt() + (x / 40 % 2) * 0x202020)
+            java.io.File(f, "1000.jpg").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        }
+        fun Bench.go(n: String) {
+            shelf(); cmd("clear;sphere", 10); repeat(10) { Thread.sleep(20); step(2) }; shot("sphere_idle_$n"); whole()
+            stage.gl { stage.scene(dev.prizma.mr.scene.SphereScene::class.java)!!.open(java.io.File(activity.filesDir, "spheres/1000.jpg")) }
+            repeat(20) { Thread.sleep(20); step(2) }; shot("sphere_look_$n"); whole()
+            cmd("clear;sphere 1", 60); shot("sphere_shoot_$n"); whole()
+        }
+        bench().run { go("side") }
+        bench(w = 720, h = 1440, rotation = 0).run { go("tall") }
+        bench(stereo = true).run { go("glasses") }
+    }
     @Test fun typing() { bench().run { cmd("clear;browser ya.ru", 20); tap(window<dev.prizma.mr.ui.BrowserWindow>()!!, "ya.ru"); step(20); shot("typing"); whole() } }
 }
 
