@@ -273,12 +273,14 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         handTracker.rayPitch = prefs.rayPitch.toRad()
         handTracker.pinchEase = prefs.pinchEase
         if (e != null && prefs.hands && !e.failed) {
-            if (e.idle) t.grabImage()?.let { (img, fr) -> e.submit(img, fr) }
+            if (e.idle) t.grabImage()?.let { (img, fr) -> e.submit(img, fr); scan(img, fr, now) }
             e.poll()?.let { r ->
                 handTracker.update(r.hands, r.frame.pose, r.frame.k, r.frame.timeNs)
                 if (r.hands.isNotEmpty()) handsAt = now
             }
         }
+        // Рук никто не ищет: кадр берётся только для сканера.
+        else if (now - scanned > SCAN_NS && scenes.any { it is dev.prizma.mr.scene.FrameTaker && it.idle }) t.grabImage()?.let { (img, fr) -> scan(img, fr, now) }
         handTracker.expire(f.timeNs)
         handsSeen = now - handsAt < 1_000_000_000L
         for (h in handTracker.hands) {
@@ -291,6 +293,13 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
             cuts[h.side.ordinal] = HandCut(px, z)
             painter.handZ[h.side.ordinal] = z
         }
+    }
+
+    private var scanned = 0L
+
+    private fun scan(img: dev.prizma.core.YuvFrame, f: CameraFrame, now: Long) {
+        if (now - scanned < SCAN_NS) return
+        for (s in scenes) if (s is dev.prizma.mr.scene.FrameTaker && s.idle) { s.take(img, f); scanned = now }
     }
 
     private val cuts = arrayOfNulls<HandCut>(2)
@@ -720,6 +729,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
     companion object {
         const val GAZE = 2
         private const val LYING = 0.75f
+        private const val SCAN_NS = 150_000_000L
         const val TOUCH = 10
         const val TOUCH2 = 40
         const val WHITE = -1

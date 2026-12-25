@@ -217,6 +217,30 @@ class ToolPlay : BenchCase() {
         }
     }
 
+    /** Код перед камерой: появляется рамка и кнопка, само ничего не открывается. */
+    @Test fun scanner() {
+        bench().run {
+            fun card(text: String) { val m = dev.prizma.scan.Codes.draw(text); val c = 6; for (y in 0 until 480) for (x in 0 until 640) { val u = (x - 200) / c; val v = (y - 150) / c; room.blank.y[y * 640 + x] = (if (x >= 200 && y >= 150 && u < m.size && v < m.size && m[v][u]) 30 else 200).toByte() } }
+            fun wait(ok: () -> Boolean) { repeat(100) { if (!ok()) { Thread.sleep(20); step(3) } }; assertTrue(ok()) }
+            cmd("clear;scan", 20); shot("scan_empty")
+            val w = window<dev.prizma.mr.ui.ScanWindow>()!!
+            fun says(s: String) = (w.surface as BenchScreen).texts().any { s in it }
+            card("https://ru.wikipedia.org/wiki/QR"); wait { says("ru.wikipedia.org") }
+            step(6); shot("scan_link"); assertEquals(emptyList(), clipped())
+            assertNull(window<BrowserWindow>(), "само не открылось")
+            card("WIFI:T:WPA;S:Дом;P:secret12;;"); wait { says("secret12") }
+            card("купить хлеб"); wait { says("купить хлеб") }
+            tap(w, "В заметки"); step(3); assertTrue("купить хлеб" in stage.prefs.notes)
+
+            // Хозяин шахмат показывает код, гость его видит.
+            card(dev.prizma.scan.Codes.chess("ABCD2345")); wait { says("Играть") }
+            tap(w, "Играть"); step(10)
+            assertNotNull(window<ChessWindow>()); assertNotNull(desk.chess); assertEquals("ABCD2345", desk.chess!!.code)
+            cmd("clear;host", 5); cmd("chesswin", 20); shot("scan_host")
+            assertEquals(emptyList(), clipped())
+        }
+    }
+
     /** Взглядом: нажал коротко, взял деталь, посмотрел на место, нажал ещё раз. */
     @Test fun puzzleByGaze() {
         bench(stereo = true).run {

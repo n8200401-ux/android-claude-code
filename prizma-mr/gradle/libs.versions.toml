@@ -3,12 +3,14 @@ agp = "8.13.0"
 kotlin = "2.2.20"
 arcore = "1.58.0"
 mediapipe = "1.5.0"
+zxing = "3.5.4"
 robolectric = "4.18.1"
 lwjgl = "3.4.3"
 
 [libraries]
 arcore = { module = "com.google.ar:core", version.ref = "arcore" }
 mediapipe-vision = { module = "com.google.mediapipe:tasks-vision", version.ref = "mediapipe" }
+zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 lwjgl = { module = "org.lwjgl:lwjgl", version.ref = "lwjgl" }
 lwjgl-gles = { module = "org.lwjgl:lwjgl-opengles", version.ref = "lwjgl" }

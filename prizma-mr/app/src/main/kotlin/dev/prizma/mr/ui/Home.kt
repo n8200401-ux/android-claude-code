@@ -114,6 +114,7 @@ class HomeWindow(desk: Desk, private val wide: Boolean = desk.side) : AppWindow(
                 a("Примерка", R.drawable.ic_sofa, Skin.VIOLET) { d -> d.single { FittingWindow(d) } },
                 a("Лупа", R.drawable.ic_zoom, Skin.BLUE) { d -> LoupeWindow.show(d) },
                 a("Субтитры", R.drawable.ic_captions, Skin.RED) { d -> d.single { CaptionsWindow(d) } },
+                a("Сканер", R.drawable.ic_scan, Skin.AMBER) { d -> d.single { ScanWindow(d) } },
                 a("Рулетка", R.drawable.ic_ruler, Skin.GREEN) { d -> d.single { RulerWindow(d) } },
                 a("Проверка", R.drawable.ic_phone, Skin.VIOLET) { d -> d.open(CheckWindow(d)) },
             ),
@@ -232,9 +233,12 @@ class NoteWindow(desk: Desk, private var at: Int = -1) : AppWindow(desk, "Зам
     override val memo get() = if (all.getOrNull(at).isNullOrBlank()) null else "note" to "${all.take(at).count { it.isNotBlank() }}"
     override fun closed() = Notes.save(prefs)
 
-    private companion object {
-        const val DARK = 0xFF2B2410.toInt()
-        val PAPER = intArrayOf(0xFFFFE08A.toInt(), 0xFFB9F0D0.toInt(), 0xFFFFC7B8.toInt(), 0xFFC9D8FF.toInt())
+    companion object {
+        /** Кладёт готовый текст новой заметкой. */
+        fun add(p: dev.prizma.mr.Prefs, s: String) { Notes.of(p) += s; Notes.save(p) }
+
+        private const val DARK = 0xFF2B2410.toInt()
+        private val PAPER = intArrayOf(0xFFFFE08A.toInt(), 0xFFB9F0D0.toInt(), 0xFFFFC7B8.toInt(), 0xFFC9D8FF.toInt())
     }
 }
 

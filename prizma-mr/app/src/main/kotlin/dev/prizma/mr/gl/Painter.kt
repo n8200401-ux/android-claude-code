@@ -59,25 +59,26 @@ object Style {
 
 /** Рисует всё виртуальное. Живёт в потоке рендера. */
 class Painter {
+    // Редкие шейдеры собираются при первой надобности: приложение открывается быстрее, а отказ одного не мешает остальным.
     private val pass = Program("камера", Shaders.PASS_VS, Shaders.PASS_FS)
     private val handsOnly = Program("руки", Shaders.PASS_VS, Shaders.HANDS_ONLY_FS)
     private val panel = Program("окно", Shaders.WORLD_VS, Shaders.PANEL_FS)
     private val label = Program("подпись", Shaders.WORLD_VS, Shaders.LABEL_FS)
     private val shape = Program("фигура", Shaders.WORLD_VS, Shaders.SHAPE_FS)
     private val lit = Program("предмет", Shaders.LIT_VS, Shaders.LIT_FS)
-    private val board = Program("доска", Shaders.WORLD_VS, Shaders.BOARD_FS)
-    private val stars = Program("звёзды", Shaders.SKY_VS, Shaders.STARS_FS)
-    private val panorama = Program("панорама", Shaders.SKY_VS, Shaders.PANORAMA_FS)
+    private val board by lazy(LazyThreadSafetyMode.NONE) { Program("доска", Shaders.WORLD_VS, Shaders.BOARD_FS) }
+    private val stars by lazy(LazyThreadSafetyMode.NONE) { Program("звёзды", Shaders.SKY_VS, Shaders.STARS_FS) }
+    private val panorama by lazy(LazyThreadSafetyMode.NONE) { Program("панорама", Shaders.SKY_VS, Shaders.PANORAMA_FS) }
     private val copy = Program("копия", Shaders.COPY_VS, Shaders.COPY_EXT_FS)
-    private val loupe = Program("лупа", Shaders.LOUPE_VS, Shaders.LOUPE_FS)
-    private val dome = Program("купол", Shaders.DOME_VS, Shaders.DOME_FS)
-    private val dots = Program("точки", Shaders.DOTS_VS, Shaders.DOTS_FS)
-    private val hole = Program("проём", Shaders.WORLD_VS, Shaders.HOLE_FS)
-    private val world = Program("мир", Shaders.SKY_VS, Shaders.WORLD_FS)
-    private val picture = Program("деталь", Shaders.LIT_VS, Shaders.PICTURE_FS)
-    private val stitch = Program("сшивка", Shaders.FLAT_VS, Shaders.STITCH_FS)
-    private val marks = Program("снятое", Shaders.FLAT_VS, Shaders.MARKS_FS)
-    private val seal = Program("заливка", Shaders.FLAT_VS, Shaders.SEAL_FS)
+    private val loupe by lazy(LazyThreadSafetyMode.NONE) { Program("лупа", Shaders.LOUPE_VS, Shaders.LOUPE_FS) }
+    private val dome by lazy(LazyThreadSafetyMode.NONE) { Program("купол", Shaders.DOME_VS, Shaders.DOME_FS) }
+    private val dots by lazy(LazyThreadSafetyMode.NONE) { Program("точки", Shaders.DOTS_VS, Shaders.DOTS_FS) }
+    private val hole by lazy(LazyThreadSafetyMode.NONE) { Program("проём", Shaders.WORLD_VS, Shaders.HOLE_FS) }
+    private val world by lazy(LazyThreadSafetyMode.NONE) { Program("мир", Shaders.SKY_VS, Shaders.WORLD_FS) }
+    private val picture by lazy(LazyThreadSafetyMode.NONE) { Program("деталь", Shaders.LIT_VS, Shaders.PICTURE_FS) }
+    private val stitch by lazy(LazyThreadSafetyMode.NONE) { Program("сшивка", Shaders.FLAT_VS, Shaders.STITCH_FS) }
+    private val marks by lazy(LazyThreadSafetyMode.NONE) { Program("снятое", Shaders.FLAT_VS, Shaders.MARKS_FS) }
+    private val seal by lazy(LazyThreadSafetyMode.NONE) { Program("заливка", Shaders.FLAT_VS, Shaders.SEAL_FS) }
     private val lens = Program("линза", Shaders.LENS_VS, Shaders.LENS_FS)
 
     private val quad = Mesh(floatArrayOf(-.5f, -.5f, 0f, 0f, 1f, .5f, -.5f, 0f, 1f, 1f, .5f, .5f, 0f, 1f, 0f, -.5f, .5f, 0f, 0f, 0f), intArrayOf(3, 2), shortArrayOf(0, 1, 2, 0, 2, 3))

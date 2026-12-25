@@ -12,6 +12,7 @@ java {
 }
 
 dependencies {
+    implementation(libs.zxing)
     testImplementation(kotlin("test"))
 }
 

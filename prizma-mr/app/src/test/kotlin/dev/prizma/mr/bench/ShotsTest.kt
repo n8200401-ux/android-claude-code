@@ -83,6 +83,15 @@ class SightShots : BenchCase() {
         bench(w = 720, h = 1440, rotation = 0).run { go("tall") }
         bench(stereo = true).run { go("glasses") }
     }
+    @Test fun scan() {
+        fun Bench.go(n: String) {
+            val m = dev.prizma.scan.Codes.draw("https://example.com/menu/restaurant?table=12&lang=ru"); val c = 7
+            for (y in 0 until 480) for (x in 0 until 640) { val u = (x - 220) / c; val v = (y - 130) / c; room.blank.y[y * 640 + x] = (if (x >= 220 && y >= 130 && u < m.size && v < m.size && m[v][u]) 30 else 200).toByte() }
+            cmd("clear;scan", 10); repeat(40) { Thread.sleep(20); step(3) }; shot("scan_$n"); whole()
+        }
+        bench(w = 720, h = 1440, rotation = 0).run { go("tall") }
+        bench(stereo = true).run { go("glasses") }
+    }
     @Test fun typing() { bench().run { cmd("clear;browser ya.ru", 20); tap(window<dev.prizma.mr.ui.BrowserWindow>()!!, "ya.ru"); step(20); shot("typing"); whole() } }
 }
 

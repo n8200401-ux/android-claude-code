@@ -29,6 +29,7 @@ class ChessWindow(desk: Desk) : AppWindow(desk, "Шахматы", 1120, 760, 0.7
     private lateinit var notes: TextView
     private lateinit var lost: TextView
     private lateinit var actions: LinearLayout
+    private lateinit var code: FrameLayout
 
     override fun build(ui: Ui): View {
         body = FrameLayout(ui.context).apply { setBackgroundColor(Skin.INK) }
@@ -80,7 +81,7 @@ class ChessWindow(desk: Desk) : AppWindow(desk, "Шахматы", 1120, 760, 0.7
                 page(
                     row(back(), title("С другом"), gap = 14),
                     row(sides(), space(), button("Создать партию", R.drawable.ic_plus, primary = true) { begin(lobby.host(pickSide() > 0)) }),
-                    row(button("Войти по коду", R.drawable.ic_link) { go(Page.JOIN) }),
+                    row(button("Войти по коду", R.drawable.ic_link) { go(Page.JOIN) }, button("Навести на код друга", R.drawable.ic_scan) { close(); desk.single { ScanWindow(desk) } }),
                     text("Партии рядом, в той же сети Wi-Fi", 15, Skin.MUTED), list, gap = 13,
                 ).also { fillNearby() }
             }
@@ -100,6 +101,7 @@ class ChessWindow(desk: Desk) : AppWindow(desk, "Шахматы", 1120, 760, 0.7
         refresh()
     }
 
+    fun join(code: String) = enter(code)
     private fun enter(code: String) { val s = lobby.join(code); if (s == null) stage.toast("В коде 8 букв и цифр. Проверь ещё раз") else begin(s) }
 
     private fun Ui.card(icon: Int, a: String, b: String, block: () -> Unit) = row(icon(icon, 30, Skin.AMBER), words(a, b).weight(), gap = 16) { background = states(Skin.CARD, Skin.CARD_HOT, 18); pad(18, 13) }.tap(block)
@@ -115,12 +117,13 @@ class ChessWindow(desk: Desk) : AppWindow(desk, "Шахматы", 1120, 760, 0.7
 
     private fun Ui.gamePage(): View {
         status = text("", 25, bold = true, lines = 2)
-        notes = text("", 16, Skin.MUTED, lines = 2)
+        notes = text("", 16, Skin.MUTED, lines = 5)
         lost = text("", 22, Skin.TEXT, lines = 2)
         actions = col(gap = 10)
+        code = FrameLayout(context)
         val scene = { f: (ChessScene) -> Unit -> stage.gl { stage.scene(ChessScene::class.java)?.let(f) } }
         return page(
-            status, notes, lost, View(context).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) }, actions,
+            row(col(status, notes, lost, gap = 10).weight(), code, gap = 16), View(context).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) }, actions,
             row(
                 button("", R.drawable.ic_minus) { scene { it.size = (it.size * 0.88f).coerceAtLeast(0.2f) } },
                 button("", R.drawable.ic_plus) { scene { it.size = (it.size * 1.12f).coerceAtMost(1.6f) } },
@@ -149,12 +152,15 @@ class ChessWindow(desk: Desk) : AppWindow(desk, "Шахматы", 1120, 760, 0.7
         shownStatus = key
         status.text = st
         s.read { g ->
-            notes.text = if (g.notation.isEmpty()) (if (peer != null && peer.peerName == null && s.code.isNotEmpty()) "Код для друга:  ${s.code.chunked(4).joinToString(" ")}\nВ одной сети Wi-Fi он увидит партию и без кода" else "Бери фигуру щипком или касанием. Доску двигают за рамку")
+            notes.text = if (g.notation.isEmpty()) (if (peer != null && peer.peerName == null && s.code.isNotEmpty()) "Код для друга:  ${s.code.chunked(4).joinToString(" ")}\nИли пусть наведёт свой Сканер на картинку справа. В одной сети Wi-Fi он увидит партию и без кода" else "Бери фигуру щипком или касанием. Доску двигают за рамку")
             else g.notation.chunked(2).mapIndexed { i, m -> "${i + 1}. ${m.joinToString(" ")}" }.takeLast(4).joinToString("   ")
             val v = ChessText.material(g)
             val mineTaken = g.captured.filter { it * s.side < 0 }.sortedBy { -abs(it) }.joinToString("") { ChessText.SIGN[abs(it)].toString() }
             lost.text = if (g.captured.isEmpty()) "" else mineTaken + (if (v * s.side > 0) "  +${abs(v)}" else "")
         }
+        // Пока друга нет, на табло висит код: он наводит на него свой телефон.
+        val waiting = peer != null && peer.peerName == null && s.code.isNotEmpty() && s.side != 0
+        if (waiting != (code.childCount > 0)) { code.removeAllViews(); if (waiting) code.addView(ui.qr(dev.prizma.scan.Codes.chess(s.code), 220)) }
         with(ui) {
             actions.removeAllViews()
             val over = s.read { it.over }

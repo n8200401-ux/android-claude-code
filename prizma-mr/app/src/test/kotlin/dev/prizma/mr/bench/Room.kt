@@ -61,7 +61,7 @@ class RoomTracker(private val rotation: () -> Int, private val now: () -> Long) 
         return CameraFrame(cam, now(), k, floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 1f, 0f), !lost).also { frame = it }
     }
 
-    private val blank = YuvFrame(k.width, k.height)
+    val blank = YuvFrame(k.width, k.height)
     override fun grabImage() = frame?.let { blank to it }
 
     private fun flat(y: Float, x0: Float, x1: Float, z0: Float, z1: Float) =

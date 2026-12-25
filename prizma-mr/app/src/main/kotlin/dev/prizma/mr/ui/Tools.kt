@@ -574,3 +574,53 @@ class SphereWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWi
         stage.ui { if (::root.isInitialized) { fill(state, open); note.text = say } }
     }
 }
+
+class ScanWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindow<dev.prizma.mr.scene.ScanScene>(desk, "Сканер", if (narrow) 720 else 1160, if (narrow) 700 else 430, if (narrow) 0.44f else 0.64f, dev.prizma.mr.scene.ScanScene::class.java, { dev.prizma.mr.scene.ScanScene(desk.stage) }) {
+    private lateinit var root: FrameLayout
+
+    override fun build(ui: Ui): View {
+        root = FrameLayout(ui.context)
+        fill(null)
+        act { s -> s.changed = { val f = s.found; stage.ui { fill(f) } } }
+        return ui.page(root)
+    }
+
+    private fun copy(s: String, say: String) {
+        val c = desk.activity.getSystemService(android.content.ClipboardManager::class.java)
+        c.setPrimaryClip(android.content.ClipData.newPlainText("Призма", s))
+        stage.toast(say)
+    }
+
+    private fun fill(f: dev.prizma.scan.Codes.Found?) = with(ui) {
+        root.removeAllViews()
+        fun line(vararg v: View) = if (narrow) col(*v, gap = 9) else row(*v, gap = 10)
+        val again = button("Ещё", R.drawable.ic_reload) { act { it.forget() } }
+        fun show(kind: String, what: String, vararg b: View) = col(text(kind, 15, Skin.AMBER, bold = true), text(what, 20, bold = true, lines = 4), line(*b, again), gap = 13)
+        val v = when (val m = f?.let { dev.prizma.scan.Codes.meaning(it.text, it.product) }) {
+            null -> col(text("Наведи камеру на QR или штрихкод", 21, bold = true), text("Держи его в середине, в вытянутой руке или чуть ближе. Обведу рамкой и покажу, что внутри. Само ничего не откроется.", 15, Skin.MUTED), gap = 12)
+            is dev.prizma.scan.Codes.Meaning.Link -> show("Ссылка на ${m.host}", m.url, button("Открыть", R.drawable.ic_web, primary = true) { desk.open(BrowserWindow(desk, m.url)) }, button("Скопировать") { copy(m.url, "Адрес скопирован") })
+            is dev.prizma.scan.Codes.Meaning.Wifi -> show("Сеть Wi-Fi «${m.name}»", if (m.password.isEmpty()) "Без пароля" else "Пароль: ${m.password}", button("Настройки Wi-Fi", R.drawable.ic_wifi, primary = true) {
+                if (m.password.isNotEmpty()) copy(m.password, "Пароль скопирован, вставь его в настройках")
+                try { desk.activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)) } catch (_: android.content.ActivityNotFoundException) { stage.toast("Настройки Wi-Fi не открылись") }
+            })
+            is dev.prizma.scan.Codes.Meaning.Chess -> show("Шахматы", "Друг зовёт за доску", button("Играть", R.drawable.ic_chess, primary = true) { close(); desk.single { ChessWindow(desk) }.join(m.code) })
+            is dev.prizma.scan.Codes.Meaning.Product -> show("Штрихкод товара", m.number, button("Найти в интернете", R.drawable.ic_web, primary = true) { desk.open(BrowserWindow(desk, "https://duckduckgo.com/?q=${m.number}")) }, button("Скопировать") { copy(m.number, "Скопировано") })
+            is dev.prizma.scan.Codes.Meaning.Text -> show("Текст", m.text, button("В заметки", R.drawable.ic_keyboard, primary = true) { NoteWindow.add(prefs, m.text); stage.toast("Сохранено в заметки") }, button("Скопировать") { copy(m.text, "Скопировано") })
+        }
+        root.addView(v)
+    }
+}
+
+/** QR на белой карточке. */
+fun Ui.qr(text: String, size: Int): View {
+    val m = dev.prizma.scan.Codes.draw(text)
+    return object : View(context) {
+        private val ink = android.graphics.Paint().apply { color = 0xFF10131F.toInt() }
+        override fun onDraw(g: android.graphics.Canvas) {
+            g.drawColor(-1)
+            // Белое поле в четыре клетки нужно, чтобы код вообще нашёлся.
+            val c = width / (m.size + 8f)
+            for (y in m.indices) for (x in m.indices) if (m[y][x]) g.drawRect((x + 4) * c, (y + 4) * c, (x + 5) * c + 0.5f, (y + 5) * c + 0.5f, ink)
+        }
+    }.size(size, size)
+}

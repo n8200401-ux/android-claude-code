@@ -810,7 +810,7 @@ void main() {
     vec2 m = textureLod(uMask, clamp(img, 0.0, 1.0), 0.0).rg;
     w = max(w * (1.0 - max(m.r, m.g)), 0.012);
     float k = old.a < 0.008 ? 1.0 : smoothstep(-0.05, 0.05, w - old.a);
-    o = vec4(mix(old.rgb, textureLod(uTex, uv, 0.0).rgb, k), max(old.a, w));
+    o = vec4(mix(old.rgb, texture(uTex, uv).rgb, k), max(old.a, w));
 }
 """
     /** Снятое непрозрачно, остальное пусто: из этого делаются уменьшенные копии для заливки дыр. */
