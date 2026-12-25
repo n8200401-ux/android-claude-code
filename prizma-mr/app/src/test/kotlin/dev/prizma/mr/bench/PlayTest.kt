@@ -217,6 +217,35 @@ class ToolPlay : BenchCase() {
         }
     }
 
+    /** Горки: сесть, поймать шар взглядом и пальцем, доехать, прокатиться ещё, выйти к столу. */
+    @Test fun coaster() {
+        bench().run {
+            cmd("clear;coaster 0", 5)
+            val s = stage.scene(dev.prizma.mr.scene.CoasterScene::class.java)!!
+            repeat(400) { if (!s.ready) { Thread.sleep(20); step(1) } }
+            val w = window<dev.prizma.mr.ui.CoasterWindow>()!!; val r = s.ride!!
+            step(120); assertTrue(r.going && r.s > 0f, "поезд ездит по столу сам"); assertTrue(!s.away)
+            tap(w, "Сесть в вагон"); step(20); assertTrue(s.aboard); step(200)
+            assertTrue(s.away && r.going, "поехали")
+            fun to(b: dev.prizma.scene.Ride.Balloon) { while (r.s < b.s - 14f) r.step(1 / 60f); step(1) }
+            fun place(b: dev.prizma.scene.Ride.Balloon) = s.place(b.at)
+            // Повернуть голову к шару.
+            val a = r.balloons[2]; to(a)
+            val home = room.head
+            repeat(30) { if (!a.popped) { val d = place(a) - room.head.pos; room.head = dev.prizma.core.Pose(dev.prizma.core.Quat.facing(-d), room.head.pos); step(1) } }
+            assertTrue(a.popped, "шар лопнул от взгляда"); assertEquals(1, r.score)
+            room.head = home; step(1)
+            val b = r.balloons.drop(3).first { q -> to(q); val (x, y) = onScreen(place(q)); x in 500f..1150f && y in 60f..560f && !q.popped }
+            val (x, y) = onScreen(place(b)); touch(x, y); assertTrue(b.popped, "шар лопнул от пальца")
+            while (r.s < r.track.length - 8f) r.step(1 / 60f); step(200)
+            assertTrue(!r.going && s.away); assertTrue(stage.prefs.coasterBest >= 2)
+            shot("coaster_end")
+            tap(w, "Ещё круг"); step(80); assertTrue(r.going && r.score == 0)
+            tap(w, "Выйти"); step(120); assertTrue(!s.away && !s.aboard)
+            assertEquals(emptyList(), clipped())
+        }
+    }
+
     /** Код перед камерой: появляется рамка и кнопка, само ничего не открывается. */
     @Test fun scanner() {
         bench().run {

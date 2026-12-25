@@ -83,6 +83,18 @@ class SightShots : BenchCase() {
         bench(w = 720, h = 1440, rotation = 0).run { go("tall") }
         bench(stereo = true).run { go("glasses") }
     }
+    @Test fun coaster() {
+        fun Bench.load() { val s = stage.scene(dev.prizma.mr.scene.CoasterScene::class.java)!!; repeat(400) { if (!s.ready) { Thread.sleep(20); step(1) } }; check(s.ready) }
+        bench().run { look(down = 28f); cmd("clear;coaster 0", 3); load(); step(200); shot("coaster_table"); whole() }
+        bench(w = 720, h = 1440, rotation = 0).run { look(down = 30f); cmd("clear;coaster 1", 3); load(); step(200); shot("coaster_tall"); whole() }
+        for (k in 0..2) bench(stereo = k == 1).run {
+            cmd("clear;coaster ${k}${if (k == 2) "" else "real"}", 3); load(); desk.withScene(dev.prizma.mr.scene.CoasterScene::class.java) { it.sit() }
+            step(65); shot("coaster_grow$k"); step(130); shot("coaster_up$k"); whole()
+            val r = stage.scene(dev.prizma.mr.scene.CoasterScene::class.java)!!.ride!!
+            // Поездка промотана без рисования, кадр только в нужных местах.
+            for ((i, m) in listOf(128f, 172f, 200f, 300f, 420f).withIndex()) { while (r.going && r.s < m) r.step(1 / 60f); step(2); shot("coaster_ride$k$i") }
+        }
+    }
     @Test fun scan() {
         fun Bench.go(n: String) {
             val m = dev.prizma.scan.Codes.draw("https://example.com/menu/restaurant?table=12&lang=ru"); val c = 7

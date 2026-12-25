@@ -624,3 +624,41 @@ fun Ui.qr(text: String, size: Int): View {
         }
     }.size(size, size)
 }
+
+class CoasterWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindow<dev.prizma.mr.scene.CoasterScene>(desk, "Горки", if (narrow) 700 else 1060, if (narrow) 720 else 440, if (narrow) 0.44f else 0.58f, dev.prizma.mr.scene.CoasterScene::class.java, { dev.prizma.mr.scene.CoasterScene(desk.stage) }) {
+    private lateinit var root: FrameLayout
+    private var shown: Any? = null
+    override val above get() = true
+
+    override fun build(ui: Ui): View {
+        root = FrameLayout(ui.context)
+        fill(false, false, "Сесть")
+        act { s -> s.changed = { show(s) }; show(s) }
+        return ui.page(root)
+    }
+
+    private fun show(s: dev.prizma.mr.scene.CoasterScene) {
+        val on = s.aboard; val going = s.going
+        val say = when {
+            !on -> "Шары по пути лопаются от взгляда. Рекорд: ${prefs.coasterBest}"
+            going -> "Закружилась голова? Закрой глаза или нажми «Выйти»."
+            else -> "Приехали."
+        }
+        stage.ui { if (::root.isInitialized) fill(on, going, say) }
+    }
+
+    private fun fill(on: Boolean, going: Boolean, say: String) = with(ui) {
+        val key = listOf(on, going, say)
+        if (key == shown) return@with
+        shown = key
+        root.removeAllViews()
+        fun line(vararg v: View) = if (narrow) col(*v, gap = 10) else row(*v, gap = 12)
+        val kinds = dev.prizma.scene.Coaster.Kind.entries
+        val pick = chips(kinds.map { it.title }, prefs.coaster) { i -> act { it.load(kinds[i]) } }
+        val pace = chips(listOf("Спокойно", "Как в жизни"), if (prefs.coasterCalm) 0 else 1) { i -> act { it.calm = i == 0 } }
+        val top = if (!on) line(button("Сесть в вагон", R.drawable.ic_coaster, primary = true) { act { it.sit() } }, pace)
+        else if (going) line(button("Выйти", R.drawable.ic_exit, primary = true) { act { it.leave() } }, pace)
+        else line(button("Ещё круг", R.drawable.ic_reload, primary = true) { act { it.sit() } }, button("Выйти", R.drawable.ic_exit) { act { it.leave() } }, pace)
+        root.addView(col(top, pick, text(say, 15, Skin.MUTED, lines = if (narrow) 3 else 1), gap = 14))
+    }
+}

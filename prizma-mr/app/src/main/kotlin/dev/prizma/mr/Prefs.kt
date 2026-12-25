@@ -100,6 +100,11 @@ class Prefs(context: Context) {
     /** Сколько звёзд собрала машинка за заезд. */
     var carBest by I("carBest", 0)
 
+    /** Горки: трасса, спокойная езда, сколько шаров лопнуло за поездку. */
+    var coaster by I("coaster", 0)
+    var coasterCalm by B("coasterCalm", true)
+    var coasterBest by I("coasterBest", 0)
+
     /** Рекорд в игре «Вторжение». */
     var invasion by I("invasion", 0)
     var playerName by S("name", "")

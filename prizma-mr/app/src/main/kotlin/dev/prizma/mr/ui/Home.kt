@@ -90,6 +90,7 @@ class HomeWindow(desk: Desk, private val wide: Boolean = desk.side) : AppWindow(
                 a("Вторжение", R.drawable.ic_target, Skin.GREEN) { d -> d.single { InvasionWindow(d) } },
                 a("Питомец", R.drawable.ic_cat, Skin.AMBER) { d -> d.single { PetWindow(d) } },
                 a("Машинка", R.drawable.ic_car, Skin.RED) { d -> d.single { CarWindow(d) } },
+                a("Горки", R.drawable.ic_coaster, Skin.GREEN) { d -> d.single { CoasterWindow(d) } },
                 a("Хоккей", R.drawable.ic_hockey, Skin.BLUE) { d -> d.single { HockeyWindow(d) } },
                 a("Ритм", R.drawable.ic_drum, Skin.RED) { d -> d.single { RhythmWindow(d) } },
                 a("Кубики", R.drawable.ic_blocks, Skin.VIOLET) { d -> d.single { BlocksWindow(d) } },

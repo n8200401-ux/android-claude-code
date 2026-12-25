@@ -25,7 +25,7 @@ class Eye(val index: Int, val pose: Pose, val fov: EyeFov, height: Int = 1000) {
 
     companion object {
         const val NEAR = 0.04f
-        const val FAR = 60f
+        const val FAR = 500f
     }
 }
 
@@ -89,6 +89,9 @@ class Painter {
 
     val light = Vec3(0.38f, 0.88f, 0.28f).normalized()
     var ambient = 1f
+    /** Дымка вдали: цвет и густота на метр. */
+    var haze = CLEAR
+    var thick = 0f
     var time = 0f
 
     /** Фильтр комнаты, номер из [Look]. */
@@ -332,6 +335,7 @@ class Painter {
         lit.set("uStyle", style)
         lit.set("uParam", param)
         lit.set("uEmit", emit)
+        lit.set("uHaze", haze.x, haze.y, haze.z, thick)
         // У прозрачного видна только ближняя стенка, иначе дальняя просвечивает полосами.
         val clear = style == Style.GLASS || (alpha < 0.99f && style != Style.RING)
         if (clear) glEnable(GL_CULL_FACE)
@@ -355,11 +359,11 @@ class Painter {
     }
 
     /** Тень предмета на плоскости. Между [shadowsBegin] и [shadowsEnd] каждая точка темнеет только один раз. */
-    fun shadow(mesh: Mesh, model: FloatArray, normal: Vec3, d: Float, alpha: Float) {
+    fun shadow(mesh: Mesh, model: FloatArray, normal: Vec3, d: Float, alpha: Float, from: Vec3 = light) {
         // Тень лежит на столе, а рука над ним.
         common(lit, 0.25f)
         lit.matrix("uModel", model)
-        lit.set("uLight", light)
+        lit.set("uLight", from)
         lit.set("uShadowPlane", normal.x, normal.y, normal.z, d)
         lit.set("uShadow", 1f)
         lit.color("uColor", 0, alpha)
@@ -483,6 +487,7 @@ class Painter {
         const val SOFT = 4
         const val BEAM = 5
         val FULL = floatArrayOf(0f, 0f, 1f, 1f)
+        val CLEAR = Vec3.ZERO
         /** Кладёт прямоугольник лицом вверх. */
         val FLAT = Quat.axisAngle(Vec3.RIGHT, (-Math.PI / 2).toFloat())
     }

@@ -567,6 +567,8 @@ uniform float uShadow;
 uniform int uStyle;
 uniform float uParam;
 uniform float uEmit;
+// Воздушная дымка: цвет и густота на метр.
+uniform vec4 uHaze;
 in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vLocal;
@@ -667,6 +669,7 @@ void main() {
     float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0) * uGloss * 0.4;
     vec3 rgb = base * (mix(vec3(0.30, 0.28, 0.27), vec3(0.52, 0.55, 0.62), sky) * uAmbient + wrap * vec3(0.80, 0.76, 0.70) * uAmbient) + (spec * 0.8 + fres) * uAmbient;
     rgb = mix(rgb, base, glow) + emit;
+    if (uHaze.a > 0.0) rgb = mix(rgb, uHaze.rgb, 1.0 - exp(-length(uEye - vWorld) * uHaze.a));
     alpha *= cut;
     o = vec4(rgb * alpha, alpha);
 }
