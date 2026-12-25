@@ -33,8 +33,8 @@ enum class Piece(val title: String, val w: Int, val h: Int, val d: Int, val minW
     LAMP("Торшер", 42, 165, 42, 25, 70, 220, 70, 0xF1E3C6),
     BOX("Коробка", 60, 60, 60, 5, 400, 300, 400, 0xC9A26B);
 
-    val minH get() = if (this == BOX) 2 else maxOf(1, h * 2 / 5)
-    val minD get() = if (this == BOX) 5 else d * 2 / 5
+    val minH get() = when (this) { BOX -> 2; BED -> 65; FRIDGE -> 120; else -> maxOf(1, h * 2 / 5) }
+    val minD get() = when (this) { BOX -> 5; BED -> 140; else -> d * 2 / 5 }
     val hangs get() = this == TV
     /** Ставится под другую мебель и ничему не мешает. */
     val flat get() = this == RUG
