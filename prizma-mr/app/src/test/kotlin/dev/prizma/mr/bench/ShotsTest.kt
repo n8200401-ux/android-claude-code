@@ -59,6 +59,12 @@ class SightShots : BenchCase() {
     @Test fun looks() { bench().run { cmd("clear", 5); for (i in 1..4) { cmd("look $i", 5); shot("look_$i") } } }
     @Test fun captions() { bench().run { cmd("clear;captions привет, как дела|сегодня вечером идём смотреть на звёзды|возьми тёплую куртку", 20); shot("captions"); whole() } }
     @Test fun sky() { bench().run { room.head = Pose(Quat.axisAngle(Vec3.RIGHT, 0.45f), room.head.pos); cmd("clear;sky", 60); shot("sky"); whole(); look(0f); step(10); shot("sky_panel"); look(-50f, 60f); shot("sky_up"); cmd("scene space;clear;sky", 20); shot("sky_space") } }
+    @Test fun puzzle() {
+        fun Bench.wait() { repeat(30) { Thread.sleep(15); step(5) } }
+        bench().run { for (i in 0..3) { cmd("clear;puzzle ${intArrayOf(12, 24, 48, 80)[i]},$i", 10); wait(); shot("puzzle_side_$i") } }
+        bench(w = 720, h = 1440, rotation = 0).run { cmd("clear;puzzle 24,3", 10); wait(); shot("puzzle_tall"); whole() }
+        bench(stereo = true).run { cmd("clear;puzzle 24,1", 10); wait(); shot("puzzle_glasses") }
+    }
     @Test fun typing() { bench().run { cmd("clear;browser ya.ru", 20); tap(window<dev.prizma.mr.ui.BrowserWindow>()!!, "ya.ru"); step(20); shot("typing"); whole() } }
 }
 

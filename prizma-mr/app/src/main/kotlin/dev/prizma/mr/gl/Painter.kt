@@ -74,6 +74,7 @@ class Painter {
     private val dots = Program("точки", Shaders.DOTS_VS, Shaders.DOTS_FS)
     private val hole = Program("проём", Shaders.WORLD_VS, Shaders.HOLE_FS)
     private val world = Program("мир", Shaders.SKY_VS, Shaders.WORLD_FS)
+    private val picture = Program("деталь", Shaders.LIT_VS, Shaders.PICTURE_FS)
     private val lens = Program("линза", Shaders.LENS_VS, Shaders.LENS_FS)
 
     private val quad = Mesh(floatArrayOf(-.5f, -.5f, 0f, 0f, 1f, .5f, -.5f, 0f, 1f, 1f, .5f, .5f, 0f, 1f, 0f, -.5f, .5f, 0f, 0f, 0f), intArrayOf(3, 2), shortArrayOf(0, 1, 2, 0, 2, 3))
@@ -334,6 +335,21 @@ class Painter {
         if (clear) glDisable(GL_CULL_FACE)
     }
 
+    /** Кусок картинки [w]×[h] с серединой в [x], [y]. Всё, что выше [face], это лицо. */
+    fun picture(mesh: Mesh, pose: Pose, texture: Int, x: Float, y: Float, w: Float, h: Float, face: Float, glow: Float) {
+        common(picture)
+        picture.matrix("uModel", pose.toMatrix())
+        picture.set("uShadow", 0f)
+        picture.set("uPlace", x, y, w, h)
+        // Свет идёт слева сверху относительно самой картинки, поэтому швы видны, как её ни поверни.
+        val l = pose.rot.rotate(SIDE_LIGHT)
+        picture.set("uLit", l.x, l.y, l.z, SIDE_LIGHT.z)
+        picture.set("uFace", face)
+        picture.set("uGlow", glow)
+        picture.texture("uTex", 0, texture)
+        mesh.draw()
+    }
+
     /** Тень предмета на плоскости. Между [shadowsBegin] и [shadowsEnd] каждая точка темнеет только один раз. */
     fun shadow(mesh: Mesh, model: FloatArray, normal: Vec3, d: Float, alpha: Float) {
         // Тень лежит на столе, а рука над ним.
@@ -422,6 +438,7 @@ class Painter {
     }
 
     companion object {
+        private val SIDE_LIGHT = Vec3(-0.40f, 0.55f, 0.73f).normalized()
         const val BAR = 0
         const val CURSOR = 1
         const val CORNER = 2

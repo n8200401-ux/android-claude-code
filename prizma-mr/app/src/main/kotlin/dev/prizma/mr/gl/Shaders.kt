@@ -428,6 +428,28 @@ void main() {
     o = vec4(rgb * a, a);
 }
 """
+    /** Деталь пазла: лицо и скошенный край берут цвет из картинки, остальное картон. */
+    const val PICTURE_FS = HEAD + P + HAND + """
+uniform sampler2D uTex;
+uniform vec4 uPlace;
+uniform vec4 uLit;
+uniform float uFace;
+uniform float uGlow;
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vLocal;
+out vec4 o;
+void main() {
+    vec2 uv = vec2((vLocal.x + uPlace.x) / uPlace.z + 0.5, 0.5 - (vLocal.y + uPlace.y) / uPlace.w);
+    vec3 pic = texture(uTex, uv).rgb;
+    vec3 c = vLocal.z > uFace ? pic : vec3(0.60, 0.53, 0.44);
+    float l = max(dot(normalize(vNormal), uLit.xyz), 0.0) / uLit.w;
+    c = min(c * (0.30 + 0.70 * l), 1.0);
+    c = mix(c, vec3(1.0, 0.71, 0.33), uGlow * 0.38);
+    float a = 1.0 - hand(vWorld);
+    o = vec4(c * a, a);
+}
+"""
     /** Подпись: текстура с прозрачностью. */
     const val LABEL_FS = HEAD + P + HAND + """
 uniform sampler2D uTex;

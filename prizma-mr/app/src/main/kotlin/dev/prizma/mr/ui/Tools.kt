@@ -460,3 +460,60 @@ class FittingWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolW
         stage.ui { head.text = name; note.text = say; note.setTextColor(if (red) Skin.RED else Skin.MUTED); for (k in 0..2) values[k].text = v?.get(k) ?: "–" }
     }
 }
+
+class PuzzleWindow(desk: Desk, private val narrow: Boolean = desk.side) : ToolWindow<dev.prizma.mr.scene.PuzzleScene>(desk, "Пазл", if (narrow) 720 else 1240, if (narrow) 900 else 410, if (narrow) 0.44f else 0.66f, dev.prizma.mr.scene.PuzzleScene::class.java, { dev.prizma.mr.scene.PuzzleScene(desk.stage) }) {
+    private lateinit var note: TextView
+    private lateinit var sizes: android.widget.FrameLayout
+    private var shown = -1
+    private var warned = 0L
+
+    override fun build(ui: Ui): View = with(ui) {
+        val all = dev.prizma.mr.scene.PuzzleScene.Picture.entries.map { p -> button(p.title) { fresh { it.draw(p) } } }
+        val room = button("Моя комната", R.drawable.ic_eye, primary = true) { fresh { it.room(); stage.ui { stage.toast("Снято") } } }
+        val photo = button("Фото", R.drawable.ic_image) { fresh { stage.ui { pick() } } }
+        val sample = chips(listOf("Образец", "Без него"), 0) { i -> act { it.sample = i == 0 } }
+        note = text("", 15, Skin.MUTED, lines = 1)
+        sizes = FrameLayout(context)
+        if (narrow) page(room, row(photo, all[0], gap = 8), row(all[1], all[2], all[3], gap = 8), sizes, sample, note, gap = 13)
+        else page(row(room, photo, space(), sizes, gap = 8), row(*all.toTypedArray(), space(), sample, gap = 8), note, gap = 14)
+    }
+
+    /** Начатый пазл не пропадает от случайного нажатия. */
+    private fun fresh(block: (dev.prizma.mr.scene.PuzzleScene) -> Unit) = act { s ->
+        val g = s.game
+        val now = System.nanoTime()
+        if (g != null && !g.done && g.bits.size - g.chunks.count { !it.set } >= 4 && now - warned > 4_000_000_000L) { warned = now; shown = -1; stage.ui { stage.toast("Этот пазл уже начат. Нажми ещё раз, чтобы начать новый") } }
+        else { warned = 0; block(s) }
+        show(s)
+    }
+
+    private fun pick() = desk.activity.pickFile { u ->
+        if (u != null) Thread {
+            val b = try {
+                android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(desk.activity.contentResolver, u)) { d, i, _ ->
+                    val k = 1600f / maxOf(i.size.width, i.size.height)
+                    if (k < 1) d.setTargetSize((i.size.width * k).toInt().coerceAtLeast(1), (i.size.height * k).toInt().coerceAtLeast(1))
+                    d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            } catch (e: Exception) { android.util.Log.w("Prizma", "картинка для пазла", e); null }
+            if (b == null) stage.ui { stage.toast("Это не картинка") } else act { it.fresh(b) }
+        }.start()
+    }
+
+    override fun second() = act { show(it) }
+
+    private fun show(s: dev.prizma.mr.scene.PuzzleScene) {
+        val g = s.game ?: return
+        val say = if (g.done) "Готово за ${dev.prizma.mr.scene.PuzzleScene.span(s.time.toInt())}" else "На месте ${g.placed} из ${g.bits.size}  •  ${dev.prizma.mr.scene.PuzzleScene.span(s.time.toInt())}"
+        val n = s.count
+        stage.ui {
+            if (!::note.isInitialized) return@ui
+            note.text = say
+            if (shown == n) return@ui
+            shown = n
+            val all = dev.prizma.scene.Jigsaw.SIZES
+            sizes.removeAllViews()
+            sizes.addView(ui.chips(all.map { "$it" }, all.indexOf(n)) { i -> shown = -1; fresh { it.restart(all[i]) } })
+        }
+    }
+}

@@ -139,6 +139,58 @@ class ToolPlay : BenchCase() {
         }
     }
 
+    @Test fun puzzle() {
+        bench().run {
+            cmd("clear;puzzle 12", 30)
+            val cls = dev.prizma.mr.scene.PuzzleScene::class.java
+            fun scene() = stage.scene(cls)!!
+            fun ready() { repeat(40) { Thread.sleep(15); step(5) }; assertNotNull(scene().game) }
+            ready(); shot("puzzle_start")
+            val g = scene().game!!
+            assertEquals(12, g.bits.size); assertEquals(0, g.placed)
+            // Деталь несут пальцем на место.
+            val b = g.bits[4]
+            drag(scene().spot(b), scene().home(b) + Vec3(0.01f, -0.008f, 0f)); step(4)
+            assertEquals(1, g.placed)
+            // Две соседние соединяются в стороне от рамки.
+            val c = g.bits[0]; val d = g.bits[1]
+            val at = scene().spot(d) + (scene().home(c) - scene().home(d))
+            drag(scene().spot(c), at); step(4)
+            assertEquals(2, g.chunk(c).bits.size); assertEquals(1, g.placed)
+            shot("puzzle_joined")
+
+            // Закрыли и открыли: всё на месте.
+            cmd("clear;puzzle", 30); ready()
+            val again = scene().game!!
+            assertTrue(again !== g); assertEquals(1, again.placed); assertEquals(2, again.chunk(again.bits[0]).bits.size)
+            shot("puzzle_again")
+            for (x in again.bits) if (!again.chunk(x).set) { drag(scene().spot(x), scene().home(x)); step(3) }
+            assertTrue(again.done); step(20); shot("puzzle_won")
+            step(160); shot("puzzle_whole")
+            assertTrue(stage.prefs.puzzleBest.startsWith("12:"))
+
+            // Снимок комнаты: на картинке комната, а пазла и окон нет.
+            tap(window<dev.prizma.mr.ui.PuzzleWindow>()!!, "Моя комната"); ready()
+            assertTrue(scene().game !== again)
+            shot("puzzle_room")
+        }
+    }
+
+    /** Взглядом: нажал коротко, взял деталь, посмотрел на место, нажал ещё раз. */
+    @Test fun puzzleByGaze() {
+        bench(stereo = true).run {
+            cmd("clear;puzzle 12", 10); repeat(30) { Thread.sleep(15); step(5) }
+            val s = stage.scene(dev.prizma.mr.scene.PuzzleScene::class.java)!!
+            val g = s.game!!
+            fun click(at: Vec3) { room.head = Pose(Quat.facing(room.head.pos - at), room.head.pos); step(8); stage.button = true; step(4); stage.button = false; step(4) }
+            for ((n, b) in g.bits.withIndex()) {
+                click(s.spot(b)); click(s.home(b))
+                assertEquals(n + 1, g.placed, "деталь $n")
+            }
+            assertTrue(g.done); step(200); shot("puzzle_gaze")
+        }
+    }
+
     @Test fun workspace() {
         bench().run {
             cmd("clear;browser https://ya.ru;clock", 40)

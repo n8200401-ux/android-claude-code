@@ -475,6 +475,7 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
         dim = lerp(dim, minOf(shade, when (prefs.scene) { "dim" -> 0.35f; "cinema" -> 0.06f; else -> 1f }), (dt * 4).coerceAtMost(1f))
         painter.handsCut = !virtual
 
+        shot?.let { shot = null; roomShot(t, f, mesh, head, it) }
         for (i in 0..(if (stereo) 1 else 0)) {
             val shift = if (stereo) prefs.ipd / 1000f * (i - 0.5f) else 0f
             val eye = Eye(i, Pose(head.rot, head.pos + head.right * shift), eyeFov(i, f, stereo), eyes[i]!!.height)
@@ -653,13 +654,44 @@ class Stage(val activity: MrActivity, val prefs: Prefs) : GLSurfaceView.Renderer
     private fun snapshot(t: Target) {
         val done = snap ?: return
         snap = null
-        val b = ByteBuffer.allocateDirect(t.width * t.height * 4).order(ByteOrder.nativeOrder())
+        read(t, done)
+    }
+
+    /** Снимок одной комнаты, без окон и сцен. */
+    @Volatile var shot: ((Bitmap) -> Unit)? = null
+
+    private fun roomShot(t: Tracker, f: CameraFrame, mesh: Mesh, head: Pose, done: (Bitmap) -> Unit) {
+        val v = eyeFov(0, f, false)
+        // Экран телефона длинный, а картинке идёт обычная фотография четыре к трём.
+        val x = minOf(v.right, v.top * 1.34f); val y = minOf(v.top, v.right * 1.34f)
+        val k = 1280f / maxOf(x, y)
+        picture((x * k).toInt(), (y * k).toInt(), Eye(0, head, EyeFov(-x, x, -y, y)), { it.room(mesh, t.textureId, 1f, 1f) }, done)
+    }
+
+    /** Рисует [draw] в отдельную картинку. Только в потоке рендера. */
+    fun picture(w: Int, h: Int, eye: Eye, draw: (Painter) -> Unit, done: (Bitmap) -> Unit) {
+        val t = Target(w, h, depth = true)
+        t.bind()
+        glClearColor(0f, 0f, 0f, 1f); glDepthMask(true); glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT or GL_STENCIL_BUFFER_BIT)
+        painter.begin(eye)
+        draw(painter)
+        t.finish()
+        read(t, done)
+        t.delete()
+    }
+
+    private fun read(t: Target, done: (Bitmap) -> Unit) {
+        val w = t.width; val h = t.height
+        val b = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.LITTLE_ENDIAN)
         t.read(b)
         Thread {
-            val src = Bitmap.createBitmap(t.width, t.height, Bitmap.Config.ARGB_8888)
-            src.copyPixelsFromBuffer(b)
-            val m = android.graphics.Matrix().apply { setScale(1f, -1f) }
-            done(Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, false))
+            // Заодно картинка переворачивается: в видеопамяти первая строка нижняя.
+            val src = b.asIntBuffer(); val line = IntArray(w); val out = IntArray(w * h)
+            for (y in 0 until h) {
+                src.position((h - 1 - y) * w); src.get(line)
+                for (x in 0 until w) { val v = line[x]; out[y * w + x] = (255 shl 24) or (v and 0xFF00) or (v and 0xFF shl 16) or (v ushr 16 and 0xFF) }
+            }
+            done(Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888))
         }.start()
     }
 

@@ -56,6 +56,7 @@ object Debug {
             "crash" -> stage.main.post { throw IllegalStateException("проверка сбоя") }
             "fit" -> desk.open(FittingWindow(desk)).also { w -> if (a.isNotEmpty()) w.act { s -> s.clear(); for (n in a.split(",")) s.add(dev.prizma.scene.Piece.entries.first { it.name.equals(n, true) }) } }
             "pet" -> desk.open(PetWindow(desk)).also { w -> w.act { s -> a.toIntOrNull()?.let { s.dress(dev.prizma.scene.Coat.entries[it % 5]); s.kitten = it >= 5 } } }
+            "puzzle" -> desk.open(PuzzleWindow(desk)).also { w -> a.takeIf { it.isNotEmpty() }?.split(",")?.let { q -> w.act { s -> s.restart(q[0].toInt()); s.draw(dev.prizma.mr.scene.PuzzleScene.Picture.entries[q.getOrNull(1)?.toInt() ?: 0]) } } }
             "breath" -> desk.open(BreathWindow(desk))
             "reader" -> desk.open(ReaderWindow(desk)).let { w -> if (a.isNotEmpty()) w.show(dev.prizma.book.Book.read("Проба.txt", (0 until a.toInt()).joinToString("\n") { if (it % 40 == 0) "Глава ${it / 40 + 1}" else "Это абзац номер $it. " + "Утро было ясным, и лес просыпался медленно, словно не хотел отпускать ночь. ".repeat(it % 4 + 1) }.toByteArray()), "проба") }
             "nature" -> desk.single { NatureWindow(desk) }

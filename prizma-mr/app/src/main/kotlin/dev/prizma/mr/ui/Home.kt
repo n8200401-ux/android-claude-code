@@ -103,6 +103,7 @@ class HomeWindow(desk: Desk, private val wide: Boolean = desk.side) : AppWindow(
                 a("Аквариум", R.drawable.ic_fish, Skin.BLUE) { d -> d.single { FishWindow(d) } },
                 a("Праздник", R.drawable.ic_fir, Skin.GREEN) { d -> d.single { HolidayWindow(d) } },
                 a("Пианино", R.drawable.ic_piano, Skin.AMBER) { d -> d.single { PianoWindow(d) } },
+                a("Пазл", R.drawable.ic_puzzle, Skin.BLUE) { d -> d.single { PuzzleWindow(d) } },
                 a("Рисование", R.drawable.ic_brush, Skin.GREEN) { d -> d.single { SketchWindow(d) } },
             ),
             "Полезное" to listOf(

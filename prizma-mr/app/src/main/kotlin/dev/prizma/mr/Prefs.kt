@@ -93,6 +93,10 @@ class Prefs(context: Context) {
     /** Питомец: окрас, рост, сытость, радость, бодрость, когда виделись, имя. */
     var pet by S("pet", "")
 
+    /** Начатый пазл и лучшее время: "деталей:секунд". */
+    var puzzle by S("puzzle", "")
+    var puzzleBest by S("puzzleBest", "")
+
     /** Сколько звёзд собрала машинка за заезд. */
     var carBest by I("carBest", 0)
 
